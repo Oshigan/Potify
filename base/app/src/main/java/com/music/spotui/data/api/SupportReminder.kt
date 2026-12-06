@@ -9,8 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import com.music.spotui.data.preferences.Look
-import com.music.spotui.data.preferences.LookPref
+import com.music.spotui.ui.theme.AppBackground
 
 /**
  * Donations and their thank-yous. Reminders: a day after first use, then every 8 to 12 days
@@ -34,10 +33,8 @@ object SupportReminder {
     const val SPREAD_MS = 4L * 24 * 3_600_000
     const val SUPPORTER_EVERY_MS = 90L * 24 * 3_600_000
     private const val PREFS = "support_reminder"
-    /** The single accent of earlier versions, copied to both looks once ([init]). */
     private const val KEY_ACCENT = "accent"
     private const val KEY_ACCENT_CLASSIC = "accent_classic"
-    private const val KEY_ACCENT_IMMERSIVE = "accent_immersive"
 
     enum class Level { NONE, ONCE, MONTHLY }
 
@@ -50,27 +47,18 @@ object SupportReminder {
         ORANGE("orange", Color(0xFFFF9E3D)),
     }
 
-    /** What the user said ("I've supported"), kept while perks are off. */
     private var storedLevel by mutableStateOf(Level.NONE)
-    /** The supporter level in effect (NONE while perks are off). */
     val level: Level get() = if (PERKS_ENABLED) storedLevel else Level.NONE
-    /** The accent chosen for the Classic look. */
+    var serverPerks by mutableStateOf(false)
+        private set
+    /** The accent chosen for the app. */
     var classicAccent by mutableStateOf(Accent.GREEN)
-        private set
-    /** The accent chosen for the Immersive look. */
-    var immersiveAccent by mutableStateOf(Accent.GREEN)
-        private set
-    /** A colour was picked for Immersive (green is also the default): the look has its own default accent until then. */
-    var immersiveAccentChosen by mutableStateOf(false)
         private set
     var icon by mutableStateOf(Accent.GREEN)
         private set
 
-    /** The accent chosen for a look. */
-    fun accentOf(look: Look): Accent = if (look == Look.IMMERSIVE) immersiveAccent else classicAccent
-
-    /** The colour the active look uses for its accent (Spotify green unless another was chosen in Settings). */
-    val accentColor: Color get() = accentOf(LookPref.look).color
+    /** The app's accent colour (Spotify green unless another was chosen in Settings). */
+    val accentColor: Color get() = classicAccent.color
 
     /** When the next reminder is due. */
     fun nextAt(firstSeen: Long, lastShown: Long, level: Level, supportedAt: Long): Long = when (level) {
@@ -92,14 +80,11 @@ object SupportReminder {
     fun init(context: Context) {
         val p = prefs(context)
         storedLevel = runCatching { Level.valueOf(p.getString("level", "NONE")!!) }.getOrDefault(Level.NONE)
-        // One accent used to serve both looks: whoever picked one keeps it for each look.
-        if (p.contains(KEY_ACCENT) && !p.contains(KEY_ACCENT_CLASSIC) && !p.contains(KEY_ACCENT_IMMERSIVE)) {
+        if (p.contains(KEY_ACCENT) && !p.contains(KEY_ACCENT_CLASSIC)) {
             val old = p.getString(KEY_ACCENT, "green")
-            p.edit().putString(KEY_ACCENT_CLASSIC, old).putString(KEY_ACCENT_IMMERSIVE, old).apply()
+            p.edit().putString(KEY_ACCENT_CLASSIC, old).apply()
         }
         classicAccent = Accent.entries.firstOrNull { it.key == p.getString(KEY_ACCENT_CLASSIC, "green") } ?: Accent.GREEN
-        immersiveAccent = Accent.entries.firstOrNull { it.key == p.getString(KEY_ACCENT_IMMERSIVE, "green") } ?: Accent.GREEN
-        immersiveAccentChosen = p.contains(KEY_ACCENT_IMMERSIVE)
         icon = Accent.entries.firstOrNull { it.key == p.getString("icon", "green") } ?: Accent.GREEN
     }
 
@@ -118,24 +103,25 @@ object SupportReminder {
         prefs(context).edit().putString("level", value.name).putLong("supported_at", System.currentTimeMillis()).apply()
     }
 
-    fun setAccent(context: Context, look: Look, value: Accent) {
-        if (look == Look.IMMERSIVE) {
-            immersiveAccent = value
-            immersiveAccentChosen = true
-            prefs(context).edit().putString(KEY_ACCENT_IMMERSIVE, value.key).apply()
-        } else {
-            classicAccent = value
-            prefs(context).edit().putString(KEY_ACCENT_CLASSIC, value.key).apply()
+    fun setAccent(context: Context, value: Accent) {
+        classicAccent = value
+        prefs(context).edit().putString(KEY_ACCENT_CLASSIC, value.key).apply()
+    }
+
+    fun setServerPerks(context: Context?, enabled: Boolean) {
+        val wasEnabled = serverPerks
+        serverPerks = enabled
+        if (wasEnabled && !enabled && context != null && icon != Accent.GREEN) {
+            applyIconAliases(context, Accent.GREEN)
         }
     }
 
-    /**
-     * Switches the launcher icon: one launcher alias per colour, only the chosen one
-     * enabled (Android has no other way to change an app's icon).
-     */
     fun setIcon(context: Context, value: Accent) {
-        // The launcher aliases are commented out in the manifest while perks are off.
-        if (!PERKS_ENABLED || value == icon) return
+        if ((!PERKS_ENABLED && !serverPerks) || value == icon) return
+        applyIconAliases(context, value)
+    }
+
+    private fun applyIconAliases(context: Context, value: Accent) {
         val pm = context.packageManager
         for (a in Accent.entries) {
             val state = if (a == value) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED

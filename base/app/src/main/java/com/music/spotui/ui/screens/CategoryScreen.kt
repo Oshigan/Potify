@@ -61,7 +61,7 @@ fun CategoryScreen(navController: NavController, genre: String, title: String) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(com.music.spotui.ui.theme.AppBackground)
+            .background(com.music.spotui.ui.theme.PageFill)
             .statusBarsPadding()
     ) {
         Row(
@@ -72,7 +72,7 @@ fun CategoryScreen(navController: NavController, genre: String, title: String) {
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.lbl_back),
+                contentDescription = stringResource(R.string.accessibility_navigate_back),
                 tint = AppText,
                 modifier = Modifier
                     .wideClickable(horizontal = 8.dp, vertical = 10.dp) { navController.popBackStack() }
@@ -156,7 +156,7 @@ private fun CategoryGrid(entries: List<LibraryEntry>, navController: NavControll
 
 /** Where a card of a browse category opens, by the kind its uri says (both looks). */
 internal fun categoryEntryRoute(entry: com.music.spotui.data.entity.LibraryEntry): String = when (entry.uri.substringBeforeLast(':')) {
-    "spotify:show", "spotify:audiobook" -> com.music.spotui.ui.navigation.showRoute(entry.spotifyId, entry.name)
-    "spotify:episode", "spotify:chapter" -> com.music.spotui.ui.navigation.episodeRoute(entry.spotifyId, entry.name)
+    "spotify:show", "spotify:audiobook" -> com.music.spotui.ui.navigation.showRoute(entry.uri, entry.name)
+    "spotify:episode", "spotify:chapter" -> com.music.spotui.ui.navigation.episodeRoute(entry.uri, entry.name)
     else -> if (entry.isPlaylist) playlistRoute(entry.spotifyId, entry.name) else com.music.spotui.ui.navigation.albumRoute(entry.name, entry.subtitle, entry.spotifyId)
 }

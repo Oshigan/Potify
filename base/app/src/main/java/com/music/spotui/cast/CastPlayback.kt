@@ -1,4 +1,5 @@
 package com.music.spotui.cast
+import app.myspoti.host.android.AppLog
 
 import android.content.Context
 import android.net.Uri
@@ -318,7 +319,7 @@ object CastPlayback {
 
     private fun coverUrl(t: LocalTrack): String? {
         val art = t.artUri.toString().takeIf { it.isNotBlank() } ?: return null
-        val large = art
+        val large = runCatching { app.myspoti.host.android.Covers.large(art) }.getOrDefault(art)
         if (large.startsWith("https://") || large.startsWith("http://")) return large
         val u = Uri.parse(large)
         return if (u.scheme == "content" || u.scheme == "file" || u.scheme == "android.resource")
@@ -483,5 +484,5 @@ object CastPlayback {
 
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
-    private fun log(line: String) = app.myspoti.host.android.Logbook.log("cast: $line")
+    private fun log(line: String) { AppLog.d("cast: $line") }
 }

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package com.music.spotui.data.offline
+import app.myspoti.host.android.AppLog
 
 import android.content.Context
 import android.net.Uri
@@ -10,6 +11,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
+import com.music.spotui.automix.AnalysisIdentity
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.extensions.ExtensionAudio
 
@@ -53,24 +55,28 @@ object ExtStreamCache {
             active = if (dataSpec.uri.scheme == ExtensionAudio.SCHEME)
                 (cache ?: cachedSource().also { c -> listeners.forEach(c::addTransferListener); cache = c })
             else plain
-            return active.open(dataSpec)
+            val length = active.open(dataSpec)
+            // A Live Radio station's answer (headers, address after redirects) is kept for its stats.
+            opened = if (active === plain) dataSpec.uri else null
+            if (active === plain) com.music.spotui.radio.RadioStreamInfo.opened(dataSpec.uri, active.uri, active.responseHeaders)
+            return length
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = active.read(buffer, offset, length)
+        /** What [active] was opened for, to count a station's bytes (null: not a network stream). */
+        private var opened: Uri? = null
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val n = active.read(buffer, offset, length)
+            opened?.let { com.music.spotui.radio.RadioStreamInfo.read(it, n) }
+            return n
+        }
         override fun getUri(): Uri? = active.uri
         override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
-        override fun close() = active.close()
+        override fun close() { opened = null; active.close() }
     }
 
-    /**
-     * The file an extension answered with for a song, as far as its answer says: the extension and
-     * its source, the codec, depth, rate, type and length. Two answers for one song can
-     * be two files (a 24-bit master one day, a 16-bit copy the next), which the cache, keyed by the
-     * song, cannot tell apart.
-     */
-    internal fun identity(s: app.myspoti.extensions.AudioStream): String = listOf(
-        s.providerId, s.source, s.codec, s.bitDepth, s.sampleRate, s.mimeType, s.durationMs,
-    ).joinToString("|")
+    /** Encoded file identity, deliberately not the track-level analysis identity. */
+    internal fun identity(s: app.myspoti.extensions.AudioStream): String = AnalysisIdentity.encoding(s)
 
     /** Every song's file identity as last cached, at most this many (then started over: each song's cache is dropped once). */
     private const val IDENTITIES_MAX = 1000
@@ -93,7 +99,7 @@ object ExtStreamCache {
         if (prefs.all.size >= IDENTITIES_MAX) edit.clear()
         edit.putString(trackId, now).apply()
         runCatching { SongPlayer.mediaCache(context.applicationContext).removeResource(key(trackId)) }
-        if (before != null) app.myspoti.host.android.Logbook.log("stream: $trackId is another file than the one cached, the cache of the song dropped")
+        if (before != null) AppLog.d("stream: $trackId is another file than the one cached, the cache of the song dropped")
         return true
     }
 

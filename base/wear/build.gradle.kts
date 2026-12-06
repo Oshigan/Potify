@@ -1,3 +1,5 @@
+import java.util.Properties
+
 // The Wear OS app: the native engine and its Android player on the watch (no WebView there), with
 // the account's session and the list of playlists asked to the phone's app over the Wearable Data
 // Layer. Same application id and signature as the phone's app: the Data Layer only links those.
@@ -6,27 +8,62 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Match :app's signing inputs and precedence. Resolve a relative CI path from base/app, as :app does.
+val envStore = providers.environmentVariable("MYSPOTI_KEYSTORE").orNull
+val localSigning = rootProject.layout.projectDirectory.file("keystore/keystore.properties")
+val localSigningBytes = providers.fileContents(localSigning).asBytes.orNull
+val debugKeystoreFile = rootProject.layout.projectDirectory.file("keystore/debug.keystore")
+val hasReleaseKey = envStore != null || localSigningBytes != null
+val automixLab = providers.gradleProperty("automixLab").isPresent
+val overDev = providers.gradleProperty("overDev").isPresent
+
 android {
     namespace = "app.myspoti.wear"
     compileSdk = 37
 
-    val version = (findProperty("appVersionName") as String?) ?: "1.0.0"
-    val beta = findProperty("appVersionName") == null || version.contains("-beta")
+    val version = (findProperty("appVersionName") as String?) ?: "1.0.10"
     defaultConfig {
-        // As the phone's app (base/app): betas "app.orpheon.beta", releases "app.orpheon", debug builds ".dev".
-        applicationId = if (beta) "app.orpheon.beta" else "app.orpheon"
+        applicationId = if (automixLab) "app.potify.automixlab" else "app.potify.dev"
         minSdk = 30
         targetSdk = 36
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 200
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 100010
         versionName = version
     }
+    signingConfigs {
+        if (debugKeystoreFile.asFile.exists()) {
+            getByName("debug") {
+                storeFile = debugKeystoreFile.asFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+        create("release") {
+            if (envStore != null) {
+                storeFile = rootProject.file("app").resolve(envStore)
+                storePassword = providers.environmentVariable("MYSPOTI_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("MYSPOTI_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("MYSPOTI_KEY_PASSWORD").orNull
+            } else if (localSigningBytes != null) {
+                val properties = Properties().apply { localSigningBytes.inputStream().use { load(it) } }
+                storeFile = rootProject.file("keystore/${properties.getProperty("storeFile")}")
+                storePassword = properties.getProperty("storePassword")
+                keyAlias = properties.getProperty("keyAlias")
+                keyPassword = properties.getProperty("keyPassword")
+            }
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
     buildTypes {
-        debug { applicationIdSuffix = ".dev" }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // The phone's release key in CI (the two apps must be signed alike); the debug key locally.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
         }
     }
     buildFeatures { compose = true }
@@ -43,7 +80,9 @@ android {
 }
 
 dependencies {
+    implementation(project(":engine-android"))
     // The listen mirror on the watch: the sync's rules on the native engine (EngineSyncPage).
+    implementation(project(":api-spotify"))
     // The phone's extensions run on the watch too, and the Wi-Fi link to the phone.
     implementation(project(":extensions"))
     implementation(project(":pass"))

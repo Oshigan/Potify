@@ -27,6 +27,8 @@ import com.music.spotui.automix.AutoMix
 import com.music.spotui.cast.CastPlayback
 import com.music.spotui.data.offline.OfflineStore
 import com.music.spotui.data.preferences.CrossfadePref
+import com.music.spotui.data.preferences.StreamingQuality
+import com.music.spotui.di.AccountSync
 import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.extensions.ExtensionAudio
@@ -82,9 +84,12 @@ internal object NerdStats {
     suspend fun read(context: Context): List<NerdSection> = buildList {
         val local = LocalPlayer.active.value
         if (local) add(exoSection(context))
+        if (local) RadioNerdStats.section(context)?.let { add(it) }
+        add(spotifySection(context, local))
     }
 
     private fun exoSection(c: Context): NerdSection {
+        val radio = com.music.spotui.radio.RadioPlayer.current() != null
         val rows = ArrayList<Pair<String, String>>()
         fun row(label: Int, value: String?) { if (!value.isNullOrBlank()) rows += c.getString(label) to value }
         val t = LocalPlayer.current()
@@ -95,6 +100,7 @@ internal object NerdStats {
             id != null -> ExtensionAudio.streamedBy(t)?.let { c.getString(R.string.nerd_source_extension, it) } ?: c.getString(R.string.nerd_source_extension_waiting)
             download != null -> c.getString(R.string.nerd_source_download, listOfNotNull(download.file.substringAfterLast('.', "").uppercase().ifBlank { null },
                 download.source.ifBlank { null }, download.providerId?.let { Extensions.registry.value.find(it)?.name }).joinToString(" · "))
+            radio -> c.getString(R.string.nerd_source_radio)
             t != null -> c.getString(R.string.nerd_source_file)
             else -> null
         })
@@ -104,7 +110,8 @@ internal object NerdStats {
         // The extension's own quality setting (manifest role quality) when it played or fetched the song.
         row(R.string.nerd_ext_quality, id?.let { Extensions.attempts.latest(it)?.sourceQuality } ?: download?.extensionQuality)
         val f = LocalPlayer.audioFormat()
-        if (f == null) {
+        // A station's format, bit rate and protocol are in its own section (see RadioNerdStats).
+        if (radio) Unit else if (f == null) {
             if (!CastPlayback.active) row(R.string.nerd_codec, c.getString(R.string.nerd_format_unknown))
         } else {
             val mime = f.sampleMimeType ?: f.codecs
@@ -115,16 +122,16 @@ internal object NerdStats {
             row(R.string.nerd_bit_depth, bits(c, f.pcmEncoding) ?: stream?.bitDepth?.let { c.getString(R.string.nerd_bit_depth_announced, it) })
             row(R.string.nerd_channels, f.channelCount.takeIf { it > 0 }?.toString())
         }
-        val kbps = (f?.bitrate?.takeIf { it > 0 } ?: f?.averageBitrate?.takeIf { it > 0 })?.let { c.getString(R.string.nerd_bitrate_value, it / 1000) }
+        val kbps = if (radio) null else (f?.bitrate?.takeIf { it > 0 } ?: f?.averageBitrate?.takeIf { it > 0 })?.let { c.getString(R.string.nerd_bitrate_value, it / 1000) }
             ?: download?.takeIf { it.bytes > 0 }?.let { d ->
                 val ms = LocalPlayer.knownLength() ?: t.durationMs
                 if (ms > 0) c.getString(R.string.nerd_bitrate_average, (d.bytes * 8 / ms).toInt()) else null
             }
-        row(R.string.nerd_bitrate, kbps)
+        if (!radio) row(R.string.nerd_bitrate, kbps)
         row(R.string.nerd_file_size, download?.bytes?.takeIf { it > 0 }?.let { android.text.format.Formatter.formatShortFileSize(c, it) })
         row(R.string.nerd_buffer, LocalPlayer.bufferedAheadMs()?.let { c.getString(R.string.nerd_buffer_value, it / 1000.0) })
         row(R.string.nerd_state, LocalPlayer.playbackState())
-        rows += outputRows(c)
+        rows += outputRows(c, f)
         // AutoMix: the mix ahead or playing, else why the next song will not be mixed. It replaces the crossfade.
         if (AutoMix.on) row(R.string.nerd_automix, autoMixState(c))
         row(R.string.nerd_processing, listOfNotNull(
@@ -173,7 +180,7 @@ internal object NerdStats {
      * when Android gives it), the highest rate a USB device says it takes, and the rate Android's
      * mixer runs at. Android does not tell an app the Bluetooth codec: it is not shown.
      */
-    private fun outputRows(c: Context): List<Pair<String, String>> {
+    private fun outputRows(c: Context, f: androidx.media3.common.Format? = null): List<Pair<String, String>> {
         val rows = ArrayList<Pair<String, String>>()
         val cast = CastPlayback.device.value?.takeIf { CastPlayback.active }
         if (cast != null) return listOf(c.getString(R.string.nerd_output) to c.getString(R.string.nerd_output_cast, cast.name))
@@ -181,19 +188,90 @@ internal object NerdStats {
         val outs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }.getOrDefault(emptyList())
         val usb = outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY }
         val route = AudioRoute.current(c)
-        val kindLabel = when {
-            route.kind == AudioRoute.Kind.BLUETOOTH -> R.string.nerd_output_bluetooth
-            usb != null -> R.string.nerd_output_usb
-            route.kind == AudioRoute.Kind.WIRED -> R.string.nerd_output_wired
-            else -> R.string.nerd_output_speaker
+        val kindLabel = when (route.kind) {
+            AudioRoute.Kind.USB_DAC -> R.string.nerd_output_usb
+            AudioRoute.Kind.BLUETOOTH -> R.string.nerd_output_bluetooth
+            AudioRoute.Kind.WIRED -> R.string.nerd_output_wired
+            AudioRoute.Kind.SPEAKER -> R.string.nerd_output_speaker
         }
-        val device = usb.takeIf { kindLabel == R.string.nerd_output_usb }
+        val device = usb.takeIf { route.kind == AudioRoute.Kind.USB_DAC }
         val name = if (device != null) runCatching { device.productName?.toString().orEmpty() }.getOrDefault("") else route.name
         val kind = c.getString(kindLabel)
         rows += c.getString(R.string.nerd_output) to (if (name.isBlank()) kind else c.getString(R.string.nerd_output_named, kind, name))
         device?.sampleRates?.maxOrNull()?.takeIf { it > 0 }?.let { rows += c.getString(R.string.nerd_output_max_rate) to khz(it) }
-        am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()?.let { rows += c.getString(R.string.nerd_mixer_rate) to khz(it) }
+        val mixerRate = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+        mixerRate?.let { rows += c.getString(R.string.nerd_mixer_rate) to khz(it) }
+        val srcRate = f?.sampleRate?.takeIf { it > 0 }
+        val directSupported = if (android.os.Build.VERSION.SDK_INT >= 33 && srcRate != null) {
+            runCatching {
+                val format = android.media.AudioFormat.Builder()
+                    .setSampleRate(srcRate)
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO)
+                    .build()
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                AudioManager.getDirectPlaybackSupport(format, attrs) != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED
+            }.getOrDefault(false)
+        } else false
+        rows += c.getString(R.string.nerd_audio_api) to c.getString(
+            if (directSupported) R.string.nerd_audio_api_direct else R.string.nerd_audio_api_mixer
+        )
+        if (srcRate != null && mixerRate != null) {
+            val resampled = !directSupported && srcRate != mixerRate
+            rows += c.getString(R.string.nerd_resampling) to if (resampled) {
+                c.getString(R.string.nerd_resampling_yes, khz(srcRate), khz(mixerRate))
+            } else {
+                c.getString(R.string.nerd_resampling_no)
+            }
+        }
+        val dspActive = com.music.spotui.data.preferences.EqualizerPref.enabled ||
+            com.music.spotui.data.preferences.EqualizerPref.speed != 1f ||
+            com.music.spotui.data.preferences.EqualizerPref.skipSilence ||
+            (CrossfadePref.seconds > 0 && !AutoMix.on) ||
+            AutoMix.on
+        rows += c.getString(R.string.nerd_bit_perfect) to c.getString(
+            when {
+                dspActive -> R.string.nerd_bit_perfect_dsp
+                directSupported && route.kind == AudioRoute.Kind.USB_DAC -> R.string.nerd_bit_perfect_direct
+                else -> R.string.nerd_bit_perfect_mixer
+            }
+        )
+        val cellular = com.music.spotui.data.DataSaver.metered
+        val customProfile = com.music.spotui.data.preferences.getOutputStreamingQuality(c, route.kind, cellular)
+        val eff = customProfile ?: com.music.spotui.data.preferences.getStreamingQuality(c, cellular)
+        val netLabel = c.getString(if (cellular) R.string.nerd_profile_cellular else R.string.nerd_profile_wifi)
+        rows += c.getString(R.string.nerd_audio_profile) to "$kind · $netLabel → ${c.getString(streamingLabel(eff))}"
         return rows
     }
 
+    private suspend fun spotifySection(c: Context, local: Boolean): NerdSection {
+        val rows = ArrayList<Pair<String, String>>()
+        val title = c.getString(R.string.nerd_section_spotify)
+        val remote = SongPlayer.activeDevice.value
+        if (remote != null) {
+            rows += c.getString(R.string.nerd_device) to remote.name
+            return NerdSection(title, rows, c.getString(R.string.nerd_spotify_remote))
+        }
+        val page = app.myspoti.host.android.MyspotiRuntime.spotify.player
+        rows += c.getString(R.string.nerd_device) to c.getString(R.string.nerd_device_this_phone)
+        val extension = Extensions.mirrorBy.value
+        rows += c.getString(R.string.nerd_mirror) to when {
+            extension != null -> c.getString(R.string.nerd_mirror_extension, extension)
+            AccountSync.listen.running -> c.getString(R.string.nerd_mirror_on)
+            else -> c.getString(R.string.nerd_mirror_off)
+        }
+        // The level the page is given (the lowest one while it only mirrors), and what it says it plays aloud.
+        rows += c.getString(R.string.nerd_requested) to c.getString(streamingLabel(StreamingQuality.of(page.streamingLevel)))
+        // AutoMix on while Spotify plays: why its songs are not mixed.
+        if (!local && AutoMix.on) com.music.spotui.ui.components.autoMixReasonText(AutoMix.whyNot())?.let { rows += c.getString(R.string.nerd_automix) to c.getString(it) }
+        if (!local) {
+            val (bitrate, mime) = page.audioInfo()
+            rows += c.getString(R.string.nerd_page_reports) to
+                if (bitrate > 0) "${codecName(mime)} · ${bitrate / 1000} kbit/s" else c.getString(R.string.nerd_page_reports_none)
+        }
+        return NerdSection(title, rows, c.getString(R.string.nerd_spotify_note))
+    }
 }

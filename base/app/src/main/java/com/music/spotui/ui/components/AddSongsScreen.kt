@@ -104,8 +104,8 @@ fun AddSongsScreen(page: ContextPageModel, onClose: (added: Boolean) -> Unit) {
         val skip = (inList + added + seen).map { "spotify:track:$it" }
         val got = withContext(Dispatchers.IO) {
             runCatching { MyspotiRuntime.api.playlists.recommended(page.uri, limit = SUGGESTIONS, skip = skip) }
-                .getOrDefault(emptyList()).map(Graph.api::songOf)
-        }.filter { it.spotifyTrackId !in inList }
+                .getOrDefault(emptyList()).map(Graph.api::songOf).distinctBy { it.spotifyTrackId }
+        }.filter { it.spotifyTrackId.isNotBlank() && it.spotifyTrackId !in inList }
         got.forEach { seen += it.spotifyTrackId }
         suggestions = got
     }
@@ -120,7 +120,7 @@ fun AddSongsScreen(page: ContextPageModel, onClose: (added: Boolean) -> Unit) {
 
     val close = { onClose(added.isNotEmpty()) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(AppBackground).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp)) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = close)) {
                     Icon(Icons.Default.Close, contentDescription = stringResource(R.string.add_songs_close), tint = AppText)
@@ -151,10 +151,12 @@ fun AddSongsScreen(page: ContextPageModel, onClose: (added: Boolean) -> Unit) {
             val list = if (searching) results else suggestions
             LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
                 if (!searching) item(key = "suggestions-title") {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp)) {
-                        Text(stringResource(R.string.recommended_songs), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { suggestionsRound++ }) {
-                            Text(stringResource(R.string.recommended_songs_refresh), color = AppText, fontWeight = FontWeight.Bold)
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp)) {
+                            Text(stringResource(R.string.recommended_songs), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { suggestionsRound++ }) {
+                                Text(stringResource(R.string.recommended_songs_refresh), color = AppText, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

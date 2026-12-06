@@ -87,7 +87,7 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
     var menuOpen by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val np by SongPlayer.nowPlaying
-    val uri = "spotify:episode:$episodeId"
+    val uri = if (episodeId.startsWith("spotify:")) episodeId else "spotify:episode:$episodeId"
     val playing = np.uri == uri && SongPlayer.isPlaying()
     val saved = SongPlayer.library[uri] == true
 
@@ -108,7 +108,7 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
         )
     }
 
-    Box(Modifier.fillMaxSize().background(AppBackground)) {
+    Box(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill)) {
         LazyColumn(
             contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()),
             modifier = Modifier.fillMaxSize(),
@@ -117,7 +117,7 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(headerTint(Color(0xFF34302B), 0f), AppBackground)))
+                        .background(Brush.verticalGradient(listOf(headerTint(Color(0xFF34302B), 0f), com.music.spotui.ui.theme.PageFade)))
                         .statusBarsPadding(),
                 ) {
                     Box(
@@ -129,7 +129,7 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.35f)),
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.lbl_back), tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = Color.White)
                     }
                     GlideImage(
                         model = episode?.coverUri,
@@ -159,7 +159,7 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                                .clickable { navController.navigate(showRoute(showId, episode?.singer.orEmpty())) },
+                                .clickable { navController.navigate(showRoute(if (episode?.isChapter == true) "spotify:audiobook:$showId" else showId, episode?.singer.orEmpty())) },
                         ) {
                             GlideImage(
                                 model = episode?.coverUri,

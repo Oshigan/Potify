@@ -1,4 +1,5 @@
 package com.music.spotui.ui.screens
+import app.myspoti.host.android.AppLog
 
 import android.content.Context
 import android.graphics.BitmapFactory
@@ -125,7 +126,7 @@ private val installScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.
 internal fun toastError(ctx: Context, t: Throwable) {
     if (t is kotlinx.coroutines.CancellationException) return
     // The whole chain in the log: a cancellation wrapped in another exception still shows here.
-    app.myspoti.host.android.Logbook.log("ext: not installed: " + generateSequence(t) { it.cause }.take(4).joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" })
+    AppLog.d("ext: not installed: " + generateSequence(t) { it.cause }.take(4).joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" })
     Toast.makeText(ctx.applicationContext, ctx.getString(R.string.extensions_error, t.message ?: t.toString()), Toast.LENGTH_LONG).show()
 }
 
@@ -363,6 +364,7 @@ internal fun categoryLabel(c: Category?): Int = when (c) {
     null -> R.string.extensions_cat_all
     Category.LYRICS -> R.string.extensions_cat_lyrics
     Category.PLAYBACK -> R.string.extensions_cat_playback
+    Category.LIBRARY -> R.string.extensions_cat_library
     Category.DISCOVERY -> R.string.extensions_cat_discovery
     Category.STATS -> R.string.extensions_cat_stats
     Category.LOOK -> R.string.extensions_cat_look
@@ -482,18 +484,10 @@ internal fun Dot(color: Color, size: Dp = 10.dp) =
 
 @Composable
 internal fun Page(titleRes: Int?, navController: NavController, title: String? = null, top: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
-    // Immersive look: the shared page scaffold (large title into the glass bar) around the same content.
-    if (com.music.spotui.ui.navigation.isImmersive()) {
-        com.music.spotui.ui.immersive.pages.ImmersivePage(title = title ?: stringResource(titleRes!!), onBack = { navController.popBackStack() }) {
-            item(key = "ext:top") { top() }
-            item(key = "ext:content") { Column(Modifier.fillMaxWidth()) { content() } }
-        }
-        return
-    }
-    Column(Modifier.fillMaxSize().background(AppBackground).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill).statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(4.dp)) {
             IconButton(onClick = { navController.popBackStack() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.lbl_back), tint = AppText)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
             }
             Text(title ?: stringResource(titleRes!!), color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -507,30 +501,17 @@ internal fun ExtSection(title: Int) = ExtSection(stringResource(title))
 
 @Composable
 internal fun ExtSection(title: String) {
-    if (com.music.spotui.ui.navigation.isImmersive()) {
-        Text(title.uppercase(), style = com.music.spotui.ui.immersive.Immersive.Caption,
-            modifier = Modifier.padding(start = 36.dp, end = 20.dp, top = 18.dp, bottom = 6.dp))
-        return
-    }
     Text(title.uppercase(), color = AppAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
         letterSpacing = 1.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp))
 }
 
 @Composable
 internal fun ExtDivider() {
-    if (com.music.spotui.ui.navigation.isImmersive()) Spacer(Modifier.height(8.dp))
-    else HorizontalDivider(color = tone(0xFF2A2A2A), modifier = Modifier.padding(top = 8.dp))
+    HorizontalDivider(color = tone(0xFF2A2A2A), modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable
 internal fun SwitchRow(label: String, detail: String, checked: Boolean, detailColor: Color = AppMuted, onChecked: (Boolean) -> Unit) {
-    if (com.music.spotui.ui.navigation.isImmersive()) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(com.music.spotui.ui.immersive.Immersive.Card)
-            .background(com.music.spotui.ui.immersive.Immersive.Raised)) {
-            com.music.spotui.ui.immersive.pages.ImmersiveSwitchRow(label, checked, onChecked, detail = detail, detailColor = detailColor)
-        }
-        return
-    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)

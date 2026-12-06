@@ -5,12 +5,6 @@ import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.AppMuted
 import com.music.spotui.ui.theme.AppAccent
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
-import androidx.compose.ui.draw.clip
-import com.music.spotui.ui.immersive.Immersive
-import com.music.spotui.ui.immersive.pages.ImmersiveChoiceRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,8 +33,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.myspoti.engine.R
 import com.music.spotui.data.preferences.DownloadQuality
+import com.music.spotui.data.preferences.StreamingQuality
 import com.music.spotui.data.preferences.getDownloadQuality
+import com.music.spotui.data.preferences.getStreamingQuality
 import com.music.spotui.data.preferences.setDownloadQuality
+import com.music.spotui.data.preferences.setStreamingQuality
+
+/** The streaming levels of the Web Player, one choice; saved and applied at once. */
+@Composable
+fun StreamingQualityPicker(modifier: Modifier = Modifier, cellular: Boolean = false, title: Int = R.string.quality_streaming_title) {
+    val ctx = LocalContext.current
+    var current by remember(cellular) { mutableStateOf(getStreamingQuality(ctx, cellular)) }
+    // Very high (256 kbit/s) is the Web Player's level for Premium accounts: offered once the plan
+    // read says Premium (reported: no higher quality with a Premium account), and kept in the
+    // list while chosen (another account of the phone may be the free one).
+    val premium by app.myspoti.spotify.AccountPlan.premium.collectAsState()
+    QualityGroup(
+        title = stringResource(title),
+        detail = stringResource(R.string.quality_streaming_detail),
+        options = listOfNotNull(
+            Option(StreamingQuality.AUTO, R.string.quality_streaming_auto, R.string.quality_streaming_auto_detail),
+            Option(StreamingQuality.LOW, R.string.quality_streaming_low, R.string.quality_streaming_low_detail),
+            Option(StreamingQuality.NORMAL, R.string.quality_streaming_normal, R.string.quality_streaming_normal_detail),
+            Option(StreamingQuality.HIGH, R.string.quality_streaming_high, R.string.quality_streaming_high_detail),
+            Option(StreamingQuality.VERY_HIGH, R.string.quality_streaming_very_high, R.string.quality_streaming_very_high_detail)
+                .takeIf { premium == true || current == StreamingQuality.VERY_HIGH },
+        ),
+        selected = current,
+        onSelect = { current = it; setStreamingQuality(ctx, it, cellular) },
+        modifier = modifier,
+    )
+}
 
 /** Downloads: off, FLAC CD quality or FLAC hi-res; saved at once. */
 @Composable
@@ -70,20 +93,6 @@ private fun <T> QualityGroup(
     title: String, detail: String, options: List<Option<T>>, selected: T,
     onSelect: (T) -> Unit, modifier: Modifier = Modifier,
 ) {
-    // Immersive: the same choices as its Settings pages, a grouped list with a check.
-    if (com.music.spotui.ui.navigation.isImmersive()) {
-        Column(modifier.fillMaxWidth().padding(horizontal = 20.dp).selectableGroup()) {
-            Text(title, style = Immersive.Headline, modifier = Modifier.padding(top = 4.dp))
-            Text(detail, style = Immersive.Caption.copy(color = Color.White.copy(alpha = 0.72f)), modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
-            Column(Modifier.fillMaxWidth().clip(Immersive.Card).background(Immersive.Raised.copy(alpha = 0.92f))) {
-                options.forEachIndexed { i, o ->
-                    ImmersiveChoiceRow(stringResource(o.label), selected = o.value == selected, detail = stringResource(o.detail), onClick = { onSelect(o.value) })
-                    if (i < options.lastIndex) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(0.5.dp).background(Immersive.Separator))
-                }
-            }
-        }
-        return
-    }
     Column(modifier.fillMaxWidth().selectableGroup()) {
         Text(title, color = AppText, fontSize = 17.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
@@ -166,7 +175,7 @@ fun DownloadAskHost() {
         confirmButton = {},
         dismissButton = {
             androidx.compose.material3.TextButton(onClick = { DownloadAsk.pending = null }) {
-                Text(stringResource(R.string.lbl_cancel), color = AppText)
+                Text(stringResource(R.string.add_to_playlist_button_cancel), color = AppText)
             }
         },
     )
@@ -175,23 +184,20 @@ fun DownloadAskHost() {
 /** Downloads come from extensions: say so where the tap happened, and lead to the store. */
 @Composable
 private fun NeedSourceDialog() {
-    val immersive = com.music.spotui.ui.navigation.isImmersive()
     val close = { DownloadAsk.needSource = false }
-    val ink = if (immersive) Immersive.Text else AppText
-    val accent = if (immersive) Immersive.Accent else AppAccent
     LookAlertDialog(
         onDismissRequest = close,
         containerColor = tone(0xFF282828),
-        title = { Text(stringResource(R.string.downloads_need_source_title), color = ink) },
-        text = { Text(stringResource(R.string.downloads_need_source_detail), color = if (immersive) Immersive.TextSecondary else AppMuted, fontSize = 14.sp) },
+        title = { Text(stringResource(R.string.downloads_need_source_title), color = AppText) },
+        text = { Text(stringResource(R.string.downloads_need_source_detail), color = AppMuted, fontSize = 14.sp) },
         confirmButton = {
             androidx.compose.material3.TextButton(onClick = {
                 close()
                 DownloadAsk.openRoute.tryEmit(com.music.spotui.ui.navigation.Routes.Extensions.route)
-            }) { Text(stringResource(R.string.setup_ext_browse), color = accent, fontWeight = FontWeight.Bold) }
+            }) { Text(stringResource(R.string.setup_ext_browse), color = AppAccent, fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = close) { Text(stringResource(R.string.lbl_cancel), color = ink) }
+            androidx.compose.material3.TextButton(onClick = close) { Text(stringResource(R.string.add_to_playlist_button_cancel), color = AppText) }
         },
     )
 }

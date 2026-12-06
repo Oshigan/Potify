@@ -1,9 +1,36 @@
 package app.myspoti.host.android
 
+import android.annotation.SuppressLint
 import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 /**
- * A hidden page's channel to the app ([HiddenPageHost]), where the interface object is
+ * Gives the Web Player page a `window.<name>.postMessage(string)` channel to the app.
+ *
+ * An `addJavascriptInterface` object is injected into every frame of the WebView, whatever its
+ * origin: the player page embeds a google.com reCAPTCHA iframe, which could then post to the
+ * app. A web message listener is only injected into frames of [PLAYER_ORIGIN], and only the
+ * main frame's messages are taken. WebViews without the feature fall back to the interface,
+ * guarded by a secret (see [PlayerChannel]); the page calls the same `postMessage` either way.
+ * Returns the fallback channel to arm at each page start, or null when the listener is used.
+ */
+@SuppressLint("JavascriptInterface")
+internal fun WebView.exposeToPlayer(name: String, onMessage: (String) -> Unit): PlayerChannel? {
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+        WebViewCompat.addWebMessageListener(this, name, setOf(PLAYER_ORIGIN)) { _, message, _, isMainFrame, _ ->
+            if (isMainFrame) message.data?.let(onMessage)
+        }
+        return null
+    }
+    return PlayerChannel(name, onMessage).also { addJavascriptInterface(it, name) }
+}
+
+private const val PLAYER_ORIGIN = "https://open.spotify.com"
+
+/**
+ * Fallback channel for WebViews without web message listeners, where the interface object is
  * reachable from every frame. A message is only taken when it starts with the page's secret:
  * a random token, new at each page start ([newPage]), that [shim] hands to the main frame's
  * script only. The shim replaces `window.<name>` in the top document by a wrapper that keeps the
@@ -36,7 +63,7 @@ internal class PlayerChannel(private val name: String, private val onMessage: (S
         val t = token
         if (t.isEmpty() || message.length <= t.length || !message.startsWith(t) || message[t.length] != '.') {
             val n = refused.incrementAndGet()
-            Logbook.logEvery("channel-refused-$name", 60_000, "$name message without the page's secret ignored ($n so far)")
+            AppLog.d("$name message without the page's secret ignored ($n so far)")
             return
         }
         onMessage(message.substring(t.length + 1))

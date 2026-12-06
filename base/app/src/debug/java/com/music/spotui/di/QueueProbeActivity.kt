@@ -3,23 +3,13 @@ package com.music.spotui.di
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import com.music.spotui.data.entity.SongsModel
-import com.music.spotui.ui.immersive.lyrics.ImmersiveQueuePanel
+import com.music.spotui.ui.components.QueueSheet
+import com.music.spotui.ui.theme.SpotuiTheme
 
 /**
- * Debug builds only: the player's queue panel over a made-up queue of [ROWS] songs of an extension
- * (the local player's rows), as tall as in the player, to drag rows on an emulator:
+ * Debug builds only: the player's queue sheet over a made-up queue of [ROWS] songs of an extension
+ * (the local player's rows), to drag rows on an emulator:
  * adb shell am start -n <package>/com.music.spotui.di.QueueProbeActivity [--ei queued <n>]
  */
 class QueueProbeActivity : ComponentActivity() {
@@ -36,14 +26,7 @@ class QueueProbeActivity : ComponentActivity() {
             nextUp = items.drop(queuedCount),
         ))
         setContent {
-            Column(Modifier.fillMaxSize().background(Color(0xFF3B2A2E)).statusBarsPadding()) {
-                // The player's header (cover, title) above the panel, its controls under it.
-                Box(Modifier.fillMaxWidth().height(110.dp).background(Color(0xFF2A1E21)))
-                Box(Modifier.fillMaxWidth().weight(1f)) {
-                    ImmersiveQueuePanel(Modifier.fillMaxSize(), PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp))
-                }
-                Box(Modifier.fillMaxWidth().height(330.dp).background(Color(0xFF2A1E21)))
-            }
+            SpotuiTheme { QueueSheet(contextName = "Probe playlist", onDismiss = ::finish) }
         }
     }
 

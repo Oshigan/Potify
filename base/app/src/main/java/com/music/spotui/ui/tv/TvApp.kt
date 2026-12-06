@@ -54,9 +54,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.focusable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -121,6 +127,7 @@ fun TvApp() {
     // The tab the player was opened from, for Back.
     var from by remember { mutableStateOf(TvTab.Home) }
     val pages = remember { mutableStateListOf<TvPage>() }
+    var blackout by remember { mutableStateOf(false) }
     fun select(t: TvTab) {
         if (t == TvTab.NowPlaying && tab != TvTab.NowPlaying) from = tab
         pages.clear()
@@ -129,23 +136,45 @@ fun TvApp() {
     val open: (TvPage) -> Unit = { pages += it }
     val played: () -> Unit = { select(TvTab.NowPlaying) }
 
-    BackHandler(enabled = pages.isNotEmpty()) { pages.removeAt(pages.lastIndex) }
-    BackHandler(enabled = pages.isEmpty() && tab == TvTab.NowPlaying) { tab = from }
-    BackHandler(enabled = pages.isEmpty() && (tab == TvTab.Library || tab == TvTab.Search)) { tab = TvTab.Home }
+    BackHandler(enabled = blackout) { blackout = false }
+    BackHandler(enabled = !blackout && pages.isNotEmpty()) { pages.removeAt(pages.lastIndex) }
+    BackHandler(enabled = !blackout && pages.isEmpty() && tab == TvTab.NowPlaying) { tab = from }
+    BackHandler(enabled = !blackout && pages.isEmpty() && (tab == TvTab.Library || tab == TvTab.Search || tab == TvTab.Extensions || tab == TvTab.Settings)) { tab = TvTab.Home }
 
-    TvFrame(tab, ::select) {
-        when {
-            // The player's artist opens over the tab it was opened from.
-            tab == TvTab.NowPlaying -> TvNowPlaying(onArtist = { id, name -> tab = from; pages.clear(); pages += TvPage.Artist(id, name) })
-            pages.isNotEmpty() -> when (val p = pages.last()) {
-                is TvPage.Songs -> TvSongs(p.entry, played)
-                is TvPage.Artist -> TvArtist(p, open, played)
-                is TvPage.Show -> TvShow(p, played)
+    Box(Modifier.fillMaxSize()) {
+        TvFrame(tab, ::select) {
+            when {
+                // The player's artist opens over the tab it was opened from.
+                tab == TvTab.NowPlaying -> TvNowPlaying(
+                    onArtist = { id, name -> tab = from; pages.clear(); pages += TvPage.Artist(id, name) },
+                    onBlackout = { blackout = true },
+                )
+                pages.isNotEmpty() -> when (val p = pages.last()) {
+                    is TvPage.Songs -> TvSongs(p.entry, played)
+                    is TvPage.Artist -> TvArtist(p, open, played)
+                    is TvPage.Show -> TvShow(p, played)
+                }
+                tab == TvTab.Home -> TvHome(open)
+                tab == TvTab.Library -> TvLibrary(open)
+                tab == TvTab.Extensions -> TvExtensions()
+                tab == TvTab.Settings -> TvSettings(onBlackout = { blackout = true })
+                else -> TvSearch(open, played)
             }
-            tab == TvTab.Home -> TvHome(open)
-            tab == TvTab.Library -> TvLibrary(open)
-            tab == TvTab.Extensions -> TvExtensions()
-            else -> TvSearch(open, played)
+        }
+        if (blackout) {
+            val wakeFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { delay(50); wakeFocus.requestFocus() } }
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color.Black)
+                    .focusRequester(wakeFocus)
+                    .focusable()
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown) { blackout = false; return@onPreviewKeyEvent true }
+                        false
+                    }
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { blackout = false },
+            )
         }
     }
 }
@@ -154,11 +183,12 @@ fun TvApp() {
 @Composable
 internal fun TvFrame(tab: TvTab, onSelect: (TvTab) -> Unit, page: @Composable () -> Unit) {
     val labels = mapOf(
-        TvTab.Home to stringResource(R.string.lbl_tab_home),
+        TvTab.Home to stringResource(R.string.navigationbar_musicappitems_home_title),
         TvTab.Library to stringResource(R.string.aa_library),
-        TvTab.Search to stringResource(R.string.lbl_tab_search),
+        TvTab.Search to stringResource(R.string.navigationbar_musicappitems_search_title),
         TvTab.Extensions to stringResource(R.string.extensions_title),
         TvTab.NowPlaying to stringResource(R.string.immersive_shell_now_playing),
+        TvTab.Settings to stringResource(R.string.tv_tab_settings),
     )
     Box(Modifier.fillMaxSize().background(TvBg)) {
         // The player runs under the bar to the top of the screen; the other pages start below it.
@@ -188,10 +218,10 @@ private fun TvHome(onOpen: (TvPage) -> Unit) {
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun TvHomeShelves(greeting: String, feedSections: List<HomeSection>, onOpen: (TvPage) -> Unit) {
-    val likedName = stringResource(R.string.lbl_liked_songs)
-    val homeName = stringResource(R.string.lbl_tab_home)
-    val kinds = TvKinds(stringResource(R.string.lbl_album), stringResource(R.string.lbl_playlist),
-        stringResource(R.string.lbl_artist), stringResource(R.string.lbl_podcast))
+    val likedName = stringResource(R.string.collection_liked_songs_title)
+    val homeName = stringResource(R.string.navigationbar_musicappitems_home_title)
+    val kinds = TvKinds(stringResource(R.string.album), stringResource(R.string.assisted_curation_search_playlist),
+        stringResource(R.string.artist_subtitle), stringResource(R.string.album_type_podcast))
     val sections = remember(feedSections, likedName) {
         feedSections.withoutDj()
             .map { s -> s.copy(items = s.items.filter { it.page(likedName) != null }) }
@@ -220,7 +250,6 @@ internal fun TvHomeShelves(greeting: String, feedSections: List<HomeSection>, on
                 }
             }
         }
-        item(key = "support") { TvSupport() }
     }
     LaunchedEffect(sections.isNotEmpty()) { if (sections.isNotEmpty()) runCatching { delay(80); first.requestFocus() } }
 }
@@ -228,6 +257,7 @@ internal fun TvHomeShelves(greeting: String, feedSections: List<HomeSection>, on
 /** The words over the featured banner: what kind of item it shows. */
 private class TvKinds(val album: String, val playlist: String, val artist: String, val show: String) {
     fun of(item: HomeItem) = when (item) {
+        is HomeItem.Song -> ""
         is HomeItem.Album -> album
         is HomeItem.Playlist -> playlist
         is HomeItem.Artist -> artist
@@ -237,17 +267,19 @@ private class TvKinds(val album: String, val playlist: String, val artist: Strin
 
 /** The page a Home card opens, or null for one the TV cannot open (a card with no id, a single episode). */
 private fun HomeItem.page(likedName: String): TvPage? = when (this) {
-    is HomeItem.Album -> if (id.isBlank()) null else TvPage.Songs(LibraryEntry(id, name, artists.ifBlank { subtitle }, imageUrl, isPlaylist = false, uri = "spotify:album:$id"))
+    is HomeItem.Song -> null
+    is HomeItem.Album -> if (id.isBlank()) null else TvPage.Songs(LibraryEntry(id, name, artists.ifBlank { subtitle }, imageUrl, isPlaylist = false, uri = if (id.contains(':')) id else "spotify:album:$id"))
     is HomeItem.Playlist -> when {
         id == Api.HomeCache.LIKED_SONGS_ID -> TvPage.Songs(LibraryEntry("collection", likedName, "", imageUrl, isPlaylist = true, uri = LIKED))
-        id.isNotBlank() -> TvPage.Songs(LibraryEntry(id, name, subtitle, imageUrl, isPlaylist = true, uri = "spotify:playlist:$id"))
+        id.isNotBlank() -> TvPage.Songs(LibraryEntry(id, name, subtitle, imageUrl, isPlaylist = true, uri = if (id.contains(':')) id else "spotify:playlist:$id"))
         else -> null
     }
     is HomeItem.Artist -> if (id.isBlank()) null else TvPage.Artist(id, name)
-    is HomeItem.Show -> if (id.isBlank() || isEpisode || !Features.PODCASTS) null else TvPage.Show(id, name)
+    is HomeItem.Show -> if (id.isBlank() || isEpisode || !Features.PODCASTS) null else TvPage.Show(uri.ifBlank { id }, name)
 }
 
 private fun HomeItem.subtitleText(): String = when (this) {
+    is HomeItem.Song -> song.singer
     is HomeItem.Album -> artists.ifBlank { subtitle }
     is HomeItem.Playlist -> subtitle
     is HomeItem.Show -> subtitle
@@ -269,7 +301,7 @@ private fun TvLibrary(onOpen: (TvPage) -> Unit) {
         val flow = if (f == null) Graph.api.getLibraryRoot() else Graph.api.getLibraryFolder(f.folderUri)
         when (val r = flow.first { it !is Response.Loading }) {
             is Response.Success -> {
-                val liked = LibraryEntry("collection", context.getString(R.string.lbl_liked_songs), "", Api.HomeCache.LIKED_COVER, isPlaylist = true, uri = LIKED)
+                val liked = LibraryEntry("collection", context.getString(R.string.collection_liked_songs_title), "", Api.HomeCache.LIKED_COVER, isPlaylist = true, uri = LIKED)
                 entries = (if (f == null) listOf(liked) else emptyList()) + r.data.filter { it.folderUri.isNotEmpty() || it.opens() }.filterNot { it.uri == LIKED }
             }
             else -> failed = true
@@ -317,21 +349,35 @@ private fun TvSearch(onOpen: (TvPage) -> Unit, onPlayed: () -> Unit) {
     }
     LaunchedEffect(Unit) { runCatching { delay(80); field.requestFocus() } }
     Column(Modifier.fillMaxSize().padding(top = 16.dp)) {
-        TextField(query, { query = it }, singleLine = true, placeholder = { Text(stringResource(R.string.immersive_shell_search_hint)) },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { asked = query.trim() }),
-            shape = RoundedCornerShape(12.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color(0xFF2C2C2E), unfocusedContainerColor = Color(0xFF1C1C1E),
-                focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = TvAccent,
-            ),
-            modifier = Modifier.padding(horizontal = TvSpace.start).width(560.dp).focusRequester(field))
+        Row(
+            Modifier.padding(horizontal = TvSpace.start),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TextField(query, { query = it }, singleLine = true, placeholder = { Text(stringResource(R.string.immersive_shell_search_hint)) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { asked = query.trim() }),
+                shape = RoundedCornerShape(12.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFF2C2C2E), unfocusedContainerColor = Color(0xFF1C1C1E),
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = TvAccent,
+                ),
+                modifier = Modifier.width(520.dp).focusRequester(field))
+            TvPillButton(Icons.Default.Search, stringResource(R.string.tv_search_button), filled = true) {
+                asked = query.trim()
+            }
+            if (query.isNotEmpty()) {
+                TvPillButton(Icons.Default.Clear, stringResource(R.string.tv_clear_button), filled = false) {
+                    query = ""; asked = ""; found = null; failed = false
+                }
+            }
+        }
         Spacer(Modifier.height(20.dp))
         val f = found
         when {
             failed -> Text(stringResource(R.string.search_failed), color = TvSubtle, fontSize = 16.sp, modifier = Modifier.padding(start = TvSpace.start))
             f == null -> Unit
-            f.isEmpty() -> Text(context.getString(R.string.lbl_no_results, asked), color = TvSubtle, fontSize = 16.sp,
+            f.isEmpty() -> Text(context.getString(R.string.assisted_curation_search_empty_view_no_result_title, asked), color = TvSubtle, fontSize = 16.sp,
                 modifier = Modifier.padding(start = TvSpace.start))
             else -> TvSearchResults(f, onOpen) { s -> play(s, null, listOf(s)); onPlayed() }
         }
@@ -345,7 +391,7 @@ internal fun TvSearchResults(f: SearchResults, onOpen: (TvPage) -> Unit, onSong:
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 60.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         if (f.songs.isNotEmpty()) item("songs") {
             Column(Modifier.padding(horizontal = TvSpace.start)) {
-                TvSectionTitle(stringResource(R.string.lbl_filter_songs), Modifier)
+                TvSectionTitle(stringResource(R.string.assisted_curation_search_filter_songs), Modifier)
                 val songs = f.songs.take(8)
                 Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                     listOf(songs.take(4), songs.drop(4)).forEach { part ->
@@ -356,7 +402,7 @@ internal fun TvSearchResults(f: SearchResults, onOpen: (TvPage) -> Unit, onSong:
         }
         val artists = f.artists.filter { it.id.isNotBlank() }
         if (artists.isNotEmpty()) item("artists") {
-            TvShelf(stringResource(R.string.lbl_filter_artists)) {
+            TvShelf(stringResource(R.string.assisted_curation_search_filter_artists)) {
                 itemsIndexed(artists, key = { i, a -> "$i:${a.id}" }) { _, a ->
                     TvAlbumCard(a.name, "", a.coverUri, 140.dp, round = true) { onOpen(TvPage.Artist(a.id, a.name)) }
                 }
@@ -364,7 +410,7 @@ internal fun TvSearchResults(f: SearchResults, onOpen: (TvPage) -> Unit, onSong:
         }
         val albums = f.albums.filter { it.spotifyId.isNotBlank() }
         if (albums.isNotEmpty()) item("albums") {
-            TvShelf(stringResource(R.string.lbl_filter_albums)) {
+            TvShelf(stringResource(R.string.assisted_curation_search_filter_albums)) {
                 itemsIndexed(albums, key = { i, a -> "$i:${a.spotifyId}" }) { _, a ->
                     TvAlbumCard(a.name, a.artists, a.coverUri, 156.dp) {
                         onOpen(TvPage.Songs(LibraryEntry(a.spotifyId, a.name, a.artists, a.coverUri, isPlaylist = false, uri = "spotify:album:${a.spotifyId}")))
@@ -373,7 +419,7 @@ internal fun TvSearchResults(f: SearchResults, onOpen: (TvPage) -> Unit, onSong:
             }
         }
         if (f.playlists.isNotEmpty()) item("playlists") {
-            TvShelf(stringResource(R.string.lbl_filter_playlists)) {
+            TvShelf(stringResource(R.string.assisted_curation_search_filter_playlists)) {
                 itemsIndexed(f.playlists, key = { i, e -> "$i:${e.uri}" }) { _, e ->
                     TvAlbumCard(e.name, e.subtitle, e.coverUri, 156.dp) { onOpen(TvPage.Songs(e)) }
                 }
@@ -381,7 +427,7 @@ internal fun TvSearchResults(f: SearchResults, onOpen: (TvPage) -> Unit, onSong:
         }
         val shows = if (Features.PODCASTS) f.shows.filter { it.id.isNotBlank() } else emptyList()
         if (shows.isNotEmpty()) item("shows") {
-            TvShelf(stringResource(R.string.lbl_filter_podcasts)) {
+            TvShelf(stringResource(R.string.assisted_curation_search_filter_podcasts)) {
                 itemsIndexed(shows, key = { i, sh -> "$i:${sh.id}" }) { _, sh ->
                     TvAlbumCard(sh.name, sh.publisher, sh.coverUri, 156.dp) { onOpen(TvPage.Show(sh.id, sh.name)) }
                 }
@@ -443,7 +489,7 @@ internal fun TvSongsPage(entry: LibraryEntry, p: ContextPageModel, onPlay: () ->
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = TvSpace.default))
                 val owner = p.ownerName.ifBlank { entry.subtitle }
                 if (owner.isNotBlank()) Text(owner, style = TvType.titleSmall, color = TvAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (p.tracks.isNotEmpty()) Text(pluralStringResource(R.plurals.lbl_n_songs, p.tracks.size, p.tracks.size),
+                if (p.tracks.isNotEmpty()) Text(pluralStringResource(R.plurals.liked_songs_header_metadata_text, p.tracks.size, p.tracks.size),
                     style = TvType.bodySmall, modifier = Modifier.padding(top = 2.dp))
                 Row(Modifier.padding(top = TvSpace.default), horizontalArrangement = Arrangement.spacedBy(TvSpace.small + TvSpace.tiny)) {
                     TvPillButton(Icons.Default.PlayArrow, stringResource(R.string.immersive_player_play), filled = true, modifier = Modifier.focusRequester(playFocus), onClick = onPlay)
@@ -530,12 +576,12 @@ private const val LIKED = "spotify:collection:tracks"
 
 /** A Library row the TV opens: a playlist, an album, an artist or (podcasts on) a show. */
 private fun LibraryEntry.opens() = ":playlist:" in uri || ":album:" in uri || ":artist:" in uri || uri == LIKED ||
-    (Features.PODCASTS && ":show:" in uri)
+    (Features.PODCASTS && (":show:" in uri || ":audiobook:" in uri))
 
 /** The page a Library row opens. */
 private fun LibraryEntry.page(): TvPage = when {
     ":artist:" in uri -> TvPage.Artist(uri.substringAfterLast(':'), name)
-    ":show:" in uri -> TvPage.Show(uri.substringAfterLast(':'), name)
+    ":show:" in uri || ":audiobook:" in uri -> TvPage.Show(uri, name)
     else -> TvPage.Songs(this)
 }
 

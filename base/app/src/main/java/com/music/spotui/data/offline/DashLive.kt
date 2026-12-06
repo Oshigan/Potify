@@ -100,6 +100,8 @@ internal class DashLive(
     /** What the manifest says: where the init and the segments are, and each segment's length. */
     data class Plan(val initUrl: String, val segmentUrls: List<String>, val timescale: Long, val durations: LongArray)
 
+    internal class HttpStatusException(val code: Int) : IOException("segment HTTP $code")
+
     companion object {
         /** Segments kept per song: two readers, each with the one it is on and the one before. */
         private const val KEPT_SEGMENTS = 4
@@ -109,7 +111,7 @@ internal class DashLive(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, DashLive>>?) = size > 4
         }
         private const val KEEP_MS = 10 * 60_000L
-        private const val LOG = app.myspoti.host.android.Logbook.LOG
+        private const val LOG = app.myspoti.host.android.WebPlayerHost.LOG
 
         /** The live file of [manifestB64] (kept a few minutes: the player opens it again on every seek). */
         fun open(manifestB64: String, headers: Map<String, String>, userAgent: String): DashLive {
@@ -128,6 +130,9 @@ internal class DashLive(
                 DashLive(initBytes + sidx(plan.timescale, plan.durations, segmentSizes), plan.segmentUrls, segmentSizes, fetched = { i, n, ms ->
                     android.util.Log.d(LOG, "dash: segment ${i + 1}/${plan.segmentUrls.size} fetched, $n bytes in $ms ms")
                 }, fetch = get)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw java.io.InterruptedIOException("dash manifest load interrupted").apply { initCause(e) }
             } catch (e: java.util.concurrent.ExecutionException) {
                 throw (e.cause as? IOException) ?: IOException(e.cause)
             } finally {
@@ -176,21 +181,46 @@ internal class DashLive(
         private fun connect(url: String, method: String, headers: Map<String, String>, userAgent: String, range: String? = null) =
             MediaHttp.open(url, method, headers, buildMap { put("User-Agent", userAgent); range?.let { put("Range", it) } })
 
-        private fun httpBytes(url: String, headers: Map<String, String>, userAgent: String): ByteArray =
+        /** Retries transient I/O or 5xx CDN hiccups briefly while failing fast on 4xx refusals and interrupts. */
+        internal fun <T> retryTransient(sleepMs: (Long) -> Unit = Thread::sleep, block: () -> T): T {
+            var attempt = 0
+            while (true) {
+                try {
+                    return block()
+                } catch (e: IOException) {
+                    val permanent = Thread.currentThread().isInterrupted ||
+                        e is java.io.InterruptedIOException ||
+                        (e is HttpStatusException && e.code < 500)
+                    if (permanent || attempt >= 2) throw e
+                    attempt++
+                    try {
+                        sleepMs(150L * attempt)
+                    } catch (ie: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw java.io.InterruptedIOException("retry interrupted").apply { initCause(ie) }
+                    }
+                }
+            }
+        }
+
+        private fun httpBytes(url: String, headers: Map<String, String>, userAgent: String): ByteArray = retryTransient {
             connect(url, "GET", headers, userAgent).use { c ->
-                if (c.response.code !in 200..299) throw IOException("segment HTTP ${c.response.code}")
+                if (c.response.code !in 200..299) throw HttpStatusException(c.response.code)
                 c.response.body.bytes()
             }
+        }
 
         /** A segment's length: HEAD, else the total of a one-byte range. */
-        private fun size(url: String, headers: Map<String, String>, userAgent: String): Long {
+        private fun size(url: String, headers: Map<String, String>, userAgent: String): Long = retryTransient {
             connect(url, "HEAD", headers, userAgent).use { h ->
                 val n = h.response.header("Content-Length")?.toLongOrNull() ?: -1L
-                if (h.response.code in 200..299 && n > 0) return n
+                if (h.response.code in 200..299 && n > 0) return@retryTransient n
             }
             connect(url, "GET", headers, userAgent, range = "bytes=0-0").use { r ->
                 val total = r.response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
-                return total ?: throw IOException("segment size unknown (HTTP ${r.response.code})")
+                if (total != null) return@retryTransient total
+                throw if (r.response.code !in 200..299) HttpStatusException(r.response.code)
+                else IOException("segment size unknown (HTTP ${r.response.code})")
             }
         }
     }

@@ -10,8 +10,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * New version check against the GitHub releases of [BuildConfig.UPDATE_REPO]
- * (set by the CI build; empty in local builds, which never check).
+ * Checks GitHub releases of [BuildConfig.UPDATE_REPO] (empty in local builds, which never check).
  * Automatic checks at most once an hour (launch/resume) and every 6 h while open. The release's
  * APK is downloaded and installed in the app ([AppUpdater]).
  */
@@ -55,7 +54,7 @@ object UpdateChecker {
         if (repo.isBlank()) return@withContext null
         val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong("checked_at", 0L) < INTERVAL_MS || now - prefs.getLong("tried_at", 0L) < RETRY_MS) return@withContext pending(prefs, manual)
+        if (prefs.getString("source", null) == repo && (now - prefs.getLong("checked_at", 0L) < INTERVAL_MS || now - prefs.getLong("tried_at", 0L) < RETRY_MS)) return@withContext pending(prefs, manual)
         store(prefs, fetch(repo, force = false), now)
         pending(prefs, manual)
     }
@@ -78,6 +77,10 @@ object UpdateChecker {
 
     private fun store(prefs: android.content.SharedPreferences, result: Fetch, now: Long) {
         val e = prefs.edit()
+        if (prefs.getString("source", null) != BuildConfig.UPDATE_REPO) {
+            e.remove("version").remove("url").remove("notes").remove("apk")
+                .remove("checked_at").putString("source", BuildConfig.UPDATE_REPO)
+        }
         when (result) {
             // A failure keeps the last answer: "up to date" must not come from a failed request.
             is Fetch.Err -> e.putLong("tried_at", now)
@@ -89,10 +92,6 @@ object UpdateChecker {
     }
 
     private fun fetch(repo: String, force: Boolean): Fetch = try {
-        // Stable builds follow "latest", which never includes pre-releases. A beta build
-        // reads the list: the newest beta, compared with [isNewer].
-        // Both channels read the list: the repository also carries Myspoti's releases (2.x, whose
-        // "latest" is one of them), never this app's.
         val bust = if (force) "&_=${System.currentTimeMillis()}" else ""
         val url = "https://api.github.com/repos/$repo/releases?per_page=20$bust"
         val request = Request.Builder().url(url).header("Accept", "application/vnd.github+json")
@@ -101,22 +100,20 @@ object UpdateChecker {
             if (!r.isSuccessful) return@use Fetch.Err(r.code == 429 || (r.code == 403 && r.header("x-ratelimit-remaining") == "0"))
             val text = r.body.string()
             val list = org.json.JSONArray(text).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
-            // Betas and releases are two apps (different package names, one cannot update the
-            // other): each one is offered its own channel only.
-            // A pre-release that is not a version of the app (a test build's tag) is never offered.
             Fetch.Ok(newest(list))
         }
     } catch (e: Exception) { Fetch.Err(false) }
 
     /**
      * The newest release of this app and channel in [releases] (GitHub's list): a stable build takes
-     * releases, a beta pre-releases, and only those that carry this app's APK for this phone. The
-     * repository also holds Myspoti's releases (2.x, numbered above this app's 1.x, with Myspoti APKs
-     * this app cannot install): read as this app's, they were offered as updates opening their page.
+     * releases, a beta pre-releases, and only those that carry this app's APK for this phone.
      */
     internal fun newest(releases: List<JSONObject>, beta: Boolean = isBeta, abis: List<String> = deviceAbis, name: String = BuildConfig.APK_NAME): Release? =
         releases.filter { !it.optBoolean("draft") && it.optBoolean("prerelease") == beta && isVersionTag(it.optString("tag_name")) }
-            .map { Release(it.getString("tag_name").removePrefix("v"), it.getString("html_url"), cleanNotes(it.optString("body")), apkAsset(it, beta, abis, name)) }
+            .map { release ->
+                val tag = release.getString("tag_name")
+                Release(tag.removePrefix("v"), release.optString("html_url"), cleanNotes(release.optString("body")), apkAsset(release, beta, abis, name))
+            }
             .filter { it.apkUrl.isNotEmpty() }
             .reduceOrNull { best, next -> if (isNewer(next.version, best.version)) next else best }
 
@@ -126,6 +123,7 @@ object UpdateChecker {
 
     /** The latest release known, if newer than this build and (unless [manual]) not dismissed. */
     private fun pending(prefs: android.content.SharedPreferences, manual: Boolean = false): Release? {
+        if (prefs.getString("source", null) != BuildConfig.UPDATE_REPO) return null
         val version = prefs.getString("version", null) ?: return null
         val url = prefs.getString("url", null) ?: return null
         if (!manual && prefs.getString("dismissed", null) == version) return null
@@ -193,7 +191,9 @@ object UpdateChecker {
             val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
             if (x != y) return x > y
         }
-        // Same version number: release > beta, then the higher beta.
+        fun revision(v: String) = v.substringAfter('-', "").toLongOrNull() ?: 0L
+        val ra = revision(candidate); val rb = revision(current)
+        if (ra != rb) return ra > rb
         fun beta(v: String) = if (!v.contains('-')) Int.MAX_VALUE else Regex("(\\d+)$").find(v)?.value?.toIntOrNull() ?: 0
         return beta(candidate) > beta(current)
     }

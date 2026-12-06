@@ -2,13 +2,139 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## Unreleased
+
+- **Translations**: filled missing Russian interface and Wear OS strings, and translated labels for themes, wallpapers, account selection, full-screen lyrics and radio in other supported languages.
+
+- **Korean**: expanded the Korean translation across the Android app, playback notifications and Wear OS companion.
+
+- **Spotify playback recovery**: a failed native stream no longer claims it is still playing. When the web player acknowledges Next without moving, Revera retries the intended track only once before reloading the player.
+- **YouTube Music account**: select YTM for Android Home, library and search, with compact shelves, speed dial, pins, liked music and playlist actions. Streams play through its web player with native controls, background playback and lyrics timed to the actual media position.
+- **YTM downloads and radio**: download tracks and lists through installed download-source extensions, keep their YTM identity and play them locally. Online recommendations can follow single songs and downloads. **Continue after playlist** is a separate switch, off by default; playlist rows no longer include the doubled suggestions YTM returns below its own list. The queue filters use YTM's own choices.
+- **Immersive cover size**: adjust the regular cover with a slider capped at 45% of the previous full-screen expansion range, then use a separate **Full-screen cover art** switch. The regular size is kept when switching modes; labels use Immersive typography.
+- **Russian display settings**: translated Smooth display and Cool down when hot, including their descriptions and active status.
+
+- **Live Radio shuffle**: turning off Live Radio prevents an in-progress shuffle from starting a station afterward.
+
+- **Live Radio stats for nerds**: while a station plays, Stats for nerds shows a Live Radio stream section read from the stream itself: protocol (HLS, Icecast, SHOUTcast, HTTP), the stream URL and where redirects ended, codec with profile, sample rate, mono or stereo, MIME type, server, stream format and the stream's own metadata. The bit rate is measured from the bytes received (or, for HLS, the playlist variant being played); a server's announced bit rate and the directory's listing are shown apart and marked as unverified. What a stream does not tell shows as not available.
+- **Live Radio favorites**: the star in the player saves the station playing to Live Radio favorites (and removes it again), in both looks and on TV. Spotify likes and extension songs are unchanged. Favorites can be moved with a new Move button on the list, the way playlists are, and the order is kept.
+- **Live Radio share**: sharing a station sends only the stream address the player is using (for HLS, its playlist), nothing else.
+- **Live Radio home**: the suggested stations are a new random draw of the directory every time the page opens or is pulled down, and a Shuffle button plays a random working station of the whole directory, trying a few streams at most.
+- **Lyrics and queue on Live Radio**: their buttons are greyed out while a station plays and work as before for every other source.
+
+- **Skip stuck on the native player**: the Next button's native-player path could hang for ever on one step and then only queue taps ("playing but not playing, can't skip"). Each step now times out after 8 s; a skip that leaves the player on the same song is asked again after 6 s, then the next song is played by name, then the page takes over. The stuck steps are written to the log.
+- **Stuck on an ad**: when a skip made Spotify queue an ad the native player has no way past ("ad stalled" in the log), it stopped on the old song at 0:00 and ignored every skip. It now hands over to the page at once, which plays the ad and the songs after it, and plays the next song.
+- **Skip that does nothing**: when a skip left the player on the same song, paused or silent (the page was reloading, dead or answered "ok" and did nothing), the skip stayed held for ever. Now, 7 s after a skip that has not moved on, the next song is played by name; if the page is still on the same song 6 s later, it is loaded again and plays on. A pause, a later skip, an ad or another device playing cancels the check.
+- **120 Hz and heat**: Settings > Data & battery has Smooth display (asks the screen for its highest refresh rate, 120 Hz where it has it, at the current resolution; on by default) and Cool down when hot (on by default). When Android reports the phone is warm, the app drops to 60 Hz, lowers video and animation rates and stops wallpaper videos and looping artwork until the phone has been cooler for a minute. The battery saver still caps at 60 Hz.
+- **Themes** (Spicetify-style): Settings has a Themes page in both looks. Install a `theme.json` from your phone or a link, pick the theme and one of its colour schemes (accent, page, cards, text, muted text; optional text size and hidden parts). Catppuccin, Rosé Pine, Dracula, Nord, Gruvbox and Tokyo Night come with the app. An extension's look applies over the theme; see docs/themes.
+- **Match the wallpaper** (Themes, on by default): the accent, page, card and text colours follow the wallpaper every time it changes, from the picture or frames of the video.
+- **Wallpaper**: Settings has a Wallpaper page in both looks (Classic: Appearance; Immersive: Display) that sets a picture or a silent looping video behind every page, from your phone, a link or an extension's `ui.wallpapers`, with a dimming slider. The Immersive look's glass and frosted bars show it through. Videos stop in the energy saver and when the app is not on screen; the black background setting hides it.
+
+- **Native Spotify playback**: rapid Next taps can jump directly to their destination when the current queue is known.
+
+- **Native Spotify playback**: slow background preloading no longer blocks Next. Cold playback requests the header and first audio fragment together. Seeking reuses buffered startup audio and does not wait for an unrelated preload.
+
+- **Native Spotify playback**: fixes playback stopping on the last song of a list. The end-of-list event now carries the song so autoplay survives a device change, a Connect transfer no longer holds up the next command's acknowledgement (rapid Next taps no longer wait seconds per song), a device that takes playback without being picked here is undone so the music comes back to the phone, and a dropped dealer connection re-registers and resumes the song from where it stopped even when the app was marked paused.
+
+## 1.0.10
+
+- **Spotify playback**: Pause now controls the Web Player when it is playing instead of sending the command to an idle native engine.
+- **Search playback**: tracks opened from search keep accurate playback state when Spotify metadata is disabled.
+- **Podcasts and audiobooks**: chapters, show navigation, progress and playback context now work consistently across Classic, Immersive and TV layouts.
+- **Liked Songs genres**: genre filters can be used while browsing and playing Liked Songs.
+- **Immersive lyrics**: fullscreen lyrics animate into and out of the player.
+- **Community**: updated every Revera Discord link to the current invite.
+- **Playback**: Music no longer pauses by itself when a mirrored Spotify song starts unheard in the Web Player and Android sends a pause to our media session.
+
+## 1.0.9
+
+- **Spotify code sign-in**: send and confirm email-code requests through a dedicated transport while retaining the embedded sign-in page and its session cookies.
+- **Verification note**: code delivery was verified; full sign-in and session retention remain pending confirmation.
+
+
+## 1.0.8
+
+- **Updates**: Revera now checks for updates on its own Forgejo and downloads APKs directly from the release server. Install this version over 1.0.7 to switch to the new source.
+
+## 1.0.7
+
+- **Lyrics appearance**: choose text size (70–140%) and a pastel text colour in Lyrics settings in either layout, with an Automatic option to restore the original colours.
+- **Home recommendations**: choose Spotify, YouTube Music or both without changing the playback source. YouTube Music uses the connected session for its home shelves.
+
+- **Search**: replacing a query while typing no longer treats the cancelled request as a failed search.
+
+- **Lyrics readability**: reserve a separate side rail for Immersive romanization and translation controls so long, wrapped lyrics cannot scroll behind them.
+- **Lyric sources**: word-synced lyrics can use matching translations from the already-requested catalogues in priority order, even when the catalogue has no backing vocals.
+- **Lyrics**: a recording with romanized lines can now also show matching translations supplied by another lyrics source.
+
+- **Queue search**: the Immersive queue page can now filter upcoming songs by title or artist without changing playback order.
+- **Dynamic queue mood chips & Surprise Me**: choose `Spotify`, `YT Music`, or `Both` as the recommendation provider for the queue, reshape upcoming tracks by mood/genre (including `Similar` and `Familiar` seeded from the whole queue) without interrupting playback, or launch a one-tap Surprise Me mix from both the Classic and Immersive queue screens.
+- **Playlist suggestions provider**: choose `Spotify`, `YT Music`, or `Both` in the playlist Add Songs recommendations view.
+- **Save queue as playlist**: save the current queue directly as a Spotify playlist from both the Classic and Immersive queue headers, with options to include or exclude the current track and upcoming context (saving only manually queued songs).
+- **Per-output audio profiles & expanded Stats for Nerds**: configure streaming quality per audio output (USB DAC, wired headphones, Bluetooth, speaker) with automatic switching on device connect/disconnect, and view Audio API, resampling, bit-perfect, and active profile status in Stats for Nerds.
+
+- **Lyrics translation**: if a requested translation fails, the player now shows an error instead of silently dismissing the loading indicator.
+
+- **Temporary media cache**: optional clearing of the previous session's streamed media when the cache first opens after restarting the app. Downloads, artwork and account data are kept; disabled by default.
+
+- **Local lyrics**: cached lyrics now distinguish recordings by full artist credits, album and duration when there is no track ID.
+
+- **Album artwork**: enable a gentle looping zoom on the playing cover in Classic or Immersive. It uses the cover itself, not a video.
+- **Lyrics controls**: align the Immersive player's romanization and translation toggles vertically along the right edge.
+- **Classic queue screen**: find upcoming songs by title or artist without changing playback order.
+
+- **Playback speed**: adjust locally played songs from 0.5× to 2× directly in the player menu. Episodes open the podcast speed slider in both layouts.
+
+- **Spotify search**: a failed category no longer discards successful results from the other music categories.
+
+- **Spotify Connect volume**: playback recovery no longer assumes 100% volume when connecting to a device with no known volume setting.
+
+- **Voice search**: dictate a query with the device’s speech recognizer and see results directly in Classic or Immersive Search. Google Search is no longer required.
+
+- **Playback**: retrying an extension stream no longer forces playback to resume if you paused while the source was being resolved.
+- **Extension queue notifications**: extensions granted playback events can receive the next five published queue entries, including queue changes, without polling Spotify's queue API.
+- **Immersive player controls**: optionally hide the drag handle, add a Stats for nerds shortcut, or show Canvas without playback controls. Tap the video to bring the controls back.
+
+- **Native Spotify playback**: fixed a case where the player stayed silent after an ad break even after Spotify made the next song available.
+- **Local Spotify ad blocker**: enabled ad host filtering, state-machine ad transition rewriting (`advance -> skip_next`), pre-end ad bypass, reload fallback on stuck ads, and native engine `ad_disallow` recovery for local free-account playback in addition to Spotify Connect.
+- **Multi-line lyrics preview**: in Lyrics settings, choose whether the Immersive player scrolls 1, 2 (current + next), or 3 (previous + current + next) lines inside a fixed lyric strip above the track title.
+- **Immersive UI & translations**: replaced the playlist/album track sort dropdown with a glass bottom sheet (`ImmersiveGlassSheet`) and added missing Simplified Chinese settings and badge translations.
+- **Badges**: allow redeeming and refreshing badges using the cached account ID when the WebView profile is not ready yet, and replace the active badge when redeeming a new code.
+- **A-B loop**: set, fine-tune (`-1s`/`+1s`), and clear A–B loop points from the Now Playing track menu or directly via the player scrubber pill across local, extension, Spotify, and Cast playback.
+- **Android TV improvements**: added **Night Blackout** screen-off mode (wakes on any remote key), **Sleep Timer**, a **Settings** tab (Spotify Connect sync, Autoplay, Battery Saver, Sign Out), Search/Clear remote buttons, and enabled Spotify Connect Wi-Fi phone steering by default on TV.
+- **CDN & VPN reliability**: added a 4 s timeout on native Rust CDN fetches with instant fallback to Android `HttpEngine`/Cronet, shorter Rust connection pool timeouts, and host penalty reset when all CDNs fail (fixes long startup delays and VPN-switch skips).
+- **Playback & Connect fixes**: restored extension audio source priority (`spotifyFirst = false`), fixed Autoplay continuing when disabled, fixed tapping a track in a list while connected to a remote Spotify Connect device, prevented AutoMix stutter during rapid manual skipping, fixed ghost `NativeAudio` devices staying active across restarts, prevented false-positive `skip chain` pauses on rapid user skips, and unblocked extension title/artist matching when Spotify WebView is not ready for ISRC lookups.
+- **Packaging**: unified `app.revera.dev` as the default `applicationId` across all builds and aligned Android audio native libraries for 16 KB page sizes.
+
+## 1.0.6
+
+- **New Revera launcher icon**: vector **R** mark across all accent icon variants (`green`, `blue`, `orange`, `pink`, `purple`, monochrome, and Wear OS).
+- **Word-by-word inline lyrics**: live swept word-by-word fill directly in the player's lyric strip above the track title (with line-by-line fallback).
+- **Spotify Connect PC control**: fixed `next`, `previous`, `pause`, `resume`, and `seek` when transferring playback from Revera to a PC or remote Connect device.
+- **Mixed playlists**: local device files and Spotify tracks in the same playlist now stay in a unified queue and hand off cleanly between `LocalPlayer` and Spotify.
+- **Lyrics & BetterLyrics**: added **BetterLyrics** word-by-word provider, fixed Classic lyrics action bar wrapping on wide translations, and fixed empty/whitespace word lists hiding the active line.
+- **CDN failover & reliability**: penalized slow or failing Spotify CDN hosts so subsequent chunks/tracks stay on fast CDNs, added cold-start `library.contains` retry on `page ready`, online listen sync for downloaded Spotify tracks, `Music during calls` focus handling, and hardened badge signature verification.
+
+## 1.0.4
+
+- **BitChord Immersive Player & dynamic track colors**: full-bleed edge-to-edge hero cover with bottom dissolve, vivid reflected artwork backdrop, live synced lyric preview strip above the seek bar, centered `Lossless` / `Hi-Res Lossless` shimmer badge, rounded BitChord transport glyphs, clean bottom action bar, and dynamic track-tinted mini-player & app-wide accents.
+- **Hide podcasts**: new `Hide podcasts` toggle in Display settings removes podcasts, shows, and episodes from Home, Search, Your Library, Recently Played, What's New, and Android Auto.
+- **Playlist & library sharing**: direct Share button on playlist and album headers, in Your Library item menus, and in Blend, YouTube Music, and local playlist menus.
+- **32-bit Android (`ARMv7` / `armeabi-v7a`)**: full native audio CDN transport and release APKs alongside 64-bit (`ARMv8`), `universal`, and `TV`.
+- **Podcast playback speed**: works across native audio, Web Player, and offline downloads (`0.5×`–`3×` slider and presets), remembered across episodes while keeping music at `1×`.
+- **AutoMix long tracks**: analysis ceiling raised from ~8 min to **18 minutes** (`largeHeap`, chunked mel spectrogram, and mono fallback on low-memory phones).
+- **Skip buttons & player reliability**: fixed Connect command lock deadlocks, cold-start and slow-extension skip drops, single-song `Next` continuation, double-tap `Previous`, interactive cover-swipe + button transitions, and crash/double-start bugs.
+
 ## 1.0.0
 
-- 🎧 **A player of extensions**: Orpheon plays your files, Live Radio and what the extensions you install bring; songs, albums and artists come from public catalogs (Deezer, iTunes, MusicBrainz).
-- 🔎 **Catalog songs play from your extensions**: a song found in a search, an album or an artist page goes straight to your audio sources.
-- 👋 **No account needed**: the first launch offers YouTube Music or no account at all.
-- 🧩 **Extensions**: blocks open catalog items (`deezer:album:…`), and `myspoti-cli play` takes them too.
-- 🧩 **An extension-based player**: Orpheon hosts no content and ships no source; the extensions you install are yours to choose, and their sources yours to have the right to use. The store refuses extensions that circumvent a protection, block ads or distribute content without the rights.
+- 🎉 **Myspoti is now Orpheon**, the name the community chose. It installs as a new app next to Myspoti: sign in again and add your extensions back, then Myspoti can go. Myspoti 2.4.1 offers to install it. The icon is a placeholder until the real one is made.
+- 🔗 **Sign in a computer from its QR code** with the phone's camera, and the first launch asks which music account you use (Spotify, YouTube Music or none) before any sign-in.
+- 🎧 **Smoother listening**: the mirror of your plays on Spotify stays on its song (no more jumping back to the playlist's song or pausing by itself), the music pauses again for calls and other apps, and an extension's song no longer cuts off when the extension switches to another version of the file.
+- 🔋 **Less battery**: the Spotify mirror is no longer decoded when it is muted, and the song's Canvas video gives its decoder back while the app is in the background.
+- 🎛️ **AutoMix**: the player's motion after a mix plays smoothly.
+- 🎬 **Music videos** are found again on phones (they never were in the previous builds).
+- 💬 **Genius** can be turned off in Settings, Lyrics: nothing is asked of Genius then.
+- 🛠️ **Fixes**: the player's controls stay in place on a phone held upright, a queue song carried past the top of the list goes to its head, the Classic search hint sits after the magnifier, the search cursor no longer shows through the player, "Not on Spotify" only when Spotify said so, and the Immersive invitation is not shown again right after the first launch.
 
 ## 2.4.0
 
@@ -331,7 +457,7 @@ This release installs as **Myspoti**, next to Myspoti Beta if you have it.
 - **Restart the player** in the profile menu, for when the music stops responding.
 - **Battery saver**: Myspoti's own saver is independent of Android's (which already lowers the screen rate) and only follows its switch. The AMOLED theme is its own choice too, and returning to the app no longer looks up a music video for nothing.
 - **Crossfade**: no background work when it is off, and the setting is kept when the player reloads.
-- **About** in the profile menu: the version, the [Discord server](https://discord.gg/jXKnGVFnGS) and the source code.
+- **About** in the profile menu: the version, the [Discord server](https://discord.gg/TtxSAvhUc) and the source code.
 - **Support Myspoti**: Myspoti is free and has no ads; you can now support it on Ko-fi from the profile menu or About. A short reminder appears a day after installing this version, then every 2 weeks; "No thanks" closes it, and nothing is locked behind a donation.
 - New versions are checked every 3 hours instead of once a day.
 - Your Library still opens Local Files and Downloaded without a connection, and the notification shows the cover of local and downloaded songs.

@@ -75,18 +75,10 @@ fun ExtensionPageScreen(navController: NavController, id: String) {
     val network = Action.NETWORK.key in granted
     val any = Action.NETWORK_ANY in granted
 
-    if (com.music.spotui.ui.navigation.isImmersive()) {
-        com.music.spotui.ui.immersive.pages.ImmersiveExtensionPageFrame(
-            title = loaded?.getOrNull()?.title ?: e?.name ?: id,
-            subtitle = stringResource(R.string.ext_from, e?.name ?: id),
-            onBack = { navController.popBackStack() },
-        ) { ExtensionPageBody(id, loaded, hosts, network, any, shield.isNotEmpty()) }
-        return
-    }
-    Column(Modifier.fillMaxSize().background(AppBackground).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill).statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(4.dp)) {
             IconButton(onClick = { navController.popBackStack() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.lbl_back), tint = AppText)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
             }
             Column {
                 Text(loaded?.getOrNull()?.title ?: e?.name ?: id, color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -170,7 +162,7 @@ private class SandboxClient(private val hosts: List<String>, private val network
         // OkHttp with the sandbox's Dns: a name that resolves to a local address is never connected to,
         // and no redirect is followed (a redirect would escape the allowed hosts).
         return runCatching {
-            val req = okhttp3.Request.Builder().url(url).header("User-Agent", "Myspoti-Extension-Page/1").get().build()
+            val req = okhttp3.Request.Builder().url(url).header("User-Agent", "Potify-Extension-Page/1").get().build()
             val client = app.myspoti.extensions.SafeNet.client.newBuilder()
                 .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS).readTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build()
             client.newCall(req).execute().use { r ->

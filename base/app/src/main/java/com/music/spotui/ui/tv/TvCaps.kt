@@ -1,9 +1,9 @@
 package com.music.spotui.ui.tv
+import app.myspoti.host.android.AppLog
 
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
-import app.myspoti.host.android.Logbook
 
 /**
  * What a TV can carry, measured once at start: its memory, its cores and whether it runs 64-bit
@@ -27,6 +27,13 @@ object TvCaps {
     /** On a TV: what has no screen there is turned off, and the energy saver on for a weak one. */
     fun apply(context: Context) {
         if (!Tv.isTv(context)) return
+        val prefs = context.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("tv_mirror_seeded", false)) {
+            prefs.edit().putBoolean("tv_mirror_seeded", true).apply()
+            if (!com.music.spotui.data.preferences.ConnectMirrorPref.on) {
+                com.music.spotui.data.preferences.ConnectMirrorPref.set(context, true)
+            }
+        }
         val c = runCatching { probe(context) }.getOrNull() ?: return
         // Analysing every song (Beat This on ONNX) for a mix whose settings the TV does not show.
         if (com.music.spotui.automix.AutoMix.on) com.music.spotui.automix.AutoMix.set(false)
@@ -36,7 +43,7 @@ object TvCaps {
         // Notifications are not read on a TV.
         if (com.music.spotui.data.NewReleaseNotifier.on) com.music.spotui.data.NewReleaseNotifier.setOn(context, false)
         if (c.weak && !app.myspoti.power.EnergySettings.state.value.manualSaver) app.myspoti.power.EnergySettings.setSaver(true)
-        Logbook.log("tv: ${c.ramMb} MB${if (c.lowRam) " (low RAM)" else ""}, ${c.cores} cores, ${if (c.abi64) "64" else "32"}-bit, Android ${c.sdk}: " +
+        AppLog.d("tv: ${c.ramMb} MB${if (c.lowRam) " (low RAM)" else ""}, ${c.cores} cores, ${if (c.abi64) "64" else "32"}-bit, Android ${c.sdk}: " +
             "AutoMix, clips, Canvas and release notices off${if (c.weak) ", energy saver on (weak)" else ""}")
     }
 }

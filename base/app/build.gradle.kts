@@ -12,11 +12,11 @@ val keystoreProperties = Properties().apply {
         keystorePropertiesFile.inputStream().use { load(it) }
     }
 }
+val debugKeystoreFile = rootProject.file("keystore/debug.keystore")
+val lineageFile = rootProject.file("keystore/${keystoreProperties.getProperty("lineageFile", "lineage.bin")}")
 
 // -PautomixLab: a test app with its own data, installed alongside every regular/dev build.
 val automixLab = findProperty("automixLab") != null
-// -Pclean: a debug build as its own app ("Orpheon Clean", id suffix .clean), next to every other one.
-val cleanApp = findProperty("clean") != null
 
 
 /** The ABIs a release has an APK for, and how they are named in it (UpdateChecker reads the same names). */
@@ -28,7 +28,8 @@ val ABI_NAMES = mapOf("arm64-v8a" to "ARMv8", "armeabi-v7a" to "ARMv7")
  * so their update check, which installs only its own package, opens the release page for these
  * instead of trying an APK it cannot install over itself.
  */
-val APK_NAME = "Orpheon"
+val APK_NAME = "Potify"
+val projectUrl = "https://github.com/amorish/Potify"
 
 android {
     testOptions {
@@ -44,24 +45,26 @@ android {
     // signed with the first key, as "Orpheon Beta"; releases are "app.orpheon",
     // signed with their own key, as "Orpheon". (Provisional ids: the rename from Myspoti.)
     // Local builds (no version given) are on the beta side, like the phone test builds.
-    val version = (findProperty("appVersionName") as String?) ?: "1.0.0"
+    val version = (findProperty("appVersionName") as String?) ?: "1.0.10"
     // "-beta" as in UpdateChecker.isBeta, one predicate for the app id, the label and the log stripping.
     val beta = findProperty("appVersionName") == null || version.contains("-beta")
     defaultConfig {
-        applicationId = if (automixLab) "app.myspoti.automixlab" else if (beta) "app.orpheon.beta" else "app.orpheon"
-        manifestPlaceholders["appLabel"] = if (automixLab) "Myspoti Mix Lab" else if (beta) "Orpheon Beta" else "Orpheon"
+        applicationId = if (automixLab) "app.potify.automixlab" else "app.potify.dev"
+        manifestPlaceholders["appLabel"] = if (automixLab) "Potify Mix Lab" else "Potify"
         // The adb command line (com.music.spotui.cli): betas and debug builds only.
         manifestPlaceholders["cliEnabled"] = beta.toString()
         minSdk = 29
         targetSdk = 36
         // CI release builds pass the tag's version (-PappVersionName / -PappVersionCode).
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 200
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 100010
         versionName = version
-        // GitHub "owner/repo" whose releases the app checks for updates; empty = off
-        // (local builds). CI sets it to the repository it builds.
-        // Not in the dev and Mix Lab builds (below): no release carries their app id.
         buildConfigField("String", "UPDATE_REPO", "\"${if (automixLab) "" else (findProperty("updateRepo") as String?) ?: System.getenv("MYSPOTI_UPDATE_REPO") ?: ""}\"")
+        buildConfigField("String", "PROJECT_URL", "\"$projectUrl\"")
         buildConfigField("String", "APK_NAME", "\"$APK_NAME\"")
+        val badgeServerUrl = (findProperty("badgeServerUrl") as String?) ?: System.getenv("MYSPOTI_BADGE_SERVER_URL") ?: ""
+        val badgePublicKey = (findProperty("badgePublicKey") as String?) ?: System.getenv("MYSPOTI_BADGE_PUBLIC_KEY") ?: ""
+        buildConfigField("String", "BADGE_SERVER_URL", "\"$badgeServerUrl\"")
+        buildConfigField("String", "BADGE_PUBLIC_KEY", "\"$badgePublicKey\"")
         // -Pabis=arm64-v8a: one APK for one phone (the test builds). Without it, the ABI splits below.
         (findProperty("abis") as String?)?.let { ndk { abiFilters += it.split(",") } }
         // On-device tests (codecs): ./gradlew connectedDebugAndroidTest
@@ -82,6 +85,17 @@ android {
     if (stableRelease && !hasReleaseKey && gradle.startParameter.taskNames.any { Regex("(assemble|bundle|package|install)Release").containsMatchIn(it) })
         throw GradleException("A stable release needs the release key: set MYSPOTI_KEYSTORE (CI) or add keystore/keystore.properties.")
     signingConfigs {
+        if (debugKeystoreFile.exists()) {
+            getByName("debug") {
+                storeFile = debugKeystoreFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
         create("release") {
             if (envStore != null) {
                 storeFile = file(envStore)
@@ -94,15 +108,16 @@ android {
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
             }
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
     buildTypes {
         debug {
             // Installs next to the release apps (own data, own sign-in).
-            if (cleanApp) applicationIdSuffix = ".clean"
-            else if (!automixLab) applicationIdSuffix = ".dev"
-            manifestPlaceholders["appLabel"] = if (cleanApp) "Orpheon Clean" else if (automixLab) "Myspoti Mix Lab" else "Orpheon dev"
+            manifestPlaceholders["appLabel"] = if (automixLab) "Potify Mix Lab" else "Potify dev"
             manifestPlaceholders["cliEnabled"] = "true"
             buildConfigField("String", "UPDATE_REPO", "\"\"")
         }
@@ -113,8 +128,7 @@ android {
             // -PoverDev: the optimised build under the dev app's id, to measure the speed of a
             // beta on the test phone without replacing the signed beta installed there.
             if (findProperty("overDev") != null && !automixLab) {
-                applicationIdSuffix = ".dev"
-                manifestPlaceholders["appLabel"] = "Orpheon dev"
+                manifestPlaceholders["appLabel"] = "Potify dev"
                 buildConfigField("String", "UPDATE_REPO", "\"\"")
             }
             // The Mix Lab stays drivable from the CLI in its optimised build, as in its debug one.
@@ -125,8 +139,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Betas are release builds too, but their log reports read Log.v/d/i.
-            if (!beta) proguardFiles("proguard-strip-logs.pro")
         }
     }
     // One build, every APK a release carries (named by collectApks below): one per ABI, and the
@@ -139,7 +151,14 @@ android {
             isUniversalApk = true
         }
     }
-    packaging { jniLibs { excludes += listOf("lib/x86/**", "lib/x86_64/**") } }
+    packaging {
+        jniLibs {
+            if ((findProperty("abis") as String?)?.split(",")?.contains("x86_64") != true) {
+                excludes += "lib/x86_64/**"
+            }
+            excludes += "lib/x86/**"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -148,13 +167,13 @@ android {
 
 dependencies {
     implementation(project(":host-android"))
-    // YouTube Music as the account provider (listen sync, library read, metadata on the user's session).
-    implementation(project(":api-ytmusic"))
+    // The native engine: the account's audio outside the Web Player page (NativeAudio), behind its setting.
+    implementation(project(":engine-android"))
     // The watch's app asks this one for the account's session and playlists (WearLinkService).
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
     // AutoMix: song analysis and transition planning (pure Kotlin), Beat This on ONNX Runtime.
     implementation(project(":automix"))
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     // Third-party extensions: the sandbox (Rhino), manifests, packages and catalogues.
     implementation(project(":extensions"))
     // Metadata (search, albums, artists, ISRC) from several providers in the user's order, with signed script updates.
@@ -203,8 +222,6 @@ dependencies {
     // Used directly (Glide, GlideUrl, the disk cache...): beta10 only brings it at runtime.
     implementation("com.github.bumptech.glide:glide:5.0.9")
     implementation("androidx.palette:palette-ktx:1.0.0")
-    // Frosted (blurred) bars of the Immersive look. Apache-2.0.
-    implementation("dev.chrisbanes.haze:haze:1.3.1")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // Awaiting the watch link's tasks (Data Layer channels).
@@ -247,8 +264,8 @@ dependencies {
  */
 tasks.register("collectApks") {
     mustRunAfter("assembleRelease")
-    val version = (findProperty("appVersionName") as String?) ?: "1.0.0"
-    val beta = findProperty("appVersionName") == null || version.contains("-beta")
+    val version = (findProperty("appVersionName") as String?) ?: "1.0.10"
+    val beta = version.contains("-beta")
     val app = when { findProperty("overDev") != null -> "$APK_NAME-dev"; beta -> "$APK_NAME-Beta"; else -> APK_NAME }
     // Copies: the configuration cache cannot keep a reference to the script's own values.
     val abis = RELEASE_ABIS.toList()
@@ -271,3 +288,62 @@ tasks.register("collectApks") {
         dst.listFiles()?.sorted()?.forEach { println("${it.name}  ${it.length() / 1024 / 1024} MB") }
     }
 }
+
+// AGP has no SigningConfig option for APK Signature Scheme v3 proof-of-rotation.
+// Release APKs therefore receive the lineage in one final apksigner pass.
+val signReleaseApksWithLineage = tasks.register("signReleaseApksWithLineage") {
+    val hasProps = keystorePropertiesFile.exists() && lineageFile.isFile
+    val sdkDirProvider = androidComponents.sdkComponents.sdkDirectory
+    val debugKs = debugKeystoreFile
+    val lineage = lineageFile
+    val storeName = keystoreProperties.getProperty("storeFile", "")
+    val storeFile = if (storeName.isNotBlank()) rootProject.file("keystore/$storeName") else null
+    val keyAlias = keystoreProperties.getProperty("keyAlias", "")
+    val storePass = keystoreProperties.getProperty("storePassword", "")
+    val keyPass = keystoreProperties.getProperty("keyPassword", "")
+    val outputDirectory = layout.buildDirectory.dir("outputs/apk/release")
+    onlyIf { hasProps && storeFile != null }
+    doLast {
+        val signerName = if (System.getProperty("os.name").lowercase().contains("win")) "apksigner.bat" else "apksigner"
+        val apksigner = sdkDirProvider.get().asFile.resolve("build-tools").listFiles()
+            ?.sortedBy { it.name }
+            ?.lastOrNull()
+            ?.resolve(signerName)
+            ?: throw GradleException("Android SDK build-tools with $signerName is required for release signing.")
+        val relStore = storeFile ?: throw GradleException("Release storeFile missing.")
+        outputDirectory.get().asFile.walkTopDown().filter { it.extension == "apk" }.forEach { apk ->
+            val signedApk = apk.resolveSibling("${apk.nameWithoutExtension}.lineage.apk")
+            val signer = ProcessBuilder(
+                apksigner.absolutePath,
+                "sign",
+                "--ks", debugKs.absolutePath,
+                "--ks-key-alias", "androiddebugkey",
+                "--ks-pass", "env:POTIFY_DEBUG_KEY_PASSWORD",
+                "--key-pass", "env:POTIFY_DEBUG_KEY_PASSWORD",
+                "--lineage", lineage.absolutePath,
+                "--next-signer",
+                "--ks", relStore.absolutePath,
+                "--ks-key-alias", keyAlias,
+                "--ks-pass", "env:POTIFY_KEYSTORE_PASSWORD",
+                "--key-pass", "env:POTIFY_KEY_PASSWORD",
+                "--v1-signing-enabled", "false",
+                "--v2-signing-enabled", "true",
+                "--v3-signing-enabled", "true",
+                "--v4-signing-enabled", "false",
+                "--out", signedApk.absolutePath,
+                apk.absolutePath,
+            ).inheritIO()
+            signer.environment()["POTIFY_DEBUG_KEY_PASSWORD"] = "android"
+            signer.environment()["POTIFY_KEYSTORE_PASSWORD"] = storePass
+            signer.environment()["POTIFY_KEY_PASSWORD"] = keyPass
+            check(signer.start().waitFor() == 0) { "Could not apply signing lineage to ${apk.name}." }
+            check(apk.delete()) { "Could not replace ${apk.name} with its lineage-signed APK." }
+            check(signedApk.renameTo(apk)) { "Could not restore ${apk.name} after signing." }
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "assembleRelease") finalizedBy(signReleaseApksWithLineage)
+}
+tasks.named("collectApks") { dependsOn(signReleaseApksWithLineage) }

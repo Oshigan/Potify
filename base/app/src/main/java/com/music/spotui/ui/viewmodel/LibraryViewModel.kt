@@ -50,6 +50,8 @@ class LibraryViewModel constructor(
         _entries.value = Response.Success(LibraryEdits.applyTo(null, list))
     }
 
+    private var libraryJob: kotlinx.coroutines.Job? = null
+
     init {
         // Seed UI with the last-seen library immediately so it's visible offline.
         val cached = getCachedLibraryEntries(context)
@@ -60,9 +62,21 @@ class LibraryViewModel constructor(
         val cachedArtists = getCachedFollowedArtists(context)
         if (cachedArtists.isNotEmpty()) _followedArtists.value = cachedArtists
 
-        load()
-        loadAccount()
-        loadFollowedArtists()
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow {
+                com.music.spotui.data.preferences.AccountProviderPref.id
+            }.collect {
+                server = null
+                _entries.value = Response.Loading()
+                _account.value = Response.Loading()
+                _followedArtists.value = emptyList()
+                _followedShows.value = Response.Loading()
+                getCachedLibraryEntries(context).takeIf { it.isNotEmpty() }?.let { server = it; show() }
+                load()
+                loadAccount()
+                loadFollowedArtists()
+            }
+        }
     }
 
     private val _refreshing = MutableStateFlow(false)
@@ -79,26 +93,33 @@ class LibraryViewModel constructor(
         }
     }
 
-    fun load() = viewModelScope.launch(Dispatchers.IO) {
-        repository.provideLibrary().collect { response ->
-            // Offline: keep the saved library instead of replacing it with a
-            // spinner/error, so downloads stay reachable after a restart (#51).
-            if (response !is Response.Success && _entries.value is Response.Success) return@collect
-            // Nothing saved yet and no network: offer just the downloads (not cached).
-            if (response is Response.Error) {
-                _entries.value = Response.Success(emptyList())
-                return@collect
+    fun load(): kotlinx.coroutines.Job {
+        libraryJob?.cancel()
+        val provider = com.music.spotui.data.preferences.AccountProviderPref.id
+        return viewModelScope.launch(Dispatchers.IO) {
+            repository.provideLibrary().collect { response ->
+                if (provider != com.music.spotui.data.preferences.AccountProviderPref.id) return@collect
+                // Offline: keep the saved library instead of replacing it with a
+                // spinner/error, so downloads stay reachable after a restart (#51).
+                if (response !is Response.Success && _entries.value is Response.Success) return@collect
+                // Nothing saved yet and no network: offer just the downloads (not cached).
+                if (response is Response.Error) {
+                    _entries.value = Response.Success(emptyList())
+                    return@collect
+                }
+                if (response is Response.Success) {
+                    server = response.data
+                    show()
+                    cacheLibraryEntries(context, response.data)
+                } else _entries.value = response
             }
-            if (response is Response.Success) {
-                server = response.data
-                show()
-                cacheLibraryEntries(context, response.data)
-            } else _entries.value = response
-        }
+        }.also { libraryJob = it }
     }
 
     private fun loadFollowedArtists() = viewModelScope.launch(Dispatchers.IO) {
+        val provider = com.music.spotui.data.preferences.AccountProviderPref.id
         val artists = repository.provideFollowedArtists()
+        if (provider != com.music.spotui.data.preferences.AccountProviderPref.id) return@launch
         _followedArtists.value = artists
         if (artists.isNotEmpty()) cacheFollowedArtists(context, artists)
     }

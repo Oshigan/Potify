@@ -100,4 +100,32 @@ class DashLiveTest {
         assertArrayEquals(segs.getValue("s1"), buf)
         assertEquals(listOf("s1"), fetched)
     }
+
+    @Test fun transientCdnErrorsRetryWhileClientRefusalsFailImmediately() {
+        var calls = 0
+        val slept = mutableListOf<Long>()
+        val result = DashLive.retryTransient(sleepMs = { slept += it }) {
+            calls++
+            when (calls) {
+                1 -> throw java.io.IOException("connection reset")
+                2 -> throw DashLive.HttpStatusException(503)
+                else -> "ok"
+            }
+        }
+        assertEquals("ok", result)
+        assertEquals(3, calls)
+        assertEquals(listOf(150L, 300L), slept)
+
+        var forbiddenCalls = 0
+        try {
+            DashLive.retryTransient(sleepMs = { }) {
+                forbiddenCalls++
+                throw DashLive.HttpStatusException(403)
+            }
+            org.junit.Assert.fail("expected HttpStatusException(403)")
+        } catch (e: DashLive.HttpStatusException) {
+            assertEquals(403, e.code)
+        }
+        assertEquals(1, forbiddenCalls)
+    }
 }

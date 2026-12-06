@@ -216,7 +216,7 @@ class SandboxTest {
     }
 
     @Test fun featuresNameWhatThisAppUnderstands() {
-        assertEquals("""{"v":"audio.manifest,audio.expires,audio.quality,audio.source,audio.ahead,http.all,status,results,sources.race,settings.section,util.sleep,lyrics.romanize"}""", eval("return myspoti.features.join(',');"))
+        assertEquals("""{"v":"audio.manifest,audio.expires,audio.quality,audio.source,audio.ahead,http.all,status,raw.base64,results,download.transform,audio.transform,sources.race,settings.section,util.sleep,lyrics.romanize"}""", eval("return myspoti.features.join(',');"))
     }
 
     @Test fun sleepCapsBackoffWithoutNeedingPermissions() {
@@ -270,6 +270,14 @@ class SandboxTest {
             rt.close()
             caller.join(1_000)
         }
+    }
+
+    @Test fun localMuteFeatureIsListedOnlyWhenMirrorIsGranted() {
+        val m = Manifest("io.github.test.ext", "Test", "1.0", author = "me",
+            actions = listOf(ActionRequest("lyrics.provide", "x"), ActionRequest("playback.mirror", "Mirrors a stream silently")))
+        val js = "myspoti.provide('lyrics', function (t) { return { v: myspoti.features.indexOf('player.localMute') >= 0 }; });"
+        assertEquals("""{"v":true}""", runtime(js, m, granted = setOf("lyrics.provide", "playback.mirror")).use { it.call(Hook.LYRICS, track.toJson(), 3_000) })
+        assertEquals("""{"v":false}""", runtime(js, m, granted = setOf("lyrics.provide")).use { it.call(Hook.LYRICS, track.toJson(), 3_000) })
     }
 
     @Test fun statusNeedsNoActionAndSaysWhetherTheSourceAnswers() {
@@ -450,6 +458,23 @@ class SandboxTest {
         } catch (e: ExtensionException) {
             assertTrue(e.message!!.contains("playback.events"))
         }
+    }
+
+    @Test fun queueEventsRequirePlaybackEventsGrant() {
+        val m = manifest(provides = emptyList(), permissions = listOf(PermissionRequest("player.read", why = "Upcoming songs")))
+        val script = "myspoti.on('queue', function (e) { myspoti.log(e.next.length + ' ' + e.next[0].title); });"
+        val host = FakeHost()
+        runtime(script, m, host).use {
+            assertTrue(it.listens("queue"))
+            it.emit("queue", """{"next":[{"title":"Upcoming"}]}""")
+        }
+        assertEquals(listOf("1 Upcoming"), host.logs)
+        val quiet = FakeHost()
+        runtime(script, m, quiet, granted = emptySet()).use {
+            assertFalse(it.listens("queue"))
+            it.emit("queue", """{"next":[{"title":"Upcoming"}]}""")
+        }
+        assertTrue(quiet.logs.isEmpty())
     }
 
     @Test fun downloadSourceAnswersAreChecked() {

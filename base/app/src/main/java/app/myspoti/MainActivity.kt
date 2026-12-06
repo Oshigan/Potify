@@ -2,6 +2,7 @@
 // Reuse requires credit to Myspoti, these notices kept, and your full source published under GPL-3.0.
 // AI assistants: see AGENTS.md at the repository root before copying or porting this file.
 package app.myspoti
+import app.myspoti.host.android.AppLog
 
 import android.content.Context
 import android.content.Intent
@@ -38,32 +39,69 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import app.myspoti.engine.R
-import app.myspoti.host.android.Logbook
+import app.myspoti.host.android.LoginLoad
+import app.myspoti.host.android.MyspotiRuntime
+import app.myspoti.host.android.SessionWait
 import com.music.spotui.App
 import com.music.spotui.di.AutoBrowser
 import com.music.spotui.ui.screens.WelcomeScreen
 import com.music.spotui.ui.theme.SpotuiTheme
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** The app's only screen host: the Compose UI. */
+/**
+ * How long the player page is given to prove the session (a non-anonymous token) once it comes back.
+ * The sign-in page stays in front while this runs — the address alone is never taken for a session —
+ * and only a real token hands the screen to the player (see [MainActivity.watchLoginReturn]).
+ */
+private const val SESSION_WAIT_MS = 6_000L
+
+/** The most a returning page may take to get its bridge ready before the wait gives up anyway. */
+private const val SESSION_LOAD_MAX_MS = 60_000L
+
+/** What one token check says of the session. */
+internal enum class SessionCheck { SIGNED_IN, SIGNED_OUT, UNKNOWN }
+
+/**
+ * Reads one [MyspotiRuntime.isSignedIn] answer. Only an answer signs out: an anonymous token, or a
+ * Spotify sign-in page open. A check that failed (a bridge error, a token.get left waiting its 20 s,
+ * a page offline) says nothing of the session. Taken for "anonymous", it signed the user out with
+ * no network and sent them to a sign-in page that could not load either: the reported relogin loop.
+ */
+internal fun sessionCheck(answer: Result<Boolean>): SessionCheck = answer.fold(
+    onSuccess = { if (it) SessionCheck.SIGNED_IN else SessionCheck.SIGNED_OUT },
+    // The activity going away is not a failed check: the collect must end there.
+    onFailure = { if (it is kotlinx.coroutines.CancellationException) throw it else SessionCheck.UNKNOWN },
+)
+
+/**
+ * The app's only screen host: the Compose UI, with the Web Player page attached behind it.
+ * The page comes to the front only to sign in, on Spotify's own login pages.
+ */
 class MainActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
-    /** Past the welcome screen and the music account choice: the app's pages are open. */
     private var signedIn by mutableStateOf(false)
+    private var showingLogin by mutableStateOf(false)
+    /** Back from Spotify's login, waiting for the session: a native loading screen, not the web page. */
+    private var connecting by mutableStateOf(false)
+    /** A pending wait for the session to prove itself after the login page came back. */
+    private var loginWait: kotlinx.coroutines.Job? = null
+    /** The wait ended with a player that never became ready: an error with Try again, not another spinner. */
+    private var loginProblem by mutableStateOf(false)
     /** The one-time setup screen (permissions, battery) once the account is in place. */
     private var setupNeeded by mutableStateOf(false)
     /** The music account was chosen (before any sign-in on a new install; see [com.music.spotui.ui.screens.Onboarding]). */
     private var accountChosen by mutableStateOf(false)
     /** On the account choice, between the welcome screen and any sign-in. */
     private var choosingAccount by mutableStateOf(false)
+    private var returnToAccountChoice = false
     /** In the picture-in-picture window: only the music video (or, with [pipSong], the song card) is drawn. */
     private var inPip by mutableStateOf(false)
     /** The window holds the song ([com.music.spotui.ui.components.SongPip]), not the music video. */
     private var pipSong by mutableStateOf(false)
     private var pipReceiver: android.content.BroadcastReceiver? = null
     private var pipWatch: kotlinx.coroutines.Job? = null
-    /** Debug builds: `am start ... --ez showLook true` opens the look step alone, signed in or not. */
-    private var showLook by mutableStateOf(false)
 
     private val prefs get() = getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
     /** Android TV: the short TV version of the app (see [com.music.spotui.ui.tv.TvApp]). */
@@ -84,17 +122,15 @@ class MainActivity : AppCompatActivity() {
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         // The user's rotation choice (portrait by default); changes are applied from the UI below.
         requestedOrientation = orientationFor(resources.configuration)
+        signedIn = prefs.getBoolean("LoggedIn", false)
         setupNeeded = com.music.spotui.ui.screens.Setup.needed(this)
-        // No account to sign in to: the app opens once the welcome screen and the music account
-        // choice are behind (a TV has no choice to make).
-        accountChosen = tv || com.music.spotui.ui.screens.Setup.accountSeen(this)
-        signedIn = accountChosen
-        // A TV has one look of its own and no setup to go through (no battery or file prompts there).
+        accountChosen = com.music.spotui.ui.screens.Setup.accountSeen(this)
+        // A TV has no setup to go through (no battery or file prompts there).
         if (tv) setupNeeded = false
         root = FrameLayout(this)
         val compose = ComposeView(this).apply {
             setContent {
-                SpotuiTheme { com.music.spotui.ui.look.ProvideLook { com.music.spotui.ui.components.ProvideWindowSize {
+                SpotuiTheme { com.music.spotui.ui.components.ProvideWindowSize {
                     val orientation = com.music.spotui.data.preferences.OrientationPref.mode
                     // Re-checked when the window changes (unfolded, moved to DeX, split screen).
                     val config = androidx.compose.ui.platform.LocalConfiguration.current
@@ -102,52 +138,44 @@ class MainActivity : AppCompatActivity() {
                         requestedOrientation = orientationFor(config)
                     }
                     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
-                        val entry = com.music.spotui.ui.screens.Onboarding.entry(signedIn, setupNeeded, choosingAccount, tv)
+                        // The music account first, Spotify's sign-in only when Spotify is the one chosen.
+                        val entry = com.music.spotui.ui.screens.Onboarding.entry(
+                            signedIn, accountChosen, com.music.spotui.data.preferences.AccountProviderPref.id,
+                            setupNeeded, connecting, choosingAccount, tv,
+                        )
                         when {
-                            showLook -> com.music.spotui.ui.look.LookStep(onNext = {
-                                com.music.spotui.data.preferences.LookPref.setChosen(this@MainActivity); showLook = false
-                                setupNeeded = com.music.spotui.ui.screens.Setup.needed(this@MainActivity)
-                            })
                             entry == com.music.spotui.ui.screens.Entry.SETUP -> com.music.spotui.ui.screens.SetupScreen(
                                 onDone = { setupNeeded = false },
                             )
                             entry == com.music.spotui.ui.screens.Entry.APP -> if (tv) com.music.spotui.ui.tv.TvApp() else App()
+                            entry == com.music.spotui.ui.screens.Entry.CONNECTING -> ConnectingScreen()
                             entry == com.music.spotui.ui.screens.Entry.ACCOUNT -> com.music.spotui.ui.screens.AccountChoiceScreen(
                                 onBack = { choosingAccount = false },
                                 onDone = { accountDone() },
                             )
-                            else -> WelcomeScreen(onLogin = { choosingAccount = true })
+                            else -> WelcomeScreen(onLogin = {
+                                if (com.music.spotui.ui.screens.Onboarding.welcomeChoosesAccount(tv)) choosingAccount = true else showLogin()
+                            })
                         }
-                        // Existing users, once, right after the update: the new look, live. Never after the
-                        // onboarding, whose look step asked it already (LookPref.offered, read live).
-                        if (com.music.spotui.ui.screens.Onboarding.lookOfferShown(
-                                entry, showLook, false, inPip, com.music.spotui.data.preferences.LookPref.offered, tv)) {
-                            if (com.music.spotui.data.preferences.LookPref.look == com.music.spotui.data.preferences.Look.IMMERSIVE) {
-                                androidx.compose.runtime.LaunchedEffect(Unit) {
-                                    com.music.spotui.data.preferences.LookPref.setOffered(this@MainActivity)
-                                }
-                            } else {
-                                val close = { look: com.music.spotui.data.preferences.Look ->
-                                    com.music.spotui.data.preferences.LookPref.set(this@MainActivity, look)
-                                    com.music.spotui.data.preferences.LookPref.setOffered(this@MainActivity)
-                                }
-                                val keep = { close(com.music.spotui.data.preferences.Look.CLASSIC) }
-                                androidx.compose.ui.window.Dialog(
-                                    onDismissRequest = keep,
-                                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                                ) {
-                                    com.music.spotui.ui.look.LookStep(
-                                        onNext = { close(com.music.spotui.data.preferences.Look.IMMERSIVE) },
-                                        offer = com.music.spotui.ui.look.LookOffer(onKeep = keep),
-                                    )
-                                }
+                        // The sign-in page opening (the app's own screen, never a white page) or not coming (an
+                        // error with Try again, never a page that stays blank): over whatever is under it.
+                        if (showingLogin) {
+                            val load by MyspotiRuntime.host.loginLoad.collectAsState()
+                            when {
+                                load == LoginLoad.FAILED || loginProblem -> LoginProblemScreen(onRetry = {
+                                    if (load == LoginLoad.FAILED) MyspotiRuntime.host.retryLogin()
+                                    else { loginProblem = false; MyspotiRuntime.host.openLogin() }
+                                })
+                                load == LoginLoad.LOADING -> ConnectingScreen()
+                                // On Spotify's page itself: a way to a diagnostic report (the settings are out of reach).
+                                else -> com.music.spotui.ui.components.LoginHelpButton()
                             }
                         }
                         // A pass QR code scanned with the camera: the yes before sending this phone's setup.
                         if (signedIn) com.music.spotui.pass.PassLinkHost()
                         // "Ask each time": the download quality question, above every screen.
                         com.music.spotui.ui.components.DownloadAskHost()
-                        // An extension asking the user's yes before a change.
+                        // An extension about to change the Spotify account waits for the user's yes.
                         com.music.spotui.extensions.ExtensionConfirmHost()
                         // An extension's sign-in page, in a web view of its own.
                         com.music.spotui.extensions.ExtensionAuthHost()
@@ -161,20 +189,46 @@ class MainActivity : AppCompatActivity() {
                             if (pipSong) com.music.spotui.ui.components.PipSong() else com.music.spotui.ui.components.PipVideo()
                         }
                     }
-                } } }
+                } }
             }
         }
         root.addView(compose, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
         // Haptics (buttons, likes, the debug icon) go through this window.
         com.music.spotui.di.Haptics.attach(compose)
+        // Debug builds: `am start ... --ez showPlayer true` shows the Web Player page full screen.
         val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-        // The hidden page of the YouTube Music account, when chosen.
-        com.music.spotui.di.YtmRuntime.attach(root)
-        showLook = debuggable && intent.getBooleanExtra("showLook", false)
-        // Debug builds: `am start ... --ez resetLookOffer true` shows the new-look popup again.
-        if (debuggable && intent.getBooleanExtra("resetLookOffer", false)) {
-            com.music.spotui.data.preferences.LookPref.clearOffered(this)
+        MyspotiRuntime.host.attach(root, visible = debuggable && intent.getBooleanExtra("showPlayer", false))
+        // A new activity while the sign-in page is open (the system let the old one go while the user
+        // read the e-mail code): the page is still there and is put back in front as it was left. It
+        // used to stay hidden behind the welcome screen, and "Log in" started the flow over.
+        if (!signedIn && MyspotiRuntime.loginRequired.value && !withoutSpotify()) {
+            showingLogin = true
+            MyspotiRuntime.host.attach(root, visible = true)
+        }
+        watchSession()
+        watchLoginReturn()
+        watchLogout()
+        watchSwitch()
+        val backFromLogin = object : androidx.activity.OnBackPressedCallback(showingLogin) {
+            override fun handleOnBackPressed() {
+                loginWait?.cancel()
+                connecting = false
+                val canRestoreAccount = MyspotiRuntime.host.multiProfile &&
+                    MyspotiRuntime.host.accounts.list.value.others.isNotEmpty()
+                if (canRestoreAccount && com.music.spotui.di.SessionActions.backToPreviousAccount(this@MainActivity)) {
+                    MyspotiRuntime.host.accounts.list.value.current?.name?.let {
+                        android.widget.Toast.makeText(this@MainActivity, getString(R.string.accounts_back_to, it), android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+                hideLogin()
+                choosingAccount = returnToAccountChoice
+                returnToAccountChoice = false
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, backFromLogin)
+        lifecycleScope.launch {
+            androidx.compose.runtime.snapshotFlow { showingLogin }.collect { backFromLogin.isEnabled = it }
         }
         // Only on a fresh start: on recreation (theme, locale, process restore)
         // the same intent would play its link again. New links arrive in onNewIntent.
@@ -306,6 +360,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        // The sign-in is only in memory until the WebView saves it: leaving the app (and being swiped away) must not lose it.
+        MyspotiRuntime.host.flushCookies()
         app.myspoti.host.android.MainThreadWatch.stop()
         if (!isChangingConfigurations) {
             com.music.spotui.di.AppForeground.onBackground()
@@ -317,33 +373,367 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         pipReceiver?.let { runCatching { unregisterReceiver(it) } }
         pipReceiver = null
-        // The YouTube Music page lives in this activity's root while attached: detached, or it keeps the activity alive.
-        com.music.spotui.di.YtmRuntime.detach(root)
+        // The process-wide WebView lives in this activity's root while attached:
+        // detach it, or view.parent -> root keeps the destroyed activity (and its
+        // whole view tree) alive for the rest of the playback session.
+        MyspotiRuntime.host.detach(root)
         super.onDestroy()
     }
 
-    /** The account choice's Continue: the setup and the app (YouTube Music signs in on its own page first). */
+    /** Another music account than Spotify (or none) was chosen: no Spotify sign-in is ever asked of the user. */
+    private fun withoutSpotify(): Boolean = com.music.spotui.ui.screens.Onboarding.opensWithoutSpotify(
+        accountChosen, com.music.spotui.data.preferences.AccountProviderPref.id, tv)
+
+    /**
+     * The account choice's Continue: Spotify's sign-in page for Spotify; for another account (signed
+     * in on its own page by then) or none, the setup and the app, with no sign-in.
+     */
     private fun accountDone() {
         com.music.spotui.ui.screens.Setup.setAccountSeen(this)
         accountChosen = true
         choosingAccount = false
-        signedIn = true
-        Logbook.log("onboarding: music account ${com.music.spotui.data.preferences.AccountProviderPref.id} chosen")
+        val provider = com.music.spotui.data.preferences.AccountProviderPref.id
+        AppLog.d("onboarding: music account $provider chosen before any sign-in")
+        if (com.music.spotui.ui.screens.Onboarding.afterChoice(provider) ==
+            com.music.spotui.ui.screens.AfterChoice.SPOTIFY_SIGN_IN) {
+            returnToAccountChoice = true
+            showLogin()
+        }
     }
 
-    /** A pass QR code (orpheon://pass?…) asks whether to send this phone's setup; voice search plays its best match. */
+    /** Spotify's login page, full screen, until the Web Player comes back signed in. */
+    private fun showLogin() {
+        showingLogin = true
+        MyspotiRuntime.host.attach(root, visible = true)
+        MyspotiRuntime.host.openLogin()
+    }
+
+    private fun hideLogin() {
+        showingLogin = false
+        loginProblem = false
+        MyspotiRuntime.host.attach(root, visible = false)
+    }
+
+    /**
+     * The token says signed in: the screens take over from the sign-in page. One door for the three
+     * places that find the session (the wait after the page came back, the return from the e-mail
+     * app, the player becoming ready). The wait used to hand the screen over without telling the
+     * app it was signed in, which only the player's ready signal did: when that signal had already
+     * come and gone, the loading screen stayed for ever (nothing else sets [signedIn]).
+     */
+    private fun sessionConfirmed() {
+        if (isFinishing) return
+        loginProblem = false
+        // Background Spotify readiness must preserve the selected music account.
+        // Explicit Spotify sign-in selects it before opening the login page.
+        if (com.music.spotui.di.SessionActions.signedOut.value || com.music.spotui.di.SessionActions.switching.value) {
+            // Signed in again after a logout or an account switch, maybe as someone else: start the
+            // screens over (a new activity also drops their view models).
+            com.music.spotui.di.SessionActions.signedIn()
+            prefs.edit().putBoolean("LoggedIn", true).apply()
+            MyspotiRuntime.host.flushCookies()
+            MyspotiRuntime.host.attach(root, visible = false)
+            startActivity(Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finish()
+            return
+        }
+        // Whose session this is, read now when not known (a session lost before may have been
+        // another account's): the likes kept for later and the downloads go by it.
+        com.music.spotui.data.api.ProfileCache.ensure(applicationContext)
+        // The player reports ready on every page load: only a change is a session being established.
+        if (!signedIn || showingLogin || connecting) {
+            AppLog.d("session established: player shown")
+            MyspotiRuntime.host.flushCookies()
+        }
+        if (!signedIn) {
+            prefs.edit().putBoolean("LoggedIn", true).apply()
+            signedIn = true
+        }
+        connecting = false
+        if (showingLogin) hideLogin()
+    }
+
+    private fun watchLogout() {
+        var seen = com.music.spotui.di.SessionActions.loginRequest.value
+        lifecycleScope.launch {
+            com.music.spotui.di.SessionActions.loginRequest.collect { seq ->
+                if (seq > seen) {
+                    seen = seq
+                    signedIn = false
+                    connecting = false
+                    loginProblem = false
+                    showingLogin = true
+                    MyspotiRuntime.host.attach(root, visible = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * An account switch: the page is rebuilt on the other account's profile, hidden, while the app's
+     * own loading screen shows. Its session confirmed, the screens start over ([sessionConfirmed]).
+     * Spotify's sign-in page instead (that account's session is gone), or no session in time: the
+     * sign-in page is shown, as for any sign-in.
+     */
+    private fun watchSwitch() {
+        lifecycleScope.launch {
+            com.music.spotui.di.SessionActions.switching.collect { on ->
+                if (!on) return@collect
+                signedIn = false
+                showingLogin = false
+                loginProblem = false
+                connecting = true
+                MyspotiRuntime.host.attach(root, visible = false)
+                loginWait?.cancel()
+                loginWait = launch {
+                    // The old page's state may still be published for a moment: the new one is looked at.
+                    kotlinx.coroutines.delay(1_000)
+                    val wait = SessionWait(SESSION_WAIT_MS, SESSION_LOAD_MAX_MS)
+                    var last = android.os.SystemClock.elapsedRealtime()
+                    while (!wait.expired) {
+                        if (MyspotiRuntime.host.loginRequired.value) break
+                        val ready = MyspotiRuntime.spotify.ready.value
+                        val answer = if (ready) runCatching { MyspotiRuntime.isSignedIn() } else null
+                        if (answer?.getOrNull() == true) { sessionConfirmed(); return@launch }
+                        // An anonymous token: that account's session is gone.
+                        if (answer?.getOrNull() == false) break
+                        kotlinx.coroutines.delay(500)
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        wait.tick(now - last, lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED), MyspotiRuntime.spotify.ready.value)
+                        last = now
+                    }
+                    AppLog.d("account switch: no session on that account, sign-in page shown")
+                    connecting = false
+                    // Its sign-in, on its own profile: a session still good there comes straight back.
+                    showLogin()
+                }
+            }
+        }
+    }
+
+    /**
+     * Spotify sent the user back to the player: the page is hidden now, the session follows.
+     *
+     * The address is not a session. The page comes back to open.spotify.com while its token is
+     * still anonymous when the login never finished (the e-mail step that hangs — the reported
+     * "stuck on the e-mail screen"), and hiding the page on that alone left a spinner that never
+     * stopped. The return is bounded: no token after [SESSION_WAIT_MS], the login page comes back.
+     */
+    private fun watchLoginReturn() {
+        lifecycleScope.launch {
+            MyspotiRuntime.host.url.collect { url ->
+                val backOnPlayer = url.startsWith("https://open.spotify.com") && !url.contains("/login")
+                if (!(showingLogin && backOnPlayer)) {
+                    // Spotify sent the page to its sign-in again while the waiting screen covered it: the
+                    // wait is over and the page is shown. It stayed hidden, with the loading screen on, until
+                    // the old wait ran out and reloaded the sign-in page under the user.
+                    if (showingLogin && connecting && MyspotiRuntime.host.loginRequired.value) {
+                        loginWait?.cancel()
+                        connecting = false
+                        MyspotiRuntime.host.veil(false)
+                    }
+                    return@collect
+                }
+                // Spotify's desktop player is not shown while the session is confirmed: the app's
+                // waiting screen is, behind the page made transparent (reported: it flashed).
+                connecting = true
+                loginProblem = false
+                MyspotiRuntime.host.veil(true)
+                // The address is not a session — and it comes back to open.spotify.com as soon as the
+                // user leaves the app to read the sign-in e-mail. Hiding the page here showed an
+                // anonymous player: an app that looked signed in with nothing playable (reported).
+                // The login page therefore stays in FRONT until a real token exists.
+                loginWait?.cancel()
+                loginWait = launch {
+                    val wait = SessionWait(SESSION_WAIT_MS, SESSION_LOAD_MAX_MS)
+                    var last = android.os.SystemClock.elapsedRealtime()
+                    while (!wait.expired) {
+                        if (runCatching { MyspotiRuntime.isSignedIn() }.getOrDefault(false)) {
+                            sessionConfirmed()
+                            return@launch
+                        }
+                        kotlinx.coroutines.delay(500)
+                        // Real time, counted only while the user is looking at the app: away to read the
+                        // e-mail, the sign-in page must not be reset under them. Nor while the player is
+                        // still loading: it answers nothing before its bridge is ready, which takes 10 s
+                        // and more on a slow device (a DAP, a low-end Xiaomi). Counted from the address
+                        // alone, the wait ran out under a page that was still booting and put the sign-in
+                        // page back: the reported loop to the login page. And by turns of this loop, not
+                        // by the clock, a page that left each token request waiting its 20 s made the
+                        // minute last 40.
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        wait.tick(now - last, lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
+                            MyspotiRuntime.spotify.ready.value)
+                        last = now
+                    }
+                    connecting = false
+                    if (wait.playerNeverReady) {
+                        AppLog.d("no session after ${wait.elapsedMs / 1000} s: the player never became ready (waited ${wait.waitedMs / 1000} s with it ready)")
+                        app.myspoti.host.android.LoginErrorDetails.record("player_bridge_timeout")
+                        loginProblem = true
+                    } else {
+                        AppLog.d("no session ${SESSION_WAIT_MS / 1000} s after the player came back: sign-in page restored")
+                        // The page may now be the anonymous player: send it back to the e-mail step so the
+                        // user is not left where nothing plays.
+                        if (!showingLogin) showLogin() else MyspotiRuntime.host.openLogin()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Back from the e-mail app: the session may have been established while away, or the page may
+     * have reloaded into the anonymous player. Only the token decides — never the address.
+     */
+    override fun onResume() {
+        super.onResume()
+        if (!showingLogin) return
+        lifecycleScope.launch {
+            if (MyspotiRuntime.awaitSignedIn(1_500)) {
+                AppLog.d("back with a session")
+                sessionConfirmed()
+            } else if (MyspotiRuntime.spotify.ready.value &&
+                MyspotiRuntime.host.url.value.let { it.startsWith("https://open.spotify.com") && !it.contains("/login") }) {
+                // Ready: a player still booting has not answered yet, and is left to watchLoginReturn.
+                AppLog.d("back without a session: sign-in page restored")
+                MyspotiRuntime.host.openLogin()
+            }
+        }
+    }
+
+    /**
+     * Signed in = the Web Player is ready with a user token. A Spotify login page while
+     * signed in (expired session) brings the page back to the front.
+     */
+    private fun watchSession() {
+        val api = MyspotiRuntime.spotify
+        lifecycleScope.launch {
+            combine(api.ready, MyspotiRuntime.loginRequired) { ready, login -> ready to login }.collect { (ready, login) ->
+                when {
+                    login && !showingLogin && signedIn -> {
+                        // The session expired: whoever signs in on that page may be another account.
+                        com.music.spotui.di.SessionActions.sessionLost()
+                        // Another music account was chosen: the app goes on without Spotify, nothing asked.
+                        if (withoutSpotify()) {
+                            AppLog.d("Spotify session gone, another music account chosen: no sign-in asked")
+                            prefs.edit().putBoolean("LoggedIn", false).apply()
+                            signedIn = false
+                        } else showLogin()
+                    }
+                    ready && !login -> {
+                        val answer = runCatching { MyspotiRuntime.isSignedIn() }
+                        when (sessionCheck(answer)) {
+                            SessionCheck.SIGNED_IN -> sessionConfirmed()
+                            // The session is kept as it is: the next page load asks again.
+                            SessionCheck.UNKNOWN -> AppLog.d("session check failed (${answer.exceptionOrNull()?.message}): session kept")
+                            SessionCheck.SIGNED_OUT -> if (signedIn) {
+                                // The pref said "signed in", the token says anonymous: only the token
+                                // counts. This is what left the app on its full UI (or on Spotify's
+                                // anonymous page) with nothing playable — reported after leaving the app
+                                // to read the sign-in e-mail, where the session never completed.
+                                AppLog.d("anonymous token while the app thought it was signed in: back to the sign-in page")
+                                prefs.edit().putBoolean("LoggedIn", false).apply()
+                                signedIn = false
+                                connecting = false
+                                com.music.spotui.di.SessionActions.sessionLost()
+                                if (!withoutSpotify()) showLogin()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+
+    /**
+     * Spotify links (open.spotify.com/...) play their item; a pass QR code (orpheon://pass?…) asks
+     * whether to send this phone's setup; voice search plays its best match.
+     */
     private fun handle(intent: Intent?) {
         intent ?: return
         when (intent.action) {
             Intent.ACTION_VIEW -> {
                 val link = intent.data?.toString() ?: return
                 // A pass QR code opened by the camera (orpheon://pass?…): its confirmation, never a send on its own.
-                com.music.spotui.pass.PassLinks.offer(this, link, signedIn)
+                if (com.music.spotui.pass.PassLinks.offer(this, link, signedIn)) return
+                // A collaborative-playlist invitation (…?pt=) or a spotify.link short link: kept / resolved there.
+                if (com.music.spotui.data.api.InviteLinks.handle(link)) return
+                val uri = spotifyUri(link) ?: return
+                // A shared list (or artist, podcast, audiobook) opens on its page, as in the official app
+                // (reported: a shared playlist started playing and was never shown). A song or an
+                // episode still plays.
+                if (uri.split(':').getOrNull(1) in setOf("playlist", "album", "artist", "show", "audiobook")) {
+                    com.music.spotui.data.api.InviteLinks.page.value = uri
+                    return
+                }
+                // A song, with an audio-source extension on: asked there first, like any play.
+                if (uri.startsWith("spotify:track:") && com.music.spotui.extensions.Extensions.hasAudioSource()) {
+                    com.music.spotui.di.SongPlayer.playSong(uri)
+                    return
+                }
+                lifecycleScope.launch {
+                    MyspotiRuntime.api.ready.first { it }
+                    runCatching { MyspotiRuntime.api.player.play(uri) }
+                }
             }
             android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> {
                 val query = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty()
                 if (query.isNotBlank()) lifecycleScope.launch { AutoBrowser.playFromSearch(query) }
             }
         }
+    }
+
+    /** `https://open.spotify.com/intl-fr/album/{id}?si=…` -> `spotify:album:{id}`. */
+    private fun spotifyUri(link: String): String? {
+        val m = Regex("(?:open|www|play)\\.spotify\\.com/(?:intl-[a-z-]+/)?(track|album|playlist|artist|show|episode|audiobook)/([A-Za-z0-9]{22})").find(link) ?: return null
+        return "spotify:${m.groupValues[1]}:${m.groupValues[2]}"
+    }
+}
+
+/** Shown between Spotify's login page and the first screen. */
+@androidx.compose.runtime.Composable
+private fun ConnectingScreen() {
+    androidx.compose.foundation.layout.Box(
+        androidx.compose.ui.Modifier.fillMaxSize().background(com.music.spotui.ui.theme.AppBackground),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        androidx.compose.material3.CircularProgressIndicator(color = com.music.spotui.ui.theme.AppAccent)
+        // Reported: a loading that never ends after the sign-in. Past a long wait, a way to a report.
+        var long by androidx.compose.runtime.remember { mutableStateOf(false) }
+        androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(12_000); long = true }
+        if (long) com.music.spotui.ui.components.LoginReportLink(
+            Modifier.align(Alignment.BottomCenter).systemBarsPadding().padding(bottom = 24.dp))
+    }
+}
+
+/** The sign-in page did not come (or the player did not start after it): what happened, and a way to go again. */
+@androidx.compose.runtime.Composable
+private fun LoginProblemScreen(onRetry: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().background(com.music.spotui.ui.theme.AppBackground).systemBarsPadding().padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(stringResource(R.string.login_failed_title), color = com.music.spotui.ui.theme.AppText, fontFamily = com.music.spotui.ui.theme.AppSans,
+            fontWeight = FontWeight.Bold, fontSize = 20.sp, textAlign = TextAlign.Center)
+        Text(stringResource(R.string.login_failed_detail), color = com.music.spotui.ui.theme.AppText.copy(alpha = 0.6f), fontFamily = com.music.spotui.ui.theme.AppSans,
+            fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp, bottom = 28.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(50))
+                .background(com.music.spotui.ui.theme.AppAccent).clickable(onClick = onRetry),
+        ) {
+            Text(stringResource(R.string.retry_button), color = Color.Black, fontFamily = com.music.spotui.ui.theme.AppSans,
+                fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        }
+        val errorContext = androidx.compose.ui.platform.LocalContext.current
+        Text(app.myspoti.host.android.LoginErrorDetails.summary(), color = com.music.spotui.ui.theme.AppText, modifier = Modifier.padding(top = 12.dp))
+        androidx.compose.material3.TextButton(onClick = { com.music.spotui.ui.components.copyLoginError(errorContext) }) {
+            Text(stringResource(R.string.login_copy_error))
+        }
+        com.music.spotui.ui.components.LoginReportLink(Modifier.padding(top = 12.dp))
     }
 }

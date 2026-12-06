@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="nerd_title">Statistiken für Nerds</string>
-    <string name="nerd_section_exo">Orpheon-Player (ExoPlayer)</string>
+    <string name="nerd_section_exo">Potify-Player (ExoPlayer)</string>
+    <string name="nerd_section_spotify">Spotify (Web-Player)</string>
     <string name="nerd_source">Quelle</string>
     <string name="nerd_source_extension">Erweiterung: %1$s</string>
     <string name="nerd_source_extension_waiting">Eine Erweiterung (noch keine Antwort)</string>
@@ -47,6 +48,11 @@
     <string name="nerd_requested">Von der Seite angefordert</string>
     <string name="nerd_page_reports">Von der Seite angegeben</string>
     <string name="nerd_page_reports_none">Noch nichts gemeldet</string>
+    <string name="nerd_mirror">Spotify-Spiegel</string>
+    <string name="nerd_mirror_on">An: Spotify spielt diesen Titel unhörbar in der niedrigsten Qualität ab, zählt ihn also und Connect sieht ihn</string>
+    <string name="nerd_mirror_extension">An, gehalten von %1$s: Spotify spielt unhörbar ab</string>
+    <string name="nerd_mirror_off">Aus</string>
+    <string name="nerd_spotify_note">Der Spotify-Stream ist in der Seite verschlüsselt: Sein genauer Codec und seine Bitrate sind nicht zugänglich, nur das, was die Seite angibt.</string>
     <string name="nerd_spotify_remote">Der Klang kommt von einem anderen Gerät: Dieses Telefon steuert es nur.</string>
     <string name="nerd_automix">AutoMix</string>
     <string name="nerd_automix_blend">Beatgenaue Blende</string>
@@ -55,4 +61,42 @@
     <string name="nerd_automix_mixing">Mix läuft: %1$s</string>
     <string name="nerd_automix_planned">%1$s bei %2$s, %3$d s</string>
     <string name="nerd_automix_waiting">An, noch kein Mix geplant</string>
+    <string name="nerd_section_radio">Live-Radio-Stream</string>
+    <string name="nerd_source_radio">Live-Radio-Stream</string>
+    <string name="nerd_radio_station">Sender</string>
+    <string name="nerd_radio_protocol">Protokoll</string>
+    <string name="nerd_radio_stream_url">Stream-URL</string>
+    <string name="nerd_radio_resolved_url">Aufgelöste URL (nach Weiterleitungen)</string>
+    <string name="nerd_radio_playlist_url">HLS-Playlist-URL</string>
+    <string name="nerd_radio_bitrate_measured">Bitrate (gemessen)</string>
+    <string name="nerd_radio_bitrate_variant">Bitrate (HLS-Variante)</string>
+    <string name="nerd_radio_bitrate_announced">Bitrate (vom Server angegeben)</string>
+    <string name="nerd_radio_bitrate_directory">Bitrate (Verzeichniseintrag, ungeprüft)</string>
+    <string name="nerd_radio_variants">HLS-Varianten</string>
+    <string name="nerd_radio_average">%1$d kbit/s im Schnitt</string>
+    <string name="nerd_radio_peak">%1$d kbit/s Spitze</string>
+    <string name="nerd_radio_measuring">Wird gemessen… (braucht etwa 10 Sekunden Wiedergabe)</string>
+    <string name="nerd_radio_content_type">MIME-Typ</string>
+    <string name="nerd_radio_stream_format">Stream-Format</string>
+    <string name="nerd_radio_playlist">HLS-Playlist</string>
+    <string name="nerd_radio_playlist_value">%1$.0f s Segmente, %2$d in der Playlist</string>
+    <string name="nerd_radio_server">Server</string>
+    <string name="nerd_radio_icy_name">Stream-Name</string>
+    <string name="nerd_radio_icy_genre">Genre</string>
+    <string name="nerd_radio_icy_url">Stream-Webseite</string>
+    <string name="nerd_radio_icy_description">Beschreibung</string>
+    <string name="nerd_radio_icy_interval">Metadaten-Intervall</string>
+    <string name="nerd_radio_bytes">%1$s Bytes</string>
+    <string name="nerd_radio_now_playing">Stream-Metadaten (läuft gerade)</string>
+    <string name="nerd_radio_none_announced">Keine angekündigt</string>
+    <string name="nerd_radio_not_available">Nicht verfügbar</string>
+    <string name="nerd_radio_mono">Mono</string>
+    <string name="nerd_radio_stereo">Stereo</string>
+    <string name="nerd_radio_channels">%1$d Kanäle</string>
+    <string name="nerd_radio_proto_hls">HLS (HTTP Live Streaming)</string>
+    <string name="nerd_radio_proto_icy">Icecast / SHOUTcast (ICY)</string>
+    <string name="nerd_radio_proto_http">HTTP-Audiostream</string>
+    <string name="nerd_radio_format_continuous">Durchgehender %1$s-Stream</string>
+    <string name="nerd_radio_format_segments">In Segmenten, %1$s</string>
+    <string name="nerd_radio_note">Direkt aus dem laufenden Stream gelesen. Die gemessene Bitrate enthält, was der Server dazwischenschickt (Titel), und braucht ein paar Sekunden; was der Stream nicht verrät, steht als nicht verfügbar da.</string>
 </resources>

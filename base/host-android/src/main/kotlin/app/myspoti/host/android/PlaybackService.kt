@@ -50,13 +50,9 @@ data class NowPlayingInfo(
     val buffering: Boolean = false,
     val liked: Boolean = false,
     val shuffle: Boolean = false,
-    /** A podcast episode: the notification offers 15 s skips, the headset next / previous skip 15 s. */
     val episode: Boolean = false,
-    /**
-     * The audio comes over the network while it plays (the account's page, an extension's stream,
-     * a radio); false for a file of the phone or a download. The Wi-Fi lock is for the first only.
-     */
     val streamed: Boolean = true,
+    val speed: Float = 1f,
 ) {
     /**
      * Audio goes on, or is about to: a song plays or loads, or an ad break runs. An ad is shown
@@ -69,7 +65,8 @@ data class NowPlayingInfo(
 
     /** Everything but the position: a moving position alone is not a new state. */
     fun sameAs(other: NowPlayingInfo) = sameMetadata(other) && playing == other.playing && buffering == other.buffering &&
-        liked == other.liked && shuffle == other.shuffle && episode == other.episode && streamed == other.streamed
+        liked == other.liked && shuffle == other.shuffle && episode == other.episode && streamed == other.streamed &&
+        kotlin.math.abs(speed - other.speed) < 0.01f
 
     /** The session's metadata is the same (what it carries with its artwork, sent again only when it changes). */
     fun sameMetadata(other: NowPlayingInfo) = id == other.id && title == other.title && artist == other.artist &&
@@ -86,7 +83,7 @@ data class NowPlayingInfo(
      */
     fun positionJumpedFrom(before: NowPlayingInfo, elapsedMs: Long, toleranceMs: Long = POSITION_JUMP_MS): Boolean {
         val running = before.playing && !before.buffering
-        val expected = before.positionMs + if (running) elapsedMs else 0L
+        val expected = before.positionMs + if (running) (elapsedMs * before.speed).toLong() else 0L
         return kotlin.math.abs(positionMs - expected) > toleranceMs
     }
 
@@ -122,6 +119,11 @@ interface PlaybackControls {
     fun skipBy(deltaMs: Long) {}
     /** A row of the car's queue was tapped: [id] is its [QueueEntry.id] (see [PlaybackService.updateQueue]). */
     fun skipToQueueItem(id: Long) {}
+    /**
+     * True when a pause from the system is the echo of our own Web Player taking the audio focus
+     * for a mirrored (unheard) song: not the user's pause, so it must not stop the local player.
+     */
+    fun ignoreSystemPause(): Boolean = false
 }
 
 /** Android Auto / media browser content. */
@@ -246,15 +248,29 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private fun ensureStarted() {
         if (foreground) return
         runCatching { androidx.core.content.ContextCompat.startForegroundService(this, Intent(this, PlaybackService::class.java)) }
-            .onFailure { Logbook.log("service not started from a car command: ${it.javaClass.simpleName} ${it.message?.take(80)}") }
+            .onFailure { AppLog.d("service not started from a car command: ${it.javaClass.simpleName} ${it.message?.take(80)}") }
     }
 
     /** Runs a system command on the app's player; a command with nobody to take it is logged, not lost silently. */
     private inline fun command(name: String, wake: Boolean = true, run: PlaybackControls.() -> Unit) {
-        Logbook.log("media session: $name")
+        AppLog.d("media session: $name")
         if (wake) ensureStarted()
         val c = controls
         if (c == null) android.util.Log.w("Myspoti", "media session: $name dropped, the player is not attached yet") else c.run()
+    }
+
+    /**
+     * A pause from a controller. Android also pauses the active session when another player takes
+     * the audio focus: our own Web Player does that for a mirrored song it plays unheard beside the
+     * local player. That pause is ours alone and must not stop what we are hearing; every other
+     * pause (shade, headset, car, another app) goes through as before.
+     */
+    private inline fun systemPause(name: String, run: PlaybackControls.() -> Unit) {
+        if (controls?.ignoreSystemPause() == true) {
+            AppLog.d("media session: $name ignored, mirrored page took the focus")
+            return
+        }
+        command(name, wake = false, run)
     }
 
     /** A transport command from the system: on a podcast episode the earbuds skip 15 s (see [HeadsetButtons]). */
@@ -267,14 +283,14 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 val delta = if (action == HeadsetButtons.Action.SEEK_FORWARD) HeadsetButtons.SKIP_MS else -HeadsetButtons.SKIP_MS
                 command(HeadsetButtons.logLine(cmd, episode, action)) { skipBy(delta) }
             }
-            HeadsetButtons.Action.NONE -> Logbook.log("media session: " + HeadsetButtons.logLine(cmd, episode, action))
+            HeadsetButtons.Action.NONE -> AppLog.d("media session: " + HeadsetButtons.logLine(cmd, episode, action))
         }
     }
 
     private val callback = object : MediaSessionCompat.Callback() {
         override fun onPlay() = command("play") { play() }
-        override fun onPrepare() { Logbook.log("media session: prepare") }
-        override fun onPause() = command("pause", wake = false) { pause() }
+        override fun onPrepare() { AppLog.d("media session: prepare") }
+        override fun onPause() = systemPause("pause") { pause() }
         override fun onSkipToNext() = headset(HeadsetButtons.Command.NEXT)
         override fun onSkipToPrevious() = headset(HeadsetButtons.Command.PREVIOUS)
         override fun onFastForward() = headset(HeadsetButtons.Command.FAST_FORWARD)
@@ -290,7 +306,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             return super.onMediaButtonEvent(mediaButtonEvent)
         }
         override fun onSeekTo(pos: Long) = command("seek", wake = false) { seekTo(pos) }
-        override fun onStop() = command("stop", wake = false) { pause() }
+        override fun onStop() = systemPause("stop") { pause() }
         override fun onPlayFromMediaId(mediaId: String, extras: Bundle?) {
             // The "recent" item of the resumption root (see onGetRoot): play on where the last session stopped.
             if (mediaId == RESUME_ID) command("resume") { play() } else command("play $mediaId") { playFromMediaId(mediaId) }
@@ -313,7 +329,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun apply(raw: NowPlayingInfo) {
-        val info = raw
+        // Every surface fed from here (notification, lock screen, car, Bluetooth) is large: the queue and
+        // the lists hand over the 64/300 px id, whatever the caller did; also the key of the cover cache.
+        val info = raw.coverUrl?.let { raw.copy(coverUrl = Covers.large(it)) } ?: raw
         // A bitmap recycled behind our back (issue #77: "cannot use a recycled source in createBitmap"
         // thrown by MediaMetadata.Builder.build) is dropped and fetched again, never handed to the session.
         if (cover?.isRecycled == true) { cover = null; lastCoverUrl = null }
@@ -370,7 +388,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 if (info.liked) R.drawable.msp_ic_liked else R.drawable.msp_ic_like)
             .addCustomAction(ACTION_SHUFFLE, getString(if (info.shuffle) R.string.msp_shuffle_off else R.string.msp_shuffle_on),
                 if (info.shuffle) R.drawable.msp_ic_shuffle_on else R.drawable.msp_ic_shuffle)
-            .setState(state, info.positionMs, if (info.playing && !info.buffering) 1f else 0f)
+            .setState(state, info.positionMs, if (info.playing && !info.buffering) info.speed else 0f)
             .setActiveQueueItemId(QueueSync.activeRow(queue, activeQueueId, info.title, info.artist))
             .build())
     }
@@ -410,7 +428,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                         cover = bitmap
                         current?.let { apply(it); show(it) }
                         val art = session.controller.metadata?.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART)
-                        android.util.Log.d("Myspoti", "cover $url -> ${bitmap.width}x${bitmap.height}, session art ${art?.width}x${art?.height}")
+                        AppLog.d("cover $url -> ${bitmap.width}x${bitmap.height}, session art ${art?.width}x${art?.height}")
                     }
                     return@launch
                 }
@@ -420,9 +438,21 @@ class PlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
-    /** The cover as a bitmap of at most [COVER_MAX_PX], from a URL or a local content URI; null on failure. */
+    /** The cover as a bitmap of at most [COVER_MAX_PX], from a Spotify image id, a URL or a local content URI; null on failure. */
     private fun fetchCover(url: String): Bitmap? {
-        for (candidate in listOf(url)) {
+        // The same ids the app resolves for Glide (SpotifyImages.kt): profile and playlist items give them.
+        val resolved = when {
+            url.startsWith("spotify:image:") -> "https://i.scdn.co/image/" + url.removePrefix("spotify:image:")
+            url.startsWith("spotify:mosaic:") -> "https://mosaic.scdn.co/640/" + url.removePrefix("spotify:mosaic:").split(':').joinToString("")
+            else -> url
+        }
+        // An album cover comes in 64, 300 and 640 px under the same id: ask for the 640 one first
+        // (the queue and the next song may only carry the small one), the given size is the fallback.
+        val candidates = listOfNotNull(
+            Covers.large(resolved).takeIf { it != resolved },
+            resolved,
+        ).distinct()
+        for (candidate in candidates) {
             val bytes = runCatching {
                 if (candidate.startsWith("http")) {
                     http.newCall(Request.Builder().url(candidate).build()).execute().use { r ->
@@ -512,7 +542,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Myspoti:playback")
                     .apply { setReferenceCounted(false) }.also { cpuLock = it }
                 cpu.acquire(LOCK_TIMEOUT_MS)
+                // Log only: dev builds.
+                if (debuggable) ScreenWatch.start(this)
             } else {
+                if (debuggable) ScreenWatch.stop(this)
                 cpuLock?.takeIf { it.isHeld }?.release()
             }
         }
@@ -535,7 +568,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private fun show(info: NowPlayingInfo) {
         // A cover recycled behind our back since [apply] (the reported crash: "Can't copy a
         // recycled bitmap" building the notification) is dropped and fetched again.
-        if (cover?.isRecycled == true) { cover = null; lastCoverUrl = null; loadCover(info.coverUrl) }
+        if (cover?.isRecycled == true) { cover = null; lastCoverUrl = null; loadCover(info.coverUrl?.let(Covers::large)) }
         // Posted again only when what it shows changed (or its cover came): every post rebuilt the
         // system's media player (shade, lock screen, Now Bar) and copied the artwork once more.
         val renotify = notified?.sameNotification(info) != true || notifiedCover !== cover || !foreground
@@ -582,7 +615,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
             foreground = true
-        }.onFailure { Logbook.logEvery("foreground-start", 10_000, "foreground not started: ${it.javaClass.simpleName} ${it.message?.take(80)}") }
+        }.onFailure { AppLog.d("foreground not started: ${it.javaClass.simpleName} ${it.message?.take(80)}") }
     }
 
     private fun build(info: NowPlayingInfo?): Notification {
@@ -656,7 +689,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         // play/pause controls, but browsing and search return nothing.
         val packages = runCatching { packageManager.getPackagesForUid(clientUid)?.toList() }.getOrNull().orEmpty()
         if (clientPackageName != packageName && clientPackageName !in packages) return null
-        if (clientPackageName != packageName) Logbook.log("media browser connected: $clientPackageName (browse: ${if (mayBrowse(clientPackageName)) "yes" else "no"})")
+        if (clientPackageName != packageName) AppLog.d("media browser connected: $clientPackageName (browse: ${if (mayBrowse(clientPackageName)) "yes" else "no"})")
         if (!mayBrowse(clientPackageName)) {
             android.util.Log.w("Myspoti", "media browser: empty root for $clientPackageName")
             return BrowserRoot(EMPTY_ROOT_ID, null)
@@ -785,7 +818,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         /** Added while an episode plays: the notification's 15 s buttons and the keys of the same name. */
         private val SKIP_ACTIONS = PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
         private val http = OkHttpClient()
-        /** The largest side kept for artwork: what Android's media controls expect . */
+        /** The largest side kept for artwork: what Android's media controls expect (640 is Spotify's biggest cover). */
         private const val COVER_MAX_PX = 640
         /** About four 640 px covers. */
         private const val COVER_CACHE_BYTES = 8 * 1024 * 1024
@@ -858,7 +891,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         fun ensureStarted(context: Context) {
             if (instance != null) return
             runCatching { androidx.core.content.ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java)) }
-                .onFailure { Logbook.logEvery("service-start", 10_000, "service not started for playback: ${it.javaClass.simpleName} ${it.message?.take(80)}") }
+                .onFailure { AppLog.d("service not started for playback: ${it.javaClass.simpleName} ${it.message?.take(80)}") }
         }
 
         /** Pushes the now-playing state; starts the service when playback starts. */
@@ -870,7 +903,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 // song an extension is still resolving starts right after.
                 if (info.makesSound) runCatching {
                     androidx.core.content.ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
-                }.onFailure { Logbook.logEvery("service-start", 10_000, "service not started for playback: ${it.javaClass.simpleName} ${it.message?.take(80)}") }
+                }.onFailure { AppLog.d("service not started for playback: ${it.javaClass.simpleName} ${it.message?.take(80)}") }
                 return
             }
             // The player reports several times per second (position, buffering): only a real

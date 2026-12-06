@@ -22,17 +22,21 @@ class SettingsSearchTest {
     }
 
     @Test fun everyPlaceIsReachable() {
-        val pages = setOf("Root", "Playback", "Sources", "Lyrics", "Crossfade", "Downloads", "DownloadQuality",
-            "Storage", "Data", "Display", "Look", "Rotation", "Language", "LyricsLanguage", "App", "Accounts", "Library")
-        assertTrue(SettingsSearch.immersive.all { it.place in pages })
-        assertTrue(SettingsSearch.classic.all { it.place == "transitions" || it.place.toIntOrNull() in 0..7 })
+        assertTrue(SettingsSearch.classic.all { it.place == "transitions" || it.place == "wallpaper" || it.place == "themes" || it.place.toIntOrNull() in 0..7 })
     }
 
-    /** The passing to another device sits with the music account, the library rows on their own. */
+    @Test fun musicDuringCallsIsIndexedUnderPlayback() {
+        val title = app.myspoti.engine.R.string.music_during_calls_title
+        val detail = app.myspoti.engine.R.string.music_during_calls_detail
+        val classic = SettingsSearch.classic.single { it.title == title }
+        assertEquals(detail, classic.detail)
+        assertEquals("0", classic.place)
+    }
+
+    /** The listen sync and the passing to another device sit with the music account, the library rows on their own. */
     @Test fun rowsSitWithWhatTheyAreAbout() {
         fun place(list: List<SettingsEntry>, title: Int) = list.first { it.title == title }.place
-        assertEquals("Accounts", place(SettingsSearch.immersive, app.myspoti.engine.R.string.pass_send))
-        assertEquals("Library", place(SettingsSearch.immersive, app.myspoti.engine.R.string.hidden_songs_title))
+        assertEquals("6", place(SettingsSearch.classic, app.myspoti.engine.R.string.settings_connect_mirror_title))
         assertEquals("6", place(SettingsSearch.classic, app.myspoti.engine.R.string.pass_receive))
         assertEquals("7", place(SettingsSearch.classic, app.myspoti.engine.R.string.live_radio_settings_title))
     }

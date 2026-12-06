@@ -61,8 +61,8 @@ class GeniusPrefTest {
 
     private fun found() {
         val search = com.music.spotui.ui.screens.SettingsSearch
-        for (list in listOf(search.immersive, search.classic)) for (q in listOf("genius", "annotation")) {
-            val hits = search.search(list, q) { app.getString(it) }
+        for (q in listOf("genius", "annotation")) {
+            val hits = search.search(search.classic, q) { app.getString(it) }
             assertTrue("$q", hits.any { it.title == R.string.settings_genius_title })
         }
     }

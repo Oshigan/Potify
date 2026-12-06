@@ -95,8 +95,7 @@ fun Modifier.pressScale(source: MutableInteractionSource, pressedScale: Float = 
 }
 
 /**
- * The few durations the Classic look's small transitions share (the same values as the
- * Immersive look's [com.music.spotui.ui.immersive.motion.ImmersiveMotion], so both feel alike):
+ * The few durations shared by small transitions across the UI:
  * a colour or glyph changing state, and content arriving in place of its placeholder.
  */
 object Motion {

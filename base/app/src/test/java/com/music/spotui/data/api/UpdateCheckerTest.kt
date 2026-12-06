@@ -6,6 +6,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateCheckerTest {
+    @Test fun potifyApkAssetsArePickedForChannelAndAbi() {
+        val r = org.json.JSONObject("""{"tag_name":"v1.1.0","assets":[
+            {"name":"Potify-1.1.0-TV.apk","browser_download_url":"https://x/tv.apk"},
+            {"name":"Potify-1.1.0-universal.apk","browser_download_url":"https://x/universal.apk"},
+            {"name":"Potify-1.1.0-ARMv7.apk","browser_download_url":"https://x/v7.apk"},
+            {"name":"Potify-1.1.0-ARMv8.apk","browser_download_url":"https://x/v8.apk"}]}""")
+        assertEquals("https://x/v8.apk", UpdateChecker.apkAsset(r, beta = false, abis = arm64, name = "Potify"))
+        assertEquals("https://x/v7.apk", UpdateChecker.apkAsset(r, beta = false, abis = listOf("armeabi-v7a", "armeabi"), name = "Potify"))
+    }
+    @Test fun numericHotfixIsNewerThanItsBase() {
+        assertFalse(UpdateChecker.isNewer("1.0.4", "1.0.4-2"))
+        assertTrue(UpdateChecker.isNewer("1.0.4-2", "1.0.4"))
+        assertTrue(UpdateChecker.isNewer("1.0.4-10", "1.0.4-2"))
+        assertFalse(UpdateChecker.isNewer("1.0.4-2", "1.0.4-2"))
+        assertTrue(UpdateChecker.isNewer("1.0.5", "1.0.4-10"))
+    }
+
     private val arm64 = listOf("arm64-v8a", "armeabi-v7a", "armeabi")
     @Test fun comparesNumericallyNotAsText() {
         assertTrue(UpdateChecker.isNewer("1.10.0", "1.9.2"))

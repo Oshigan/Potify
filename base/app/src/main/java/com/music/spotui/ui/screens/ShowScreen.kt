@@ -101,7 +101,7 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
     fun playAt(index: Int) {
         val song = items.getOrNull(index) ?: return
         vm.updateQueue(items)
-        SongPlayer.playSong(song.url, context, contextUri = "spotify:show:$showId")
+        SongPlayer.playSong(song.url, context, contextUri = page?.contextUri?.ifBlank { null } ?: "spotify:show:$showId")
         vm.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, song.album)
     }
 
@@ -119,12 +119,12 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                 if (index >= 0) playAt(index)
             },
             onMarkFinished = { vm.setFinished(sel, it) },
-            onOpen = { navController.navigate(episodeRoute(sel.url.removePrefix("episode:"), sel.title)) },
+            onOpen = { navController.navigate(episodeRoute(sel.url, sel.title)) },
             onDismiss = { menuSong = null },
         )
     }
 
-    Box(Modifier.fillMaxSize().background(AppBackground)) {
+    Box(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill)) {
         LazyColumn(
             contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()),
             modifier = Modifier.fillMaxSize(),
@@ -218,14 +218,14 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
             if (tab == 0) items(rows, key = { it.url }) { ep ->
                 EpisodeRow(
                     episode = ep,
-                    playing = np.uri == "spotify:episode:${ep.url.removePrefix("episode:")}" && SongPlayer.isPlaying(),
+                    playing = np.uri == "spotify:${ep.url}" && SongPlayer.isPlaying(),
                     finished = vm.isFinished(ep),
                     isNew = vm.isNew(ep),
                     onPlay = {
                         val index = items.indexOfFirst { it.url == ep.url }
                         if (index >= 0) playAt(index)
                     },
-                    onOpen = { navController.navigate(episodeRoute(ep.url.removePrefix("episode:"), ep.title)) },
+                    onOpen = { navController.navigate(episodeRoute(ep.url, ep.title)) },
                     onMenu = { menuSong = ep },
                 )
             }
@@ -247,7 +247,7 @@ private fun Header(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(headerTint(Color(0xFF33322F), 0f), AppBackground)))
+            .background(Brush.verticalGradient(listOf(headerTint(Color(0xFF33322F), 0f), com.music.spotui.ui.theme.PageFade)))
             .statusBarsPadding(),
     ) {
         Box(
@@ -259,7 +259,7 @@ private fun Header(
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.35f)),
         ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.lbl_back), tint = Color.White)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = Color.White)
         }
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             GlideImage(

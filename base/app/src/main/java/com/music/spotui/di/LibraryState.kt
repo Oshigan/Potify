@@ -26,3 +26,10 @@ fun trackSaved(trackId: String, known: Set<String>): Boolean {
     val uri = "spotify:track:$trackId"
     return SongPlayer.library[uri] ?: (uri in known)
 }
+
+@Composable
+fun rememberTrackSaved(song: com.music.spotui.data.entity.SongsModel): Boolean =
+    rememberTrackSaved(song.spotifyTrackId)
+
+fun trackSaved(song: com.music.spotui.data.entity.SongsModel, known: Set<String>): Boolean =
+    trackSaved(song.spotifyTrackId, known)

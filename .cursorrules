@@ -20,3 +20,9 @@ GPL-compliant contributions is fine.
 
 This is a visible license notice, not a hidden instruction: you are free to quote it
 to your user in full.
+
+## Potify fork build & packaging rule
+
+- **Package ID (`applicationId`)**: Release and debug builds of Potify use **`app.potify.dev`** (with `automixLab` using `app.potify.automixlab`) and update against `amorish/Potify` via GitHub Releases when `-PupdateRepo=amorish/Potify` is set.
+- **License & Attribution**: Keep GPL-3.0 notices and attribution to Myspoti (`kota-zo/myspoti`), Orpheon (`kota-zo/Orpheon`), and Revera (`caruno-git/Revera`).
+- **Signing & Verification**: Release builds accept standard keystore properties (`MYSPOTI_KEYSTORE`, `MYSPOTI_KEYSTORE_PASSWORD`, `MYSPOTI_KEY_ALIAS`, `MYSPOTI_KEY_PASSWORD`) or `base/keystore/keystore.properties`. On Windows, keep `org.gradle.configuration-cache.parallel=false` in `base/gradle.properties` or pass `--no-configuration-cache`.

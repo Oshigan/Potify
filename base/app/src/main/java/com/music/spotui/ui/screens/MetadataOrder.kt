@@ -36,7 +36,7 @@ import com.music.spotui.data.catalog.MetadataPref
 /**
  * Settings → Sources → Metadata: the services searches, albums and artists come from, in the order they are asked,
  * each with a switch (one stays on) and arrows to reorder, as the audio sources' list. Spotify is asked only while an
- * account is signed in, which its row says. Drawn in the classic or the Immersive [look].
+ * account is signed in, which its row says. Drawn in [look].
  */
 @Composable
 internal fun MetadataOrderList(look: SourceLook, rowPadding: Modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {

@@ -36,9 +36,6 @@ import com.music.spotui.data.entity.LibraryEntry
 import com.music.spotui.data.entity.SearchResults
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
-import com.music.spotui.ui.immersive.player.ImmersivePlayerActions
-import com.music.spotui.ui.immersive.player.ImmersivePlayerState
-import com.music.spotui.ui.immersive.player.ImmersiveRepeat
 import com.music.spotui.ui.look.MeshPalette
 import org.junit.Rule
 import org.junit.Test
@@ -167,9 +164,9 @@ class TvScreenshotTest {
     private fun playerContent() {
         TvFrame(TvTab.NowPlaying, {}) {
             TvPlayerScreen(
-                ImmersivePlayerState(title = "Breathe Deeper", artist = "Tame Impala", playing = true, positionMs = { 74_000L }, durationMs = 372_000L,
-                    shuffle = true, repeatMode = ImmersiveRepeat.ALL, liked = true),
-                ImmersivePlayerActions(),
+                TvPlayerState(title = "Breathe Deeper", artist = "Tame Impala", playing = true, positionMs = { 74_000L }, durationMs = 372_000L,
+                    shuffle = true, repeatMode = TvRepeat.ALL, liked = true),
+                TvPlayerActions(),
                 MeshPalette(listOf(Color(0xFF5B2A86), Color(0xFFC04A7A), Color(0xFF1F3B73), Color(0xFFE08A4F))),
                 onArtist = {}, onDevices = {},
             ) { _, modifier -> FakeLyrics(modifier) }

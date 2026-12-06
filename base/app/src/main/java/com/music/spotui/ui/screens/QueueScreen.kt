@@ -24,8 +24,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.AutoAwesome
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -64,11 +67,41 @@ import com.music.spotui.ui.theme.AppPalette
 fun QueueScreen(navController: NavController) {
     // Spotify's real queue, pushed by the engine.
     val q by SongPlayer.engineQueue
+    var query by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    val term = query.trim()
+    fun matches(row: SongPlayer.QueueItem) = row.song.title.contains(term, ignoreCase = true) || row.song.singer.contains(term, ignoreCase = true)
+    val queued = remember(q.queued, term) { q.queued.filter(::matches) }
+    val upcoming = remember(q.nextUp, term) { q.nextUp.filter(::matches) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val saveableTrackIds = remember(q.current, q.queued, q.nextUp) {
+        (listOfNotNull(q.current?.let { com.music.spotui.ui.components.queueSaveKey(it) }) + q.queued.map { com.music.spotui.ui.components.queueSaveKey(it.song) } + q.nextUp.map { com.music.spotui.ui.components.queueSaveKey(it.song) })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+    var saveDialogOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var activeMood by remember { androidx.compose.runtime.mutableStateOf<com.music.spotui.ui.components.QueueMood?>(null) }
+    var moodBusy by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val discoveryScope = androidx.compose.runtime.rememberCoroutineScope()
+
+    if (saveDialogOpen) {
+        val defaultName = SongPlayer.nowPlaying.value.contextName.ifBlank { stringResource(R.string.action_queue_label) }
+        com.music.spotui.ui.components.SaveQueueDialog(
+            initialName = defaultName,
+            currentId = q.current?.let { com.music.spotui.ui.components.queueSaveKey(it) },
+            queuedIds = q.queued.map { com.music.spotui.ui.components.queueSaveKey(it.song) },
+            nextUpIds = q.nextUp.map { com.music.spotui.ui.components.queueSaveKey(it.song) },
+            onDismiss = { saveDialogOpen = false },
+        ) { name, ids ->
+            saveDialogOpen = false
+            com.music.spotui.ui.components.saveQueuePlaylist(context, name, ids)
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(com.music.spotui.ui.theme.AppBackground)
+            .background(com.music.spotui.ui.theme.PageFill)
             .statusBarsPadding()
     ) {
         Row(
@@ -79,7 +112,7 @@ fun QueueScreen(navController: NavController) {
         ) {
             Icon(
                 imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = stringResource(R.string.lbl_close),
+                contentDescription = stringResource(R.string.bottom_actions_close),
                 tint = AppText,
                 modifier = Modifier
                     .size(28.dp)
@@ -89,9 +122,73 @@ fun QueueScreen(navController: NavController) {
                     ) { navController.navigateUp() }
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Text(stringResource(R.string.lbl_queue), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(R.string.action_queue_label),
+                color = AppText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = stringResource(R.string.queue_surprise_me),
+                tint = AppText,
+                modifier = Modifier
+                    .size(24.dp)
+                    .clickable(
+                        enabled = !moodBusy,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        moodBusy = true
+                        discoveryScope.launch {
+                            try {
+                                com.music.spotui.ui.components.QueueDiscovery.surpriseMe(context)
+                            } finally {
+                                moodBusy = false
+                            }
+                        }
+                    }
+            )
+            if (saveableTrackIds.isNotEmpty()) {
+                Spacer(modifier = Modifier.width(12.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    contentDescription = stringResource(R.string.save_queue_as_playlist),
+                    tint = AppText,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { saveDialogOpen = true }
+                )
+            }
         }
+        com.music.spotui.ui.components.QueueMoodChipStrip(
+            activeMood = activeMood,
+            busy = moodBusy,
+            immersive = false,
+            onSelect = { mood ->
+                activeMood = mood
+                moodBusy = true
+                discoveryScope.launch {
+                    try {
+                        val added = com.music.spotui.ui.components.QueueDiscovery.reshapeQueue(mood)
+                        val msg = if (added > 0) context.getString(R.string.queue_mood_added, added, context.getString(mood.labelRes))
+                        else context.getString(R.string.queue_mood_empty)
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    } finally {
+                        moodBusy = false
+                    }
+                }
+            },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
 
+        androidx.compose.material3.OutlinedTextField(value = query, onValueChange = { query = it },
+            singleLine = true, label = { Text(stringResource(R.string.add_songs_search_hint)) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         LazyColumn(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
             modifier = Modifier
@@ -100,29 +197,30 @@ fun QueueScreen(navController: NavController) {
         ) {
             q.current?.let {
                 item(key = "now") {
-                    QueueHeader(stringResource(R.string.lbl_channel_playback))
+                    QueueHeader(stringResource(R.string.default_notification_channel_name))
                     QueueRow(song = it, highlight = true, onClick = {})
                 }
             }
             // Keyed by song and occurrence (as the Immersive queue): a row removed or played lets
             // the ones under it slide up instead of every row after it being drawn anew.
-            val keys = queueKeys(q.queued + q.nextUp)
-            if (q.queued.isNotEmpty()) {
+            val keys = queueKeys(queued + upcoming)
+            if (queued.isNotEmpty()) {
                 item(key = "heading-queued") { QueueHeader(stringResource(R.string.next_in_queue), animatedRow()) }
-                itemsIndexed(q.queued, key = { i, _ -> keys[i] }) { _, item ->
+                itemsIndexed(queued, key = { i, _ -> keys[i] }) { _, item ->
                     Box(animatedRow()) {
                         SwipeRemove(item) { QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) }) }
                     }
                 }
             }
-            if (q.nextUp.isNotEmpty()) {
-                item(key = "heading-next") { QueueHeader(stringResource(R.string.next_up), animatedRow()) }
-                itemsIndexed(q.nextUp, key = { i, _ -> keys[q.queued.size + i] }) { _, item ->
+            if (upcoming.isNotEmpty()) {
+                item(key = "heading-next") { QueueHeader(q.nextUpLabel.ifBlank { stringResource(R.string.next_up) }, animatedRow()) }
+                itemsIndexed(upcoming, key = { i, _ -> keys[queued.size + i] }) { _, item ->
                     Box(animatedRow()) {
                         SwipeRemove(item) { QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) }) }
                     }
                 }
             }
+
         }
     }
 }
@@ -168,7 +266,7 @@ private fun SwipeRemove(item: SongPlayer.QueueItem, content: @Composable () -> U
                     .background(Color(0xFF7A1F1F))
                     .padding(horizontal = 24.dp),
             ) {
-                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.lbl_remove), tint = AppText)
+                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.aligned_curation_first_save_default_row_remove_action_description), tint = AppText)
             }
         },
         content = { content() }

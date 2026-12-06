@@ -9,6 +9,8 @@ import com.music.spotui.ui.repository.AppRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
+import com.music.spotui.data.entity.appendPage
 import kotlinx.coroutines.launch
 
 class HomeViewModel constructor(private val repository: AppRepository = Graph.repository)  : ViewModel() {
@@ -21,9 +23,20 @@ class HomeViewModel constructor(private val repository: AppRepository = Graph.re
     private var homeJob: kotlinx.coroutines.Job? = null
     /** When the feed was last asked for. */
     private var fetchedAt = 0L
+    @Volatile private var requestVersion = 0L
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing
 
     init {
-        fetchHome()
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow {
+                com.music.spotui.data.preferences.AccountProviderPref.id
+            }.collect {
+                facet.value = ""
+                _home.value = Response.Loading()
+                fetchHome()
+            }
+        }
         // A Home that failed (player still signing in, network back) loads again by itself:
         // when the player is ready again, then a few times with growing pauses.
         viewModelScope.launch {
@@ -55,7 +68,7 @@ class HomeViewModel constructor(private val repository: AppRepository = Graph.re
      * days showed the same releases and picks (reported: nothing new to discover).
      */
     fun refreshIfStale() {
-        if (System.currentTimeMillis() - fetchedAt >= STALE_MS) fetchHome()
+        if (System.currentTimeMillis() - fetchedAt >= STALE_MS) refresh()
     }
 
     /**
@@ -73,14 +86,24 @@ class HomeViewModel constructor(private val repository: AppRepository = Graph.re
         const val STALE_MS = 30 * 60_000L
     }
 
-    private fun fetchHome() {
+    fun refresh() = fetchHome(preserve = true)
+
+    private fun fetchHome(preserve: Boolean = false) {
+        requestVersion++
         homeJob?.cancel()
+        val previous = (_home.value as? Response.Success)?.takeIf { preserve }
+        val version = requestVersion
+        _refreshing.value = previous != null
         val f = facet.value
         fetchedAt = System.currentTimeMillis()
         homeJob = viewModelScope.launch(Dispatchers.IO) {
-            repository.provideHomeFeed(f).collect { feed ->
-                _home.value = feed
-            }
+            try {
+                repository.provideHomeFeed(f).collect { feed ->
+                    if (version != requestVersion) return@collect
+                    if (previous == null || feed is Response.Success) _home.value = feed
+                    if (feed is Response.Success) fetchedAt = System.currentTimeMillis()
+                }
+            } finally { if (version == requestVersion) _refreshing.value = false }
         }
     }
 }

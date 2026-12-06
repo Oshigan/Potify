@@ -9,7 +9,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 
-/** A song as every hook and event receives it. */
+/** A song or an episode as every hook and event receives it. */
 @Serializable
 data class TrackInfo(
     /** Spotify's track id ("4uLU6hMCjMI75M1A2tKUQC"), empty for a local file. */
@@ -23,6 +23,8 @@ data class TrackInfo(
     val durationMs: Long,
     val isrc: String? = null,
     val cover: String? = null,
+    /** "track", "episode" (a podcast episode or an audiobook chapter) or "ad". */
+    val kind: String = "track",
 ) {
     fun toJson(): String = ExtJson.encodeToString(serializer(), this)
 }
@@ -121,6 +123,9 @@ data class AudioStream(
      * 44.1 kHz"), 80 characters at most.
      */
     val source: String? = null,
+    val transform: FileTransform? = null,
+    /** Provider-scoped identity of the exact recording and playback timeline, stable across encodings. */
+    val recordingId: String? = null,
 ) {
     /** How long the app keeps this answer: [expiresInMs], at most [maxMs]. */
     fun keepMs(maxMs: Long): Long = expiresInMs?.coerceIn(0, maxMs) ?: maxMs
@@ -140,19 +145,20 @@ data class AudioStream(
         private const val MAX_SOURCE = 80
 
         /**
-         * `{ url | manifest, headers?, mimeType?, durationMs?, expiresInMs?, bitDepth?, sampleRate?, codec?, source? }`;
+         * `{ url | manifest, headers?, mimeType?, durationMs?, expiresInMs?, bitDepth?, sampleRate?, codec?, source?, recordingId? }`;
          * null when the extension has no audio for it.
          */
         fun parse(json: String): AudioStream? {
             val o = runCatching { ExtJson.parseToJsonElement(json).jsonObject }.getOrNull() ?: throw ExtensionException("audio-source: not an object")
-            refuseTransform(o)
             fun long(k: String) = (o[k] as? JsonPrimitive)?.let { p -> p.longOrNull ?: p.contentOrNull?.toDoubleOrNull()?.toLong() }
             val mime = (o["mimeType"] as? JsonPrimitive)?.contentOrNull
             val duration = (o["durationMs"] as? JsonPrimitive)?.longOrNull
             val source = (o["source"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.replace(Regex("\\s+"), " ")?.trim()
                 ?.take(MAX_SOURCE)?.ifBlank { null }
+            val recordingId = (o["recordingId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?.takeIf { it.length in 1..128 && it.none { c -> c.isWhitespace() || c.isISOControl() } }
             val base = AudioStream(
-                "", headersOf(o["headers"]), mime, duration, source = source,
+                "", headersOf(o["headers"]), mime, duration, source = source, recordingId = recordingId,
                 expiresInMs = long("expiresInMs")?.coerceAtLeast(0),
                 bitDepth = long("bitDepth")?.toInt()?.takeIf { it in 8..32 },
                 sampleRate = long("sampleRate")?.toInt()?.takeIf { it in 8_000..768_000 },
@@ -160,6 +166,7 @@ data class AudioStream(
             )
             val manifest = (o["manifest"] as? JsonPrimitive)?.contentOrNull
             if (manifest != null) {
+                if (o["transform"] != null) throw ExtensionException("transform: not for DASH")
                 if (manifest.length > MAX_MANIFEST) throw ExtensionException("audio-source: manifest over 1 MB")
                 val mpd = runCatching { String(java.util.Base64.getMimeDecoder().decode(manifest)) }.getOrNull()
                 if (mpd == null || !mpd.contains("<MPD")) throw ExtensionException("audio-source: manifest is not a base64 MPEG-DASH manifest")
@@ -168,7 +175,7 @@ data class AudioStream(
             }
             val url = (o["url"] as? JsonPrimitive)?.contentOrNull ?: return null
             checkUrl("audio-source", url)
-            return base.copy(url = url)
+            return base.copy(url = url, transform = parseFileTransform(o["transform"]))
         }
     }
 }
@@ -184,10 +191,14 @@ object AudioQuery {
     }
 }
 
-
-/** The app does not decrypt what an extension gives: an answer asking it to is refused. */
-private fun refuseTransform(o: JsonObject) {
-    if (o["transform"] != null) throw ExtensionException("transform: the app does not decrypt media")
+private fun parseFileTransform(raw: kotlinx.serialization.json.JsonElement?): FileTransform? = raw?.let {
+    val t = it as? JsonObject ?: throw ExtensionException("transform: must be an object")
+    fun text(k: String) = (t[k] as? JsonPrimitive)?.contentOrNull
+    fun number(k: String, default: Int) = if (k !in t) default else
+        text(k)?.toIntOrNull() ?: throw ExtensionException("transform: invalid $k")
+    if (text("algorithm") != "blowfish-cbc-pattern") throw ExtensionException("transform: unsupported algorithm")
+    FileTransform(text("keyHex") ?: "", text("ivHex") ?: "", number("segmentBytes",2048),
+        number("every",3), number("offset",0)).checked()
 }
 
 /** A public http(s) address, or the hook's error. */
@@ -241,6 +252,7 @@ data class DownloadFile(
     val provider: String?,
     /** The extension found this file by the song's ISRC (the exact recording). */
     val isrcMatched: Boolean,
+    val transform: FileTransform? = null,
 ) {
     val lossless get() = format == "flac" || format == "dash-flac"
 
@@ -269,7 +281,6 @@ data class DownloadFile(
         }
 
         private fun parse(o: JsonObject): DownloadFile? {
-            refuseTransform(o)
             fun str(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
             fun int(k: String) = (o[k] as? JsonPrimitive)?.longOrNull
             val format = str("format")?.lowercase() ?: throw ExtensionException("download-source: \"format\" (${FORMATS.joinToString()})")
@@ -283,6 +294,8 @@ data class DownloadFile(
                 url ?: return null
                 checkUrl("download-source", url)
             }
+            val transform = parseFileTransform(o["transform"])
+            if (transform != null && format == "dash-flac") throw ExtensionException("transform: not for DASH")
             return DownloadFile(
                 url = if (format == "dash-flac") null else url,
                 manifest = if (format == "dash-flac") manifest else null,
@@ -293,6 +306,7 @@ data class DownloadFile(
                 sizeHint = int("sizeHint")?.takeIf { it > 0 },
                 provider = str("provider")?.take(40)?.ifBlank { null },
                 isrcMatched = (o["isrcMatched"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                transform = transform,
             )
         }
     }
@@ -300,8 +314,8 @@ data class DownloadFile(
 
 /**
  * One `playback` event (docs/extensions/API.md §3): what happened to the song playing, in
- * Orpheon's own player (`source = "local"`: downloads, local files, extensions' audio). The
- * `"spotify"` source and origin are no longer sent; they stay known for the extensions that test them.
+ * Myspoti's own player (`source = "local"`: downloads, local files, extensions' audio) or the
+ * Spotify Web Player (`"spotify"`).
  */
 @Serializable
 data class PlaybackEvent(
@@ -343,7 +357,7 @@ data class PlaybackEvent(
         const val LOCAL = "local"
         const val SPOTIFY = "spotify"
 
-        /** No longer sent (Orpheon plays nothing from Spotify); kept for the extensions that compare with it. */
+        /** Spotify's own stream (the Web Player, or Spotify Connect). */
         const val ORIGIN_SPOTIFY = "spotify"
         /** A song downloaded with a download-source extension. */
         const val ORIGIN_DOWNLOAD = "download"

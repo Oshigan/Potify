@@ -23,6 +23,7 @@
     <string name="pass_no_network">Sin Wi-Fi: conecta este dispositivo a la misma Wi-Fi que tu teléfono.</string>
     <string name="pass_received">Recibido de %1$s. La app se reinicia.</string>
     <string name="pass_confirm_title">¿Enviar a %1$s?</string>
+    <string name="pass_confirm_text">Tus ajustes, extensiones y sesión de Spotify se copian a este dispositivo, directamente por tu Wi-Fi y cifrados. Envíalos solo a tus propios dispositivos.</string>
     <string name="pass_send_action">Enviar</string>
     <string name="pass_sent">Enviado a %1$s</string>
     <string name="pass_failed">No enviado: %1$s</string>
@@ -34,4 +35,5 @@
     <string name="settings_genius_title">Genius</string>
     <string name="settings_genius_detail">El significado de las canciones y las anotaciones de sus versos, y las letras de Genius cuando ninguna otra fuente las tiene. Desactivado: no se pide nada a Genius.</string>
     <string name="welcome_start">Empezar</string>
+    <string name="setup_account_spotify_next">Después inicias sesión en la página oficial de Spotify. Potify nunca ve tu contraseña.</string>
 </resources>
