@@ -33,11 +33,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      # Unit tests of every module that has them: the Android modules (app, host-android) run
-      # testDebugUnitTest, the JVM modules (extensions, api, api-spotify, catalog, engine, pass, automix, host-cdp) run test.
+      # Unit tests of every module that has them: the Android modules (app, host-android, wear, engine-android) run
+      # testDebugUnitTest, engine runs jvmTest, and the JVM modules (extensions, api, api-spotify, api-web, catalog, pass, automix, host-cdp) run test.
       # The live tests in host-cdp skip themselves without a browser to drive.
       - name: Unit tests
-        run: ./gradlew :app:testDebugUnitTest :host-android:testDebugUnitTest :extensions:test :api:test :api-spotify:test :catalog:test :engine:test :pass:test :automix:test :host-cdp:test --no-configuration-cache
+        run: ./gradlew :app:testDebugUnitTest :host-android:testDebugUnitTest :wear:testDebugUnitTest :engine-android:testDebugUnitTest :engine:jvmTest :extensions:test :api:test :api-spotify:test :api-web:test :catalog:test :pass:test :automix:test :host-cdp:test --no-configuration-cache
 
       - name: Test reports
         if: ${{ failure() }}
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         with:
-          name: myspoti-debug
+          name: potify-debug
           path: base/app/build/outputs/apk/debug/*.apk
           retention-days: 14
 
