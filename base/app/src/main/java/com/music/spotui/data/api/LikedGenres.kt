@@ -59,6 +59,7 @@ object LikedGenres {
             }.toMap().toMutableMap()
         }
         onBatch(names.mapValues { LikedGenre.fromNames(it.value) })
+        var consecutiveEmpty = 0
         for (batch in ids.filterNot(names::containsKey).chunked(50)) {
             val fetched = withContext(Dispatchers.IO) {
                 val raw = runCatching {
@@ -78,8 +79,12 @@ object LikedGenres {
                 found
             }
             if (fetched.isNotEmpty()) {
+                consecutiveEmpty = 0
                 names.putAll(fetched)
                 onBatch(names.mapValues { LikedGenre.fromNames(it.value) })
+            } else {
+                // Stop retrying remaining batches if Spotify /v1/artists refuses or fails repeatedly.
+                if (++consecutiveEmpty >= 2) break
             }
         }
     }

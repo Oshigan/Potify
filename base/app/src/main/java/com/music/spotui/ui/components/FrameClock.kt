@@ -25,12 +25,26 @@ fun rememberFrameClock(running: Boolean, fps: Int = 60): State<Long> {
     LaunchedEffect(running, effectiveFps, lifecycle) {
         if (!running) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            // One frame per tick, then sleep: between ticks nothing asks for a frame, so
-            // the LTPO screen can drop its refresh rate (a withFrameNanos loop kept it at max).
-            val periodMs = 1000L / effectiveFps
-            while (isActive) {
-                clock.longValue = withFrameNanos { it }
-                delay((periodMs - 4).coerceAtLeast(0))
+            if (effectiveFps >= 60) {
+                while (isActive) {
+                    clock.longValue = withFrameNanos { it }
+                }
+            } else if (effectiveFps >= 24) {
+                val periodNs = 1_000_000_000L / effectiveFps
+                var lastNs = 0L
+                while (isActive) {
+                    val now = withFrameNanos { it }
+                    if (now - lastNs >= periodNs) {
+                        lastNs = now
+                        clock.longValue = now
+                    }
+                }
+            } else {
+                val periodMs = 1000L / effectiveFps
+                while (isActive) {
+                    clock.longValue = withFrameNanos { it }
+                    delay(periodMs.coerceAtLeast(16L))
+                }
             }
         }
     }

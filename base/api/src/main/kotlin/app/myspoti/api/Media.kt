@@ -43,6 +43,8 @@ data class MediaCard(
     val title: String,
     val subtitle: String?,
     val images: List<Image>,
+    val description: String? = null,
+    val trackCount: Int? = null,
 )
 
 /**
@@ -69,7 +71,14 @@ data class RecentItem(
     val typeLabel: String? = null,
 )
 
-data class Shelf(val uri: Uri?, val title: String?, val items: List<MediaCard>, val total: Int)
+data class Shelf(
+    val uri: Uri?,
+    val title: String?,
+    val items: List<MediaCard>,
+    val total: Int,
+    val subtitle: String? = null,
+    val header: MediaCard? = null,
+)
 
 // --- Home and browse ---------------------------------------------------------
 

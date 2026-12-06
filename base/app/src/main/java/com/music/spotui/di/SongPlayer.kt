@@ -1166,10 +1166,38 @@ object SongPlayer {
      * [done]: told once, on the main thread, whether the command was answered (true) or not
      * (failed, timed out, dropped for a newer one or for a page that never loaded).
      */
+    private var lastToggleAt = 0L
+    private var pendingToggle: Runnable? = null
+    private val RAPID_TOGGLE_GAP_MS = 220L
+    private val TOGGLE_COALESCE_MS = 120L
+
+    private fun cancelPendingToggle() {
+        pendingToggle?.let { main.removeCallbacks(it) }
+        pendingToggle = null
+    }
+
+    private fun sendToggle(task: () -> Unit) {
+        cancelPendingToggle()
+        val now = SystemClock.elapsedRealtime()
+        val rapid = now - lastToggleAt < RAPID_TOGGLE_GAP_MS
+        lastToggleAt = now
+        if (!rapid) {
+            task()
+        } else {
+            val r = Runnable {
+                pendingToggle = null
+                task()
+            }
+            pendingToggle = r
+            main.postDelayed(r, TOGGLE_COALESCE_MS)
+        }
+    }
+
     private fun transport(
         pullBack: Boolean = true,
         waitReady: Boolean = true,
         checkAfter: Boolean = false,
+        supersedeRunning: Boolean = false,
         done: ((ok: Boolean) -> Unit)? = null,
         block: suspend (isLatest: () -> Boolean) -> Unit,
     ) {
@@ -1177,8 +1205,8 @@ object SongPlayer {
         val session = sessionGen.get()
         runningTransport?.let { job ->
             val held = SystemClock.elapsedRealtime() - runningSince
-            if (job.isActive && held >= TRANSPORT_STUCK_MS) {
-                Log.w(TAG, "transport stuck for $held ms: given up for the newer one")
+            if (job.isActive && (held >= TRANSPORT_STUCK_MS || (supersedeRunning && runningSupersedeable))) {
+                if (held >= TRANSPORT_STUCK_MS) Log.w(TAG, "transport stuck for $held ms: given up for the newer one")
                 job.cancel()
             }
         }
@@ -1197,6 +1225,7 @@ object SongPlayer {
                 transportLock.withLock {
                     if (gen != transportGen.get()) return@withLock
                     runningTransport = self
+                    runningSupersedeable = supersedeRunning
                     runningSince = SystemClock.elapsedRealtime()
                     // A tap while the page loads (cold start, a reload): sent once it is there,
                     // instead of failing at once with "not ready".
@@ -1228,7 +1257,10 @@ object SongPlayer {
                 }
             } finally {
                 // A newer transport may hold the lock already: only this one's own mark is cleared.
-                if (runningTransport === self) runningTransport = null
+                if (runningTransport === self) {
+                    runningTransport = null
+                    runningSupersedeable = false
+                }
                 tell(false)
                 transportsInFlight.decrementAndGet()
                 // An answered play or pause: the page gets a moment to say so before the screen
@@ -1249,6 +1281,7 @@ object SongPlayer {
 
     /** The transport holding [transportLock], and since when (see [TRANSPORT_STUCK_MS]). */
     @Volatile private var runningTransport: kotlinx.coroutines.Job? = null
+    @Volatile private var runningSupersedeable = false
     @Volatile private var runningSince = 0L
 
     /**
@@ -1256,6 +1289,7 @@ object SongPlayer {
      * (busy, reloading) is sent once more instead of leaving the old song playing.
      */
     private suspend fun playChecked(itemUri: String, isLatest: () -> Boolean, play: suspend () -> Unit) {
+        if (!isLatest()) return
         if (NativeAudio.on && _activeDevice.value == null && !itemUri.startsWith("spotify:chapter:")) {
             play()
             return
@@ -1263,6 +1297,7 @@ object SongPlayer {
         val before = api.player.state.value?.item?.uri
         play()
         repeat(2) { attempt ->
+            if (!isLatest()) return
             val moved = kotlinx.coroutines.withTimeoutOrNull(PLAY_CHECK_MS) {
                 api.player.state.first { s ->
                     val u = s?.item?.uri
@@ -1297,7 +1332,7 @@ object SongPlayer {
     private fun rowIndex(song: String, ctx: String, order: List<String>?): Int? {
         if (order != null) return null
         val at = contextRows[ctx]?.indexOf(song) ?: return null
-        return at.takeIf { it >= INDEXED_ROW_FROM }
+        return at.takeIf { it >= 0 }
     }
 
     // Names of the lists playback started from, as the app's own pages name them. Spotify's
@@ -1368,6 +1403,7 @@ object SongPlayer {
     ) {
         userActed()
         MixedPlaylistQueue.clear()
+        if (order == null) AppShuffle.clear()
         // Data saver on mobile data: Spotify can't stream, only downloads and Local Files play.
         if (com.music.spotui.data.DataSaver.active) {
             main.post {
@@ -1401,19 +1437,22 @@ object SongPlayer {
         routeAsk.incrementAndGet(); routingState.value = null
         LocalPlayer.stop()
         cancelBurst()
+        cancelPendingToggle()
         val trackId = if (spoken) song.substringAfter(':') else spotifyTrackIdForPlayback(song) ?: return
         val itemUri = if (spoken) "spotify:$song" else SPOTIFY_TRACK_PREFIX + trackId
-        val ctx = if (alone) null else contextUri ?: contextRegistry[song]
-        // What a smart shuffle ending brings back: the order of the last play that was not one.
+        // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks).
+        val ctx = if (alone) null else contextUri?.takeIf { it.isNotBlank() }
         if (ctx != null) {
             val sent = order?.takeIf { ctx == contextUri }
             playedOrder = ctx to sent
             if (com.music.spotui.ui.screens.SmartShuffle.on.value != ctx) { plainOrder = ctx to AppShuffle.unshuffled(ctx, sent); smartPlayed = null }
             else if (sent != null) smartPlayed = ctx
+        } else {
+            playedOrder = null
         }
         playedByHand = itemUri
         markPending(if (spoken) "" else trackId, itemUri)
-        transport(pullBack = _activeDevice.value == null) { isLatest ->
+        transport(pullBack = _activeDevice.value == null, supersedeRunning = true) { isLatest ->
             playChecked(itemUri, isLatest) {
                 Log.d(TAG, "playing $itemUri in ${ctx ?: "no context"}: ${queueTag()}")
                 if (ctx != null) {
@@ -2192,8 +2231,10 @@ object SongPlayer {
         // Tapped on the restored mini player while the Web Player is still loading.
         if (!stateSeen) resumeWhenReady = true
         val uri = _nowPlaying.value.uri
-        transport(checkAfter = true) { api.player.resume() }
-        jamFollowUp(wantPaused = false)
+        sendToggle {
+            transport(checkAfter = true, supersedeRunning = true) { api.player.resume() }
+            jamFollowUp(wantPaused = false)
+        }
         // An episode ignored by a plain resume (the page's element stays paused, which is what
         // "the podcast stopped and the play button does nothing" was — B11) is asked for again
         // by its uri, where it was. Music keeps the plain resume: it never showed that.
@@ -2257,7 +2298,12 @@ object SongPlayer {
         if (LocalPlayer.active.value) { LocalPlayer.pause(); return }
         intendPaused()
         positionMs = getCurrentPosition(); positionAt = SystemClock.elapsedRealtime(); playing = false
-        if (send) { transport(pullBack = false) { api.player.pause() }; jamFollowUp(wantPaused = true) }
+        if (send) {
+            sendToggle {
+                transport(pullBack = false, supersedeRunning = true) { api.player.pause() }
+                jamFollowUp(wantPaused = true)
+            }
+        }
     }
 
     /**

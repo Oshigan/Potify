@@ -2,6 +2,17 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.0
+
+- **Spotify Sidebar Drawer & Header Polish**: Added a slide-out navigation drawer on profile tap (`View profile`, `+ Add account`, `Listening stats`, `Recents`, `Your Updates`, `Settings and privacy`, and `Listen Together`), replaced the startup avatar dot with capitalized account initials while photos load, moved the Library avatar left, and removed the Home notification bell.
+- **Home Shelves & Spotlight Cards**: Preserved Home rows across response wrappers, added circular artist avatar + `"More like"` headers on artist recommendation shelves, and presented single-playlist recommendations inside a tinted spotlight card with `Preview playlist`, `+`, Play, and `⋮`.
+- **Add to Playlist Search & Pagination**: Added a playlist search bar (`Find a playlist`) and scroll-triggered pagination (`PAGE_SIZE = 20`) across playlist pickers to reduce mobile data usage, and fixed spurious `"All"` chips/spinners on Liked Songs and playlists.
+- **Icons & Player Layout**: Updated app icons across navigation, player controls, downloads, volume, and fullscreen triggers; unified player typography (`AppSans` / Manrope) across inline lyrics and badges; vertically centered 1-line lyrics between artwork and track title.
+- **Smooth 60 fps Lyrics & `am-lyrics` Mode**: Locked frame ticks to vsync (`withFrameNanos`) at 60 fps with continuous intra-word sweep interpolation, and added a **Lyrics animation** setting to switch between **Classic (Spotify)** and **Apple Music (`am-lyrics`)**.
+- **Expanded Lyrics Providers**: Added **SimpMusic**, **Unison**, and **Megalobiz** alongside **Spotify**, **AMLL TTML DB**, **BetterLyrics**, **LyricsPlus / YouLyPlus** mirrors, **lrc.red (BiniLyrics)**, **KuGou**, **LRCLIB**, **NetEase**, and **Genius**.
+- **Album Cover Animation**: Added an **Album cover animation** selector in Appearance settings with **Off**, **Subtle motion**, and **Apple Animated Artwork** (Apple Music `editorialVideo` playback with automatic motion fallback).
+- **Playback & Queue Reliability**: Coalesced rapid play/pause taps and cancelled superseded transport work immediately, fixed `playOn` replaying the current track instead of advancing, guarded `onRefused`/`NativeAudio` against stale picks, and cleared stale song contexts/shuffle state across new song taps.
+
 ## 1.1.0
 
 - **Potify rebrand & icons**: Rebranded app identity (`Potify`, `app.potify.dev`, `Download/Potify`, GitHub Releases updates via `amorish/Potify`, GPL-3.0 notices for Revera, Orpheon, and Myspoti) and updated launcher, Wear OS, notification, and Android TV banner assets using `potify_logo.svg`.

@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
@@ -128,7 +129,9 @@ fun LibraryScreen(navController: NavController) {
     }
     val account by libraryViewModel.account.collectAsState()
     var showAccount by remember { mutableStateOf(false) }
+    val sidebar = com.music.spotui.ui.components.LocalSidebarController.current
     val context = LocalContext.current
+    remember { com.music.spotui.data.api.ProfileCache.seed(context); true }
     androidx.compose.runtime.LaunchedEffect(Unit) { com.music.spotui.data.api.ProfileCache.ensure(context) }
     // Spotify-style layout toggle: rows or a 3-column grid, persisted across runs.
     var gridView by remember { mutableStateOf(isLibraryGridView(context)) }
@@ -154,14 +157,30 @@ fun LibraryScreen(navController: NavController) {
             .background(com.music.spotui.ui.theme.PageFill)
             .statusBarsPadding()
     ) {
-        // Header: title + account avatar. Built by hand (rather than a fixed-height
-        // TopAppBar) so the title isn't clipped under the status bar.
+        // Header: account avatar on the left (Spotify layout), title, then search & create (+).
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp, 12.dp, 16.dp, 8.dp)
         ) {
+            val accData = (account as? Response.Success)?.data
+            val avatarUrl = com.music.spotui.data.api.ProfileCache.imageUrl ?: accData?.imageUrl
+            val avatarName = com.music.spotui.data.api.ProfileCache.name ?: accData?.name
+            Box(
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { if (sidebar != null) sidebar.open() else showAccount = true },
+            ) {
+                com.music.spotui.ui.components.ProfileAvatar(
+                    url = avatarUrl,
+                    name = avatarName,
+                    size = 34.dp,
+                )
+            }
             Text(
                 text = stringResource(R.string.navigationbar_musicappitems_yourlibrary_title),
                 fontWeight = FontWeight.Bold,
@@ -179,13 +198,7 @@ fun LibraryScreen(navController: NavController) {
             var creating by remember { mutableStateOf(false) }
             if (creating) LibraryCreateSheet(navController, onDismiss = { creating = false }, onLibraryChanged = { libraryViewModel.load() })
             Icon(
-                painter = painterResource(R.drawable.ic_add),
-                contentDescription = stringResource(R.string.create_playlist_content_description),
-                tint = AppText,
-                modifier = Modifier.pressable(0.96f) { creating = true }.padding(end = 14.dp).size(22.dp),
-            )
-            Icon(
-                imageVector = Icons.Default.Search,
+                painter = painterResource(R.drawable.ic_search_big),
                 contentDescription = stringResource(R.string.library_search_text_hint),
                 tint = if (searchActive) Color(AppPalette.toArgb()) else AppText,
                 modifier = Modifier.pressable(0.96f) {
@@ -193,24 +206,14 @@ fun LibraryScreen(navController: NavController) {
                         if (!searchActive) searchQuery = ""
                     }
                     .padding(end = 14.dp)
-                    .size(22.dp)
-                    ,
+                    .size(22.dp),
             )
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(tone(0xFF3A3A3A))
-                    .clickable { showAccount = true },
-                contentAlignment = Alignment.Center
-            ) {
-                val avatar = (account as? Response.Success)?.data?.imageUrl.orEmpty()
-                if (avatar.isNotBlank()) {
-                    AccountAvatar(avatar, 34.dp)
-                } else {
-                    Icon(Icons.Default.Person, contentDescription = stringResource(R.string.account_title), tint = AppText, modifier = Modifier.size(20.dp))
-                }
-            }
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = stringResource(R.string.create_playlist_content_description),
+                tint = AppText,
+                modifier = Modifier.pressable(0.96f) { creating = true }.size(26.dp),
+            )
         }
 
         LibraryChipRow(chip) { chip = com.music.spotui.data.local.LibraryChips.toggle(chip, it) }

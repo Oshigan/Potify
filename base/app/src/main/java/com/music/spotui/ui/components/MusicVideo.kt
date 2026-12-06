@@ -178,7 +178,7 @@ fun VideoFullscreenButton(modifier: Modifier = Modifier) {
             modifier = Modifier.size(32.dp).clip(CircleShape).background(OverMedia),
         ) {
             Icon(
-                Icons.Default.Fullscreen,
+                androidx.compose.ui.res.painterResource(R.drawable.ic_fullscreen),
                 contentDescription = stringResource(R.string.video_fullscreen_enter),
                 tint = Color.White,
                 modifier = Modifier.size(20.dp),

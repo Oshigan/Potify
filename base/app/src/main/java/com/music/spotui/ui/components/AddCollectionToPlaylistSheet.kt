@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.QrCode2
@@ -71,14 +72,17 @@ fun AddCollectionToPlaylistSheet(sourceUri: String, title: String, onDismiss: ()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var playlists by remember { mutableStateOf(EditablePlaylists.cachedWithCovers()) }
     var query by remember { mutableStateOf("") }
     var reading by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Pair<EditablePlaylist, MergePlan>?>(null) }
-    LaunchedEffect(Unit) { playlists = EditablePlaylists.loadWithCovers() }
-    val shown = remember(playlists, query) {
-        playlists.orEmpty().filter { "spotify:playlist:${it.id}" != sourceUri && matchesFind(query, it.name) }
-    }
+    val listState = rememberLazyListState()
+    val (pager, shown) = rememberPagedPlaylists(
+        flat = true,
+        listState = listState,
+        query = query,
+        exclude = { "spotify:playlist:${it.id}" == sourceUri },
+    )
+    val playlists = pager.items
 
     fun say(text: String) = Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
 
@@ -145,12 +149,13 @@ fun AddCollectionToPlaylistSheet(sourceUri: String, title: String, onDismiss: ()
                     stringResource(if (reading) R.string.add_collection_reading else R.string.loading_playlists),
                     color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
                 )
-                shown.isEmpty() && !matchesFind(query, likedName) -> Text(
+                shown.isEmpty() && !pager.hasMore && !matchesFind(query, likedName) -> Text(
                     stringResource(if (list.isEmpty()) R.string.add_to_playlist_empty else R.string.add_to_playlist_no_match, query.trim()),
                     color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
                 )
-                else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
-                    items(shown.size) { i -> PickRow(shown[i]) { pick(shown[i]) } }
+                else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
+                    items(shown.size, key = { shown[it].id }) { i -> PickRow(shown[i]) { pick(shown[i]) } }
+                    item(key = "paging-footer") { PagingFooter(pager.loadingMore) }
                 }
             }
             Spacer(Modifier.height(16.dp))

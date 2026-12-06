@@ -575,29 +575,68 @@ fun PlayerScreen(navController: NavController) {
                     else -> null
                 } ?: songCoverUri
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    val coverMode = com.music.spotui.data.preferences.CoverAnimationPref.mode
+                    val songAlbum = playerViewModel.currentSongAlbum.value
+                    val wifiBlocked = com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context)
+                    var appleVideoUrl by remember(songId, songTitle, songSinger, songAlbum, coverMode) { mutableStateOf<String?>(null) }
+                    LaunchedEffect(coverMode, songId, songTitle, songSinger, songAlbum, energy.policy.lowPower, canvasOn, adPlaying, wifiBlocked) {
+                        if (page != 1 || coverMode != com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED ||
+                            adPlaying || canvasOn || energy.policy.lowPower || wifiBlocked ||
+                            songTitle.isBlank() || songSinger.isBlank()
+                        ) {
+                            appleVideoUrl = null
+                            return@LaunchedEffect
+                        }
+                        appleVideoUrl = com.music.spotui.data.api.AppleAnimatedArtwork.resolve(songTitle, songSinger, songAlbum)
+                    }
+                    var animatedCoverShown by remember(appleVideoUrl) {
+                        mutableStateOf(appleVideoUrl != null && com.music.spotui.ui.components.AnimatedCoverPlayer.isReady(appleVideoUrl!!))
+                    }
+                    var animatedCoverFailed by remember(appleVideoUrl) {
+                        mutableStateOf(appleVideoUrl != null && com.music.spotui.ui.components.AnimatedCoverPlayer.isFailed(appleVideoUrl!!))
+                    }
+                    val coverBoxMod = if (immersive) Modifier.fillMaxSize()
+                        // Normal layout keeps the inset, rounded cover.
+                        else Modifier.padding(horizontal = coverInset).aspectRatio(1f).clip(RoundedCornerShape(8.dp))
+                    val showAppleVideo = page == 1 &&
+                        coverMode == com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED &&
+                        appleVideoUrl != null && !animatedCoverFailed &&
+                        !canvasOn && !showLyrics && !adPlaying && !energy.policy.lowPower && !wifiBlocked
+                    val slideGraphics: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
+                        val shown = 1f - canvasProgress.value
+                        val slideFrac = if (page == 1) classicSlideX.value else 0f
+                        val slideAlpha = if (page == 1) classicSlideAlpha.value else 1f
+                        alpha = shown * slideAlpha
+                        translationX = slideFrac * size.width
+                        rotationZ = slideFrac * 4.5f
+                        val beat = if (page == 1) 1f + 0.025f * (mixPulse?.level() ?: 0f) else 1f
+                        val grow = (1f + (1f - shown) * 0.06f) * beat * (1f - 0.06f * kotlin.math.abs(slideFrac))
+                        scaleX = grow; scaleY = grow
+                    }
                     GlideImage(
-                        modifier = (if (immersive) Modifier.fillMaxSize()
-                            // Normal layout keeps the inset, rounded cover.
-                            else Modifier.padding(horizontal = coverInset).aspectRatio(1f).clip(RoundedCornerShape(8.dp)))
-                            .graphicsLayer {
-                                val shown = 1f - canvasProgress.value
-                                val slideFrac = if (page == 1) classicSlideX.value else 0f
-                                val slideAlpha = if (page == 1) classicSlideAlpha.value else 1f
-                                alpha = shown * slideAlpha
-                                translationX = slideFrac * size.width
-                                rotationZ = slideFrac * 4.5f
-                                val beat = if (page == 1) 1f + 0.025f * (mixPulse?.level() ?: 0f) else 1f
-                                val grow = (1f + (1f - shown) * 0.06f) * beat * (1f - 0.06f * kotlin.math.abs(slideFrac))
-                                scaleX = grow; scaleY = grow
-                            }.artworkLoop(page == 1 && songPlayingState && !audioBuffering && !canvasOn && !showLyrics && !adPlaying),
+                        modifier = coverBoxMod
+                            .graphicsLayer(slideGraphics)
+                            .artworkLoop(page == 1 && songPlayingState && !audioBuffering && !canvasOn && !showLyrics && !adPlaying && !(showAppleVideo && animatedCoverShown)),
                         model = app.myspoti.host.android.Covers.large(cover),
                         contentScale = ContentScale.Crop,
                         contentDescription = "")
+                    if (showAppleVideo) {
+                        val videoUrl = appleVideoUrl!!
+                        com.music.spotui.ui.components.AnimatedCoverVideo(
+                            url = videoUrl,
+                            playing = songPlayingState && !audioBuffering,
+                            onFirstFrame = { animatedCoverShown = true },
+                            onError = { animatedCoverFailed = true },
+                            modifier = coverBoxMod.graphicsLayer {
+                                slideGraphics()
+                                alpha *= if (animatedCoverShown) 1f else 0f
+                            },
+                        )
+                    }
                     // The song a crossfade fades out, dissolving into this one.
                     if (page == 1) com.music.spotui.ui.components.SongBlendCover(
                         blend,
-                        (if (immersive) Modifier.fillMaxSize()
-                            else Modifier.padding(horizontal = coverInset).aspectRatio(1f).clip(RoundedCornerShape(8.dp)))
+                        coverBoxMod
                             .graphicsLayer { alpha = 1f - canvasProgress.value }
                             .mixBeat(mixPulse),
                     )
@@ -616,38 +655,50 @@ fun PlayerScreen(navController: NavController) {
             }
         }
         val controls: @Composable ColumnScope.() -> Unit = {
-            // The slot (pill 32dp + 20dp gap) is reserved in every non-immersive layout, Canvas or
-            // not, and before the clip is even known: the title, seek bar and buttons then sit at
-            // the same height on every track, and a skip between the two kinds no longer moves
-            // them. Only the Canvas layout draws the pill here, fading in inside the slot.
-            if (!immersive) {
-                val pillIn by androidx.compose.animation.core.animateFloatAsState(
-                    if (videoReady || videoOn) 1f else 0f, tween(250), label = "pillIn",
-                )
-                // A short window keeps the pill (32 dp) but not the gap under it.
-                Box(modifier = Modifier.fillMaxWidth().height(if (shortWindow) 36.dp else 52.dp), contentAlignment = Alignment.TopCenter) {
-                    if (pillAboveTitle && pillIn > 0f) com.music.spotui.ui.components.VideoSwitchPill(
+            val pillIn by androidx.compose.animation.core.animateFloatAsState(
+                if (!immersive && (videoReady || videoOn)) 1f else 0f, tween(250), label = "pillIn",
+            )
+            val showLyricsStrip = !immersive && com.music.spotui.data.preferences.PlayerLyricsCardPref.shown && !adPlaying
+            if (!immersive && pillAboveTitle && pillIn > 0f) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = if (shortWindow) 4.dp else 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.music.spotui.ui.components.VideoSwitchPill(
                         on = videoOn,
-                        modifier = Modifier
-                            .padding(bottom = if (shortWindow) 4.dp else 20.dp)
-                            .graphicsLayer { alpha = pillIn; val k = 0.85f + 0.15f * pillIn; scaleX = k; scaleY = k },
+                        modifier = Modifier.graphicsLayer { alpha = pillIn; val k = 0.85f + 0.15f * pillIn; scaleX = k; scaleY = k },
                     )
                 }
             }
 
             // Immersive mode keeps none of this: the compact strip at the bottom of
             // the screen replaces the title block and every control.
-            if (!immersive) {
-                if (com.music.spotui.data.preferences.PlayerLyricsCardPref.shown && !adPlaying) {
+            if (showLyricsStrip) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 24.dp,
+                            end = 24.dp,
+                            top = 0.dp,
+                            bottom = if (shortWindow) 10.dp else 22.dp,
+                        ),
+                ) {
                     CurrentLyricLine(
                         lyricsState = lyricsState,
                         playing = songPlayingState && !audioBuffering,
                         position = { blend?.takeIf { outgoing != null }?.positionMs() ?: mv.position() },
                         onOpenLyrics = { if (!radioActive) showLyrics = true },
-                        modifier = Modifier.padding(horizontal = 24.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         visible = !showLyrics,
                     )
                 }
+            } else if (!immersive && !(pillAboveTitle && pillIn > 0f)) {
+                Spacer(modifier = Modifier.height(if (shortWindow) 12.dp else 28.dp))
+            }
+
+            if (!immersive) {
                 PlayerInfo(
                     songTitle = outgoing?.title ?: songTitle,
                     songSinger = outgoing?.artist ?: songSinger,
@@ -764,7 +815,7 @@ fun PlayerScreen(navController: NavController) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             topBar()
-            mediaArea(if (immersive) Modifier else Modifier.fillMaxWidth().weight(1f), Alignment.TopCenter)
+            mediaArea(if (immersive) Modifier else Modifier.fillMaxWidth().weight(1f), Alignment.Center)
             controls()
         }
         }
@@ -1072,6 +1123,7 @@ fun ExplicitBadge(modifier: Modifier = Modifier) {
             color = Color.Black,
             fontWeight = FontWeight.Bold,
             style = androidx.compose.ui.text.TextStyle(
+                fontFamily = com.music.spotui.ui.theme.AppSans,
                 fontSize = 10.sp,
                 lineHeight = 10.sp,
                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
@@ -1469,9 +1521,11 @@ fun PlayerFull(
             else{
                 Color.White
             },
-            // The official loop with one arrow (drawn here: the old drawable was the two-arrow one).
-            // Repeat once has the same loop with "1×" in it.
-            imageVector = when (SongPlayer.repeatMode.value) { 2 -> PlayerIcons.repeatOne; 3 -> com.music.spotui.ui.components.RepeatIcons.once; else -> PlayerIcons.repeat },
+            painter = when (SongPlayer.repeatMode.value) {
+                2 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(PlayerIcons.repeatOne)
+                3 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(com.music.spotui.ui.components.RepeatIcons.once)
+                else -> painterResource(id = R.drawable.ic_repeat)
+            },
             contentDescription = when (SongPlayer.repeatMode.value) { 1 -> stringResource(R.string.repeat_on); 2 -> stringResource(R.string.repeat_one); 3 -> stringResource(R.string.repeat_once); else -> stringResource(R.string.repeat_off) })
     }
 }
@@ -1589,8 +1643,7 @@ fun PlayerConnectRow(
             }
             Spacer(modifier = Modifier.width(4.dp))
             Icon(
-                // Official queue glyph: a short line over stacked wide ones.
-                imageVector = PlayerIcons.queue,
+                painter = painterResource(id = R.drawable.ic_queue),
                 tint = Color.White,
                 modifier = Modifier
                     .size(com.music.spotui.ui.components.MinTouch)

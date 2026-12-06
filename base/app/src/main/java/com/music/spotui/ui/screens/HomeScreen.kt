@@ -8,7 +8,21 @@ import com.music.spotui.ui.theme.AppAccent
 import com.music.spotui.ui.components.SkeletonKind
 import com.music.spotui.ui.components.pressable
 
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.lerp
+import com.music.spotui.di.SongPlayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBars
@@ -160,12 +174,17 @@ fun HomeFeedContent(navController: NavController, feed: HomeFeedModel, facet: St
         val all = feed.sections.withoutPodcastShows()
         if (hideDj && feed.provider == "spotify") all.withoutDj() else all
     }
-        val gridSection = remember(sections) { sections.firstOrNull()?.takeIf { it.title.isBlank() } }
-        val carousels = remember(sections, gridSection) { if (gridSection != null) sections.drop(1) else sections }
-        val carouselKeys = remember(carousels) { uniqueKeys(carousels.map { it.title }) }
+        val untitled = remember(sections) {
+            sections.takeWhile { it.title.isBlank() && it.headerTitle.isBlank() && it.headerImageUrl.isBlank() }
+        }
+        val gridItems = remember(untitled) { untitled.flatMap { it.items }.takeIf { it.isNotEmpty() } }
+        val carousels = remember(sections, untitled) { sections.drop(untitled.size) }
+        val carouselKeys = remember(carousels) {
+            uniqueKeys(carousels.map { it.sectionUri.ifBlank { it.title + "|" + it.headerTitle + "|" + it.subtitle } })
+        }
         // Liked Songs leads the shortcuts when Spotify's grid does not carry it.
         val likedName = stringResource(R.string.collection_liked_songs_title)
-        val shortcuts = remember(gridSection, sections, facet, likedName) { homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName) }
+        val shortcuts = remember(gridItems, sections, facet, likedName) { homeShortcuts(gridItems, sections.isEmpty(), facet, likedName) }
     // The shortcuts at the top load in the background, ready before a tap.
     androidx.compose.runtime.LaunchedEffect(shortcuts) { prefetchHomeShortcuts(shortcuts) }
 
@@ -226,7 +245,9 @@ fun HomeFeedContent(navController: NavController, feed: HomeFeedModel, facet: St
 private fun HomeHeaderRow(navController: NavController, facet: String, facets: List<com.music.spotui.data.entity.HomeFacet> = emptyList(), onFacet: (String) -> Unit) {
     var showProfile by remember { androidx.compose.runtime.mutableStateOf(false) }
     if (showProfile) ProfileSheet(onOpen = { route -> showProfile = false; navController.navigate(route) }) { showProfile = false }
+    val sidebar = com.music.spotui.ui.components.LocalSidebarController.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    remember { com.music.spotui.data.api.ProfileCache.seed(context); true }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         com.music.spotui.data.api.ProfileCache.ensure(context)
     }
@@ -237,46 +258,21 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
         modifier = Modifier.fillMaxWidth(),
     ) {
         val avatarUrl = com.music.spotui.data.api.ProfileCache.imageUrl
-        val initial = com.music.spotui.data.api.ProfileCache.name
-            ?.trim()?.firstOrNull()?.uppercase() ?: "•"
+        val profileName = com.music.spotui.data.api.ProfileCache.name
         Box(
             modifier = Modifier
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { showProfile = true }
-                .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    if (sidebar != null) sidebar.open() else showProfile = true
+                }
+                .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color(0xFFE8622C)),
-        ) {
-            if (avatarUrl != null) {
-                GlideImage(
-                    model = avatarUrl,
-                    contentScale = ContentScale.Crop,
-                    contentDescription = stringResource(R.string.recently_played_user_profile),
-                    modifier = Modifier.size(34.dp),
-                )
-            } else {
-                Text(
-                    text = initial,
-                    color = Color.Black,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            com.music.spotui.ui.components.ProfileAvatar(
+                url = avatarUrl,
+                name = profileName,
+                size = 34.dp,
+                fallbackColor = Color(0xFFE8622C),
+            )
         }
-        }
-        WhatsNewBell { navController.navigate(com.music.spotui.ui.navigation.Routes.WhatsNew.route) }
-        // B31: a separator between the profile and the options, reported missing from this
-        // header (the sheets already carry one).
-        Box(
-            modifier = Modifier
-                .padding(vertical = 10.dp)
-                .size(width = 1.dp, height = 22.dp)
-                .background(tone(0xFF3E3E3E)),
-        )
         // Scrolls sideways if the pills don't fit, like Spotify's.
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -284,7 +280,7 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
             modifier = Modifier
                 .weight(1f)
                 .horizontalScroll(androidx.compose.foundation.rememberScrollState())
-                .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = 6.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         ) {
             // Spotify's home chips. Once one is picked, as in Spotify: a close chip, the picked one,
             // and joined to it the chips it opens (Following: only what the user follows).
@@ -412,21 +408,365 @@ private fun uniqueKeys(raw: List<String>): List<String> {
     }
 }
 
+private val artistHeaderCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
+@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 private fun HomeFeedSection(navController: NavController, section: HomeSection) {
-    Text(
-        text = section.title,
-        color = AppText,
-        fontSize = 21.sp,
-        fontWeight = FontWeight.Bold,
-        maxLines = 2,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 4.dp),
-    )
+    val explicitHeader = section.headerImageUrl.isNotBlank() || section.headerTitle.isNotBlank()
+    val rawTitle = section.title.trim()
+    val inferredArtistName = remember(section.title, section.headerTitle) {
+        when {
+            section.headerTitle.isNotBlank() -> section.headerTitle
+            rawTitle.startsWith("More like ", ignoreCase = true) -> rawTitle.substring("More like ".length).trim()
+            else -> ""
+        }
+    }
+    val lookForArtist = !explicitHeader &&
+        section.items.size > 1 &&
+        inferredArtistName.isNotBlank() &&
+        section.items.none { it is HomeItem.Playlist && it.name.equals(inferredArtistName, ignoreCase = true) }
+
+    val resolvedArtist by androidx.compose.runtime.produceState<Pair<String, String>?>(
+        initialValue = if (explicitHeader) (section.headerUri to section.headerImageUrl) else artistHeaderCache[inferredArtistName],
+        section.title,
+        section.headerTitle,
+        section.headerImageUrl,
+        lookForArtist,
+    ) {
+        if (!lookForArtist) return@produceState
+        artistHeaderCache[inferredArtistName]?.let { value = it; return@produceState }
+        val hit = withContext(Dispatchers.IO) {
+            runCatching {
+                app.myspoti.host.android.MyspotiRuntime.api.search.artists(inferredArtistName, limit = 3).items
+                    .firstOrNull { it.name.equals(inferredArtistName, ignoreCase = true) }
+            }.getOrNull()
+        }
+        if (hit != null) {
+            val img = hit.images.minByOrNull { kotlin.math.abs((it.width ?: 300) - 300) }?.url.orEmpty()
+            if (img.isNotBlank()) {
+                val pair = hit.uri to img
+                artistHeaderCache[inferredArtistName] = pair
+                value = pair
+            }
+        }
+    }
+
+    val headerUri = section.headerUri.ifBlank { resolvedArtist?.first.orEmpty() }
+    val headerImg = section.headerImageUrl.ifBlank { resolvedArtist?.second.orEmpty() }
+
+    if (headerImg.isNotBlank() || section.headerTitle.isNotBlank()) {
+        val displayMain = when {
+            section.headerTitle.isNotBlank() -> section.headerTitle
+            inferredArtistName.isNotBlank() -> inferredArtistName
+            else -> rawTitle
+        }
+        val eyebrow = section.subtitle.ifBlank {
+            if (rawTitle.endsWith(displayMain, ignoreCase = true) && rawTitle.length > displayMain.length) {
+                rawTitle.dropLast(displayMain.length).trim()
+            } else ""
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = headerUri.startsWith("spotify:artist:")) {
+                    navController.navigate(com.music.spotui.ui.navigation.artistRoute(displayMain, headerUri.substringAfterLast(':')))
+                }
+                .padding(16.dp, 20.dp, 16.dp, 8.dp),
+        ) {
+            if (headerImg.isNotBlank()) {
+                GlideImage(
+                    model = headerImg,
+                    contentScale = ContentScale.Crop,
+                    contentDescription = displayMain,
+                    loading = placeholder(R.drawable.placeholder),
+                    failure = placeholder(R.drawable.placeholder),
+                    modifier = Modifier.size(44.dp).clip(CircleShape),
+                )
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                if (eyebrow.isNotBlank()) {
+                    Text(
+                        text = eyebrow,
+                        color = AppMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = displayMain,
+                    color = AppText,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+        }
+    } else if (rawTitle.isNotBlank()) {
+        Column(modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 4.dp)) {
+            if (section.subtitle.isNotBlank()) {
+                Text(
+                    text = section.subtitle,
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = rawTitle,
+                color = AppText,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    val singlePlaylist = section.items.singleOrNull() as? HomeItem.Playlist
+    if (singlePlaylist != null) {
+        SinglePlaylistSpotlightCard(navController, singlePlaylist)
+        return
+    }
+
     val keys = remember(section) { uniqueKeys(section.items.map { it.name + "|" + it.imageUrl }) }
     LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp, 0.dp)) {
         items(section.items.size, key = { keys[it] }) { i ->
             HomeFeedCard(section.items[i]) { onHomeItemClick(navController, section.items[i]) }
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SinglePlaylistSpotlightCard(navController: NavController, item: HomeItem.Playlist) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val playlistUri = if (item.id.contains(':')) item.id else "spotify:playlist:${item.id}"
+    val coverTint by androidx.compose.runtime.produceState(
+        initialValue = com.music.spotui.di.Palette.cachedFirst(item.imageUrl) ?: Color(0xFF4A311B),
+        item.imageUrl,
+    ) {
+        if (item.imageUrl.isNotBlank()) {
+            value = com.music.spotui.di.Palette.firstColor(context, item.imageUrl)
+        }
+    }
+    val cardBg = remember(coverTint) { lerp(Color(0xFF282018), coverTint, 0.65f) }
+
+    val nowPlaying = SongPlayer.nowPlaying.value
+    val isPlayingState = com.music.spotui.di.Graph.currentSongState.playingState.value
+    val isThisPlaylist = nowPlaying.contextUri == playlistUri
+    val isPlayingThis = isThisPlaylist && isPlayingState
+    val saved = SongPlayer.library[playlistUri] == true
+
+    LaunchedEffect(playlistUri) {
+        if (item.id.isNotBlank()) {
+            SongPlayer.requestSaved(playlistUri)
+        }
+    }
+
+    // Fetch count & sample artists if the home card omitted description/trackCount.
+    var resolvedMeta by remember(playlistUri) { mutableStateOf<Pair<Int, String>?>(null) }
+    LaunchedEffect(playlistUri, item.trackCount, item.description) {
+        if (item.trackCount > 0 && item.description.isNotBlank()) return@LaunchedEffect
+        val info = withContext(Dispatchers.IO) {
+            runCatching {
+                val page = app.myspoti.host.android.MyspotiRuntime.api.playlists.tracks(playlistUri, 0, 5)
+                val artists = page.items.flatMap { t -> t.artists.map { it.name } }.distinct().take(5).joinToString(", ")
+                page.total to artists
+            }.getOrNull()
+        }
+        if (info != null) resolvedMeta = info
+    }
+
+    val trackCount = item.trackCount.takeIf { it > 0 } ?: (resolvedMeta?.first ?: 0)
+    val summaryArtists = item.description.ifBlank { resolvedMeta?.second.orEmpty() }
+    val summaryText = when {
+        trackCount > 0 && summaryArtists.isNotBlank() ->
+            pluralStringResource(R.plurals.liked_songs_header_metadata_text, trackCount, trackCount) + " • $summaryArtists"
+        summaryArtists.isNotBlank() -> summaryArtists
+        trackCount > 0 -> pluralStringResource(R.plurals.liked_songs_header_metadata_text, trackCount, trackCount)
+        else -> item.subtitle
+    }
+
+    fun playOrToggle() {
+        when {
+            isPlayingThis -> SongPlayer.pause()
+            isThisPlaylist -> SongPlayer.play()
+            else -> scope.launch {
+                val firstUri = withContext(Dispatchers.IO) {
+                    runCatching { app.myspoti.host.android.MyspotiRuntime.api.playlists.tracks(playlistUri, 0, 1).items.firstOrNull()?.uri }.getOrNull()
+                }
+                if (firstUri != null) {
+                    SongPlayer.registerContextName(playlistUri, item.name)
+                    SongPlayer.playSong(firstUri, contextUri = playlistUri)
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { app.myspoti.host.android.MyspotiRuntime.api.player.play(playlistUri) }
+                    }
+                }
+            }
+        }
+    }
+
+    var showMenu by remember { mutableStateOf(false) }
+    if (showMenu) {
+        com.music.spotui.ui.components.LookSheet(onDismissRequest = { showMenu = false }, containerColor = tone(0xFF282828)) {
+            Column(Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars).padding(bottom = 12.dp)) {
+                Text(
+                    text = item.name,
+                    color = AppText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp),
+                )
+                com.music.spotui.ui.components.QueueListRows(playlistUri, null) { showMenu = false }
+                com.music.spotui.ui.components.OptionRow(Icons.Outlined.Share, stringResource(R.string.context_menu_share)) {
+                    com.music.spotui.ui.components.SpotifyCode.show(
+                        com.music.spotui.ui.components.ShareTarget(playlistUri, item.name, item.owner, item.imageUrl),
+                    )
+                    showMenu = false
+                }
+                com.music.spotui.ui.components.OptionRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) {
+                    com.music.spotui.ui.components.SpotifyCode.copyLink(context, playlistUri)
+                    showMenu = false
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(cardBg)
+            .clickable { onHomeItemClick(navController, item) }
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+            GlideImage(
+                model = item.imageUrl,
+                contentDescription = item.name,
+                contentScale = ContentScale.Crop,
+                loading = placeholder(R.drawable.placeholder),
+                failure = placeholder(R.drawable.placeholder),
+                modifier = Modifier.size(86.dp).clip(RoundedCornerShape(8.dp)),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 14.dp, end = 6.dp),
+            ) {
+                Text(
+                    text = item.name,
+                    color = AppText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                val ownerLabel = item.owner.ifBlank { item.subtitle }
+                if (ownerLabel.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = ownerLabel,
+                        color = AppText.copy(alpha = 0.72f),
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = stringResource(R.string.content_description_context_menu),
+                tint = AppText.copy(alpha = 0.85f),
+                modifier = Modifier.size(28.dp).pressable(0.92f) { showMenu = true }.padding(2.dp),
+            )
+        }
+        if (summaryText.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = summaryText,
+                color = AppText.copy(alpha = 0.88f),
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .pressable(0.94f) { playOrToggle() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_volume),
+                    contentDescription = null,
+                    tint = AppText,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(if (isPlayingThis) R.string.home_previewing_playlist else R.string.home_preview_playlist),
+                    color = AppText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, if (saved) AppAccent else AppText.copy(alpha = 0.7f), CircleShape)
+                        .background(if (saved) AppAccent else Color.Transparent)
+                        .pressable(0.9f) { SongPlayer.setSaved(playlistUri, !saved) },
+                ) {
+                    if (saved) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(17.dp))
+                    } else {
+                        Icon(painterResource(R.drawable.ic_add), contentDescription = null, tint = AppText, modifier = Modifier.size(28.dp))
+                    }
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .pressable(0.92f) { playOrToggle() },
+                ) {
+                    Icon(
+                        painter = painterResource(if (isPlayingThis) R.drawable.ic_playing else R.drawable.play_svgrepo_com),
+                        contentDescription = stringResource(if (isPlayingThis) R.string.content_description_pause_button else R.string.content_description_play_button),
+                        tint = Color.Black,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
         }
     }
 }

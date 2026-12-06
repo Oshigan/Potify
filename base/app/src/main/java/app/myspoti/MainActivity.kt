@@ -350,6 +350,7 @@ class MainActivity : AppCompatActivity() {
         com.music.spotui.di.AppForeground.onForeground()
         com.music.spotui.video.MusicVideoController.onForeground()
         com.music.spotui.ui.components.CanvasPlayer.onForeground()
+        com.music.spotui.ui.components.AnimatedCoverPlayer.onForeground()
         // The song shown may have been liked or unliked in another app meanwhile.
         com.music.spotui.di.SongPlayer.refreshLikedIfStale()
         // Asked for over adb (TestControlReceiver's "screenon"): One UI ignores the huge
@@ -367,6 +368,7 @@ class MainActivity : AppCompatActivity() {
             com.music.spotui.di.AppForeground.onBackground()
             com.music.spotui.video.MusicVideoController.onBackground()
             com.music.spotui.ui.components.CanvasPlayer.onBackground()
+            com.music.spotui.ui.components.AnimatedCoverPlayer.onBackground()
         }
     }
 

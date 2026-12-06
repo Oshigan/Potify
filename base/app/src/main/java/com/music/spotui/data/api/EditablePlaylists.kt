@@ -82,6 +82,14 @@ object EditablePlaylists {
         prefs().edit().clear().apply()
     }
 
+    data class PlaylistPage(
+        val items: List<EditablePlaylist>,
+        val nextOffset: Int?,
+        val hasMore: Boolean,
+    )
+
+    const val PAGE_SIZE = 20
+
     suspend fun ids(): Set<String> {
         val now = System.currentTimeMillis()
         ids?.takeIf { now - idsAt < IDS_TTL_MS }?.let { return it }
@@ -95,71 +103,89 @@ object EditablePlaylists {
         }
 
     /**
-     * [load] for the pickers that show covers. Reported: "Add to another playlist" showed grey
-     * squares. Spotify's playlist list has no cover for a playlist without one of its own (the
-     * mosaic of its albums); the library has it, so those are read from there, folders walked.
+     * Loads a single incremental page of playlists/folders from Spotify's library API
+     * (data-saving load-on-scroll) rather than walking all folders and all pages upfront.
      */
-    suspend fun loadWithCovers(): List<EditablePlaylist> {
-        // Not read (offline, the page reloading): the last list rather than none.
-        val list = load().ifEmpty { return cachedWithCovers().orEmpty() }
-        if (list.any { it.imageUrl == null && !covers.containsKey("spotify:playlist:${it.id}") }) covers.putAll(libraryCovers())
-        return list.map { if (it.imageUrl != null) it else it.copy(imageUrl = covers["spotify:playlist:${it.id}"]) }
-            .also { keep(ALL, it) }
-    }
-
-    /** Playlist uri → cover, as the library shows them, folders included. */
-    private suspend fun libraryCovers(): Map<String, String> {
+    suspend fun loadPage(
+        folderUri: String? = null,
+        flat: Boolean = false,
+        offset: Int = 0,
+        limit: Int = PAGE_SIZE,
+    ): PlaylistPage {
         val api = MyspotiRuntime.api
-        val out = HashMap<String, String>()
-        suspend fun walk(folderUri: String?, depth: Int) {
-            var offset = 0
-            repeat(40) {
-                val page = runCatching {
-                    api.library.items(filter = LibraryFilter.ALL, folderUri = folderUri, offset = offset, limit = 50)
-                }.getOrNull() ?: return
-                for (item in page.items) when (item.kind) {
-                    MediaKind.FOLDER -> if (depth < 5) walk(item.uri, depth + 1)
-                    MediaKind.PLAYLIST -> item.images.best(160)?.url?.let { out[item.uri] = it }
+        val editableIds = ids()
+        val myOwnerUri = ProfileCache.id?.let { "spotify:user:$it" }
+        val filter = if (flat) LibraryFilter.PLAYLISTS else LibraryFilter.ALL
+        val collected = ArrayList<EditablePlaylist>()
+        var cursor: Int? = offset
+        var fetchedPages = 0
+
+        while (cursor != null && fetchedPages < 5) {
+            val page = runCatching {
+                api.library.items(filter = filter, folderUri = folderUri, offset = cursor, limit = limit)
+            }.getOrNull() ?: break
+            fetchedPages++
+            for (item in page.items) {
+                when (item.kind) {
+                    MediaKind.FOLDER -> if (!flat) {
+                        collected += EditablePlaylist(
+                            id = item.uri,
+                            name = item.name,
+                            trackCount = item.count ?: 0,
+                            imageUrl = null,
+                            folderUri = item.uri,
+                        )
+                    }
+                    MediaKind.PLAYLIST -> {
+                        val id = item.uri.substringAfterLast(':')
+                        val canEdit = id in editableIds || (editableIds.isEmpty() && (myOwnerUri == null || item.ownerUri == myOwnerUri))
+                        if (canEdit) {
+                            collected += EditablePlaylist(
+                                id = id,
+                                name = item.name,
+                                trackCount = item.count ?: 0,
+                                imageUrl = item.images.best(160)?.url,
+                            )
+                        }
+                    }
                     else -> Unit
                 }
-                offset = page.nextOffset ?: return
             }
+            cursor = page.nextOffset
+            if (collected.isNotEmpty() || cursor == null) break
         }
-        walk(null, 0)
-        return out
+
+        val cacheKey = if (flat) ALL else (folderUri ?: ROOT)
+        if (offset == 0 && collected.isNotEmpty()) {
+            keep(cacheKey, collected)
+        } else if (offset == 0 && cursor == null && collected.isEmpty()) {
+            // Fall back to RootlistAPI editable list if library filter yielded nothing at root.
+            if (folderUri == null) {
+                val fallback = load()
+                if (fallback.isNotEmpty()) {
+                    val first = fallback.take(limit)
+                    keep(cacheKey, first)
+                    return PlaylistPage(first, if (fallback.size > limit) limit else null, fallback.size > limit)
+                }
+            }
+            keep(cacheKey, emptyList())
+        }
+        return PlaylistPage(collected, cursor, cursor != null)
     }
 
     /**
-     * One level of the library as Spotify shows it: its folders, then the playlists the user
-     * can change, with their covers (Spotify's playlist list has none for mosaic covers;
-     * the library has them). Falls back to [load] when the library cannot be read.
+     * [load] for the pickers that show covers.
+     */
+    suspend fun loadWithCovers(): List<EditablePlaylist> {
+        val page = loadPage(flat = true, offset = 0, limit = PAGE_SIZE)
+        return page.items.ifEmpty { cachedWithCovers().orEmpty() }
+    }
+
+    /**
+     * One level of the library as Spotify shows it.
      */
     suspend fun level(folderUri: String?): List<EditablePlaylist> {
-        val api = MyspotiRuntime.api
-        val editable = runCatching { api.playlists.editable() }.getOrNull()?.associateBy { it.uri } ?: return cachedLevel(folderUri) ?: load()
-        val items = ArrayList<app.myspoti.api.LibraryItem>()
-        val read = runCatching {
-            var offset = 0
-            repeat(40) {
-                val page = api.library.items(filter = LibraryFilter.ALL, folderUri = folderUri, offset = offset, limit = 50)
-                items += page.items
-                offset = page.nextOffset ?: return@runCatching
-            }
-        }
-        if (read.isFailure && items.isEmpty()) return cachedLevel(folderUri) ?: if (folderUri == null) load() else emptyList()
-        val list = items.mapNotNull { item ->
-            when (item.kind) {
-                MediaKind.FOLDER -> EditablePlaylist(item.uri, item.name, item.count ?: 0, null, folderUri = item.uri)
-                MediaKind.PLAYLIST -> editable[item.uri]?.let {
-                    EditablePlaylist(item.uri.substringAfterLast(':'), item.name, it.trackCount,
-                        item.images.best(160)?.url ?: it.images.best(160)?.url)
-                }
-                else -> null
-            }
-        }
-        // A read cut short does not replace the whole list (reported: not all the playlists shown).
-        if (read.isFailure) return cachedLevel(folderUri) ?: list
-        keep(folderUri ?: ROOT, list)
-        return list
+        val page = loadPage(folderUri = folderUri, flat = false, offset = 0, limit = PAGE_SIZE)
+        return page.items.ifEmpty { cachedLevel(folderUri).orEmpty() }
     }
 }

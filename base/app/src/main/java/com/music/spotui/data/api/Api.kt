@@ -292,7 +292,16 @@ class Api constructor(
         return when (c.kind) {
             MediaKind.ALBUM -> HomeItem.Album(id = id, name = c.title, imageUrl = image, subtitle = c.subtitle ?: context.getString(R.string.album_type_album), artists = c.subtitle.orEmpty())
             MediaKind.ARTIST -> HomeItem.Artist(name = c.title, imageUrl = image, id = id)
-            MediaKind.PLAYLIST -> HomeItem.Playlist(name = c.title, imageUrl = image, subtitle = c.subtitle?.let { context.getString(R.string.assisted_curation_search_playlist) + " • $it" } ?: context.getString(R.string.assisted_curation_search_playlist), id = id)
+            MediaKind.PLAYLIST -> HomeItem.Playlist(
+                name = c.title,
+                imageUrl = image,
+                subtitle = c.subtitle?.let { context.getString(R.string.assisted_curation_search_playlist) + " • $it" }
+                    ?: context.getString(R.string.assisted_curation_search_playlist),
+                id = id,
+                owner = c.subtitle.orEmpty(),
+                description = c.description.orEmpty(),
+                trackCount = c.trackCount ?: 0,
+            )
             MediaKind.SHOW, MediaKind.AUDIOBOOK -> HomeItem.Show(id = id, name = c.title, imageUrl = image, subtitle = c.subtitle.orEmpty(), isEpisode = false, uri = c.uri)
             MediaKind.EPISODE, MediaKind.CHAPTER -> HomeItem.Show(id = id, name = c.title, imageUrl = image, subtitle = c.subtitle.orEmpty(), isEpisode = true, uri = c.uri)
             MediaKind.COLLECTION -> HomeItem.Playlist(name = c.title, imageUrl = image.ifBlank { LIKED_COVER }, subtitle = context.getString(R.string.assisted_curation_search_playlist), id = LIKED_SONGS_ID)
@@ -427,9 +436,20 @@ class Api constructor(
                 com.music.spotui.data.entity.HomeSubChips.learn(feed.chips)
                 val sections = feed.shelves.mapNotNull { shelf ->
                     val items = shelf.items.distinctBy { it.uri }.mapNotNull(::homeItem)
-                        .distinctBy { it::class.simpleName + "|" + it.name.lowercase() }
-                    if (items.isEmpty()) null else HomeSection(title = shelf.title.orEmpty(), items = items)
-                }.distinctBy { it.title.lowercase().ifBlank { it.hashCode().toString() } }
+                    if (items.isEmpty()) null else HomeSection(
+                        title = shelf.title.orEmpty(),
+                        items = items,
+                        subtitle = shelf.subtitle.orEmpty(),
+                        headerTitle = shelf.header?.title.orEmpty(),
+                        headerImageUrl = shelf.header?.images?.let(::cover).orEmpty(),
+                        headerUri = shelf.header?.uri.orEmpty(),
+                        sectionUri = shelf.uri.orEmpty(),
+                    )
+                }.distinctBy {
+                    it.sectionUri.ifBlank {
+                        (it.title + "|" + it.subtitle + "|" + it.headerUri + "|" + it.items.firstOrNull()?.name).lowercase()
+                    }
+                }
                 val model = HomeFeedModel(greeting = feed.greeting, sections = sections)
                 if (facet.isEmpty()) { HomeCache.home = model; ScreenCache.home.write(model) } else HomeCache.facets[facet] = model
                 emit(Response.Success(model))

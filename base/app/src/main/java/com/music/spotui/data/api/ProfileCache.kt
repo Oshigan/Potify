@@ -22,6 +22,30 @@ object ProfileCache {
 
     private val fetching = AtomicBoolean(false)
     private val generation = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var appPrefs: android.content.SharedPreferences? = null
+
+    private const val PREF_NAME = "profile_name"
+    private const val PREF_IMAGE = "profile_image"
+    private const val PREF_ID = "profile_id"
+
+    /** Synchronously populates in-memory state from saved account/prefs so the avatar shows an initial right away. */
+    fun seed(context: Context) {
+        val prefs = appPrefs ?: context.applicationContext
+            .getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
+            .also { appPrefs = it }
+        val saved = runCatching { MyspotiRuntime.host.accounts.list.value.current }.getOrNull()
+        if (name.isNullOrBlank()) {
+            name = saved?.name?.takeIf { it.isNotBlank() }
+                ?: prefs.getString(PREF_NAME, null)?.takeIf { it.isNotBlank() }
+        }
+        if (imageUrl.isNullOrBlank()) {
+            imageUrl = saved?.imageUrl?.takeIf { it.isNotBlank() }
+                ?: prefs.getString(PREF_IMAGE, null)?.takeIf { it.isNotBlank() }
+        }
+        if (id.isNullOrBlank()) {
+            id = prefs.getString(PREF_ID, null)?.takeIf { it.isNotBlank() }
+        }
+    }
 
     /**
      * The account is no longer known: at sign-out, and when the session is lost without one
@@ -33,11 +57,16 @@ object ProfileCache {
         name = null
         imageUrl = null
         id = null
+        appPrefs?.edit()?.remove(PREF_NAME)?.remove(PREF_IMAGE)?.remove(PREF_ID)?.apply()
     }
 
     fun ensure(context: Context) {
-        if (name != null) return
+        seed(context)
+        if (name != null && imageUrl != null) return
         if (!fetching.compareAndSet(false, true)) return
+        val prefs = appPrefs ?: context.applicationContext
+            .getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
+            .also { appPrefs = it }
         MyspotiRuntime.scope.launch {
             try {
                 while (true) {
@@ -48,9 +77,15 @@ object ProfileCache {
                     if (generation.get() != requestGeneration) continue
                     // No account (an anonymous token): nothing is kept, the next session's is read.
                     if (me == null || me.username.isBlank()) return@launch
+                    val img = me.images.best(160)?.url
                     name = me.name
-                    imageUrl = me.images.best(160)?.url
+                    imageUrl = img
                     id = me.username
+                    prefs.edit()
+                        .putString(PREF_NAME, me.name)
+                        .putString(PREF_IMAGE, img)
+                        .putString(PREF_ID, me.username)
+                        .apply()
                     // The accounts kept on the phone: this profile's name and picture, under the opaque key
                     // of its downloads (no id, no e-mail). The same account in another profile is one account.
                     val key = com.music.spotui.data.offline.OfflineAccounts.keyOf(me.username)

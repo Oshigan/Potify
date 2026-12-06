@@ -80,15 +80,30 @@ internal fun isPromotion(typename: String?): Boolean =
 
 private fun shelf(section: JsonElement): Shelf? {
     if (isPromotion(section.at("data").typename()) || isPromotion(section.typename())) return null
-    val items = section.list("sectionItems.items")
+    val rawItems = section.list("sectionItems.items")
         .filterNot { isPromotion(it.at("content").typename()) || isPromotion(it.at("content.data").typename()) }
-        .mapNotNull { card(it.at("content")) }
+    val items = rawItems.flatMap { entry ->
+        val content = entry.at("content")
+        val contentData = content.at("data")
+        // HomeRecentlyPlayedSectionData stores its recent items inside a ListResponseWrapper (`List`).
+        if (contentData.typename() == "List" || content.typename() == "ListResponseWrapper") {
+            contentData.list("items.items").mapNotNull { recentRow ->
+                val entity = recentRow.obj("entity") ?: return@mapNotNull null
+                card(entity.obj("data.typedEntity")) ?: card(entity)
+            }
+        } else {
+            listOfNotNull(card(content))
+        }
+    }
     if (items.isEmpty()) return null
+    val header = card(section.obj("data.headerEntity"))
     return Shelf(
         uri = section.str("uri"),
         title = section.str("data.title.transformedLabel") ?: section.str("data.title.text"),
         items = items,
         total = section.int("sectionItems.totalCount") ?: items.size,
+        subtitle = section.str("data.subtitle.transformedLabel") ?: section.str("data.subtitle.text"),
+        header = header,
     )
 }
 

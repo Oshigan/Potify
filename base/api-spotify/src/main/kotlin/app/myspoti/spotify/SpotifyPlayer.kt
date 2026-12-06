@@ -659,6 +659,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     private fun ownsConnectVolume(media: Media?): Boolean = media?.active == true
 
     private val _playsElsewhere = MutableStateFlow(false)
+    private val transportSerial = java.util.concurrent.atomic.AtomicInteger(0)
+    private val playSeq = java.util.concurrent.atomic.AtomicInteger(0)
     /**
      * [remoteActive] as the watcher last read it (no call of its own): true while another device of
      * the account plays and this page stands still; back to false once this page plays again.
@@ -1040,6 +1042,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         // The list as it was picked: a sorted list or a smart shuffle keeps its order.
         val order = lastOrder?.takeIf { it.first == ctx }?.second
         val index = lastIndex?.takeIf { last.second != null }
+        val seq = playSeq.get()
         suspend fun playCtx(track: Uri?, at: Int? = null) = bridge.call("player.play", buildJsonObject {
             put("contextUri", ctx)
             order?.let { uris -> putJsonArray("order") { uris.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } } }
@@ -1049,14 +1052,21 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         when (step) {
             1 -> if (index != null) {
                 bridge.logger?.invoke("play refused by Spotify: the song asked by its place in the list ($index)")
-                scope.launch { runCatching { playCtx(null, index) } }
+                scope.launch {
+                    if (playSeq.get() != seq) return@launch
+                    runCatching { playCtx(null, index) }
+                }
             } else {
                 bridge.logger?.invoke("play refused by Spotify: playing the list without picking the song")
-                scope.launch { runCatching { playCtx(null) } }
+                scope.launch {
+                    if (playSeq.get() != seq) return@launch
+                    runCatching { playCtx(null) }
+                }
             }
             2 -> {
                 bridge.logger?.invoke("play refused by Spotify: taking playback to this player first")
                 scope.launch {
+                    if (playSeq.get() != seq) return@launch
                     refusalTransferring = true
                     try {
                         runCatching { bridge.service("ConnectTransferAPI", "pullToLocalDevice", JsonObject(emptyMap())) }
@@ -1065,6 +1075,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                     } finally {
                         refusalTransferring = false
                     }
+                    if (playSeq.get() != seq) return@launch
                     lastPlay = last.copy(third = clock())
                     runCatching { playCtx(last.second, index) }
                 }
@@ -1072,7 +1083,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             3 -> {
                 bridge.logger?.invoke("play refused by Spotify: playing the list on shuffle")
                 scope.launch {
+                    if (playSeq.get() != seq) return@launch
                     runCatching { setShuffle(true) }
+                    if (playSeq.get() != seq) return@launch
                     lastPlay = last.copy(third = clock())
                     runCatching { playCtx(null) }
                 }
@@ -1240,7 +1253,11 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 bridge.logger?.invoke("play on: nothing after ${s.item?.name} (autoplay or a station), the page's next asked for")
                 command("player.next")
             }
-            ctx != null && s.item?.kind == ItemKind.TRACK -> playNow(ctx, trackUri = s.item?.uri, origin = "play on")
+            // Never replay the finished/stalled track itself unless Repeat.TRACK is active (handled above).
+            ctx != null && s.item?.kind == ItemKind.TRACK -> {
+                bridge.logger?.invoke("play on: moving forward from ${s.item?.name}")
+                command("player.next")
+            }
         }
     }
 
@@ -1816,6 +1833,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         }
         // A new song picked (or the intent itself played): any earlier skip is over.
         if (trackUri == null || trackUri != liveIntent()?.item?.uri) intent = null
+        playSeq.incrementAndGet()
+        transportSerial.incrementAndGet()
         lastOrder = order?.takeIf { keepsOrder }?.let { contextUri to it }
         lastPlay = Triple(contextUri, trackUri, clock())
         lastIndex = index
@@ -1883,6 +1902,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     override suspend fun pauseSlowly(fadeMs: Long) = pauseOver(fadeMs)
 
     private suspend fun pauseOver(fadeMs: Long) {
+        val serial = transportSerial.incrementAndGet()
         outside()?.takeIf { it.holdsPlayback }?.let { a -> pausedByUser = true; a.pause(); return }
         // A long fade is still playing: the song is only marked paused once it is.
         if (fadeMs <= PAUSE_MS) pausedByUser = true
@@ -1919,6 +1939,10 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 // Paused by the user meanwhile: nothing left to send.
                 if (_state.value?.isPaused != false) return
                 pausedByUser = true
+            } else if (serial != transportSerial.get()) {
+                // Superseded by a newer resume/play tap during the short fade.
+                pausedByUser = false
+                return
             }
             command("player.pause")
         } finally {
@@ -1943,6 +1967,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     @Volatile private var pageSuspect = false
 
     override suspend fun resume() {
+        transportSerial.incrementAndGet()
         userPlays()
         outside()?.let { a -> pausedByUser = false; a.resume(); return }
         // The user's pick around an ad they paused during: played now, in one play (held by
@@ -1965,6 +1990,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
 
     /** [resume] without counting as the user's play (a restore after a reload, the end of an ad). */
     private suspend fun resumePage() {
+        val serial = transportSerial.get()
         pausedByUser = false
         // A page that went silent while paused (frozen in the background): a quick ping, and if it
         // still says nothing, the page is loaded again and plays on where it was, instead of the
@@ -1988,7 +2014,10 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             return
         }
         val quiet = _adPlaying.value || localMuted || crossfadeArmed || _state.value?.isPaused == false || lastMedia?.active == false
-        if (quiet) { command("player.resume"); return }
+        if (quiet) {
+            if (serial == transportSerial.get()) command("player.resume")
+            return
+        }
         fadeBackTo = lastMedia?.own?.takeIf { it > 0.01 } ?: 1.0
         fadeBack?.cancel()
         bridge.logger?.invoke("resume: rising from silence over $RISE_MS ms once the sound starts")

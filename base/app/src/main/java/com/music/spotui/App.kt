@@ -106,27 +106,31 @@ fun App() {
     // the side (at the bottom they took a third of a landscape phone's height). Portrait phones keep the bottom bars.
     val rail = com.music.spotui.ui.components.windowSize().navigationRail
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
-      // The wallpaper (Settings > Wallpaper): under the pages.
-      com.music.spotui.ui.components.WallpaperLayer()
-      // Colours that follow the wallpaper: made again when what was kept is not for the wallpaper that is set.
-      val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-      androidx.compose.runtime.LaunchedEffect(Unit) { com.music.spotui.data.preferences.WallpaperPref.start(appContext) }
-      androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
-        // Before the Scaffold, in a group of its own: the nav host keeps its place when the
-        // window grows or shrinks past the threshold (back stack and pages kept).
-        if (rail) com.music.spotui.ui.navigation.MainNavigationRail(navController)
-        Scaffold(
-            modifier = Modifier.weight(1f),
-            // See-through while a wallpaper shows (the pages' fills are too).
-            containerColor = com.music.spotui.ui.theme.PageFill,
-            bottomBar = {
-                MainBottomNavigation(navController)
+      com.music.spotui.ui.components.AppSidebarDrawer(navController) {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+          // The wallpaper (Settings > Wallpaper): under the pages.
+          com.music.spotui.ui.components.WallpaperLayer()
+          // Colours that follow the wallpaper: made again when what was kept is not for the wallpaper that is set.
+          val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+          androidx.compose.runtime.LaunchedEffect(Unit) { com.music.spotui.data.preferences.WallpaperPref.start(appContext) }
+          androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
+            // Before the Scaffold, in a group of its own: the nav host keeps its place when the
+            // window grows or shrinks past the threshold (back stack and pages kept).
+            if (rail) com.music.spotui.ui.navigation.MainNavigationRail(navController)
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                // See-through while a wallpaper shows (the pages' fills are too).
+                containerColor = com.music.spotui.ui.theme.PageFill,
+                bottomBar = {
+                    MainBottomNavigation(navController)
+                }
+            ) {
+                MyNavHost(navHostController = navController)
             }
-        ) {
-            MyNavHost(navHostController = navController)
+          }
         }
       }
-        // Over the pages and the bottom bar: pulling it down shows them, already in place.
+        // Over the pages, drawer, and the bottom bar: pulling it down shows them, already in place.
         com.music.spotui.ui.navigation.PlayerOverlay(navController)
         // "Not interested" and its Undo, over the pages and the player.
         com.music.spotui.ui.components.HiddenSongUndo()

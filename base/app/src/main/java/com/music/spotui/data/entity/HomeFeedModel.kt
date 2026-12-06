@@ -43,6 +43,10 @@ data class HomeSection(
     val browseId: String? = null,
     val browseParams: String? = null,
     val subtitle: String = "",
+    val headerTitle: String = "",
+    val headerImageUrl: String = "",
+    val headerUri: String = "",
+    val sectionUri: String = "",
 )
 
 /**
@@ -142,6 +146,9 @@ sealed class HomeItem {
         override val imageUrl: String,
         val subtitle: String,
         val id: String = "",
+        val owner: String = "",
+        val description: String = "",
+        val trackCount: Int = 0,
     ) : HomeItem()
 }
 

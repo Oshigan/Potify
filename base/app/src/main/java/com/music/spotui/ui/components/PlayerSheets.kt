@@ -35,10 +35,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -384,6 +387,26 @@ internal fun codecName(mime: String): String = when {
     "vorbis" in mime -> "Ogg Vorbis"
     "mpeg" in mime -> "MP3"
     else -> mime.substringBefore(';').substringAfter('/').uppercase()
+}
+
+/** Standalone modal sheet for Spotify Jam ("Listen Together"), opened from the sidebar drawer. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun JamSheet(onDismiss: () -> Unit) {
+    LookSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = tone(0xFF282828),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(Modifier.windowInsetsPadding(WindowInsets.navigationBars))
+                .padding(bottom = 16.dp),
+        ) {
+            JamSection(onDismiss)
+        }
+    }
 }
 
 /** Spotify Jam: listen together. Free accounts can join (Spotify keeps starting one to Premium). */

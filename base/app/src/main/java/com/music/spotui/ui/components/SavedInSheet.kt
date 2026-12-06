@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -84,22 +85,21 @@ fun SavedInSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val liked = com.music.spotui.di.rememberTrackSaved(song.spotifyTrackId)
-    var playlists by remember { mutableStateOf<List<com.music.spotui.data.api.EditablePlaylist>?>(null) }
     // playlistId → does it contain this track (filled lazily per row).
     val membership = remember { mutableStateMapOf<String, Boolean>() }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
     // Folders opened so far (uri to name); the last one is shown.
     val folders = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, String>>() }
     val folder = folders.lastOrNull()
-
-    LaunchedEffect(folder?.first) {
-        // Only playlists the user can change (theirs and collaborative ones), level by level: the
-        // last list of the level at once, read again behind it.
-        playlists = com.music.spotui.data.api.EditablePlaylists.cachedLevel(folder?.first)
-        playlists = com.music.spotui.data.api.EditablePlaylists.level(folder?.first)
+    val listState = rememberLazyListState()
+    val (pager, shown) = rememberPagedPlaylists(folderUri = folder?.first, flat = false, listState = listState, query = query)
+    val playlists = pager.items
+    androidx.activity.compose.BackHandler(enabled = folders.isNotEmpty()) {
+        query = ""
+        folders.removeAt(folders.lastIndex)
     }
-    androidx.activity.compose.BackHandler(enabled = folders.isNotEmpty()) { folders.removeAt(folders.lastIndex) }
 
     fun createNow() {
         val name = newName.trim().ifBlank { context.getString(R.string.my_playlist) }
@@ -125,7 +125,10 @@ fun SavedInSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f, fill = false)) {
                     if (folder != null) Icon(
                         Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = AppText,
-                        modifier = Modifier.padding(end = 12.dp).size(24.dp).clickable { folders.removeAt(folders.lastIndex) },
+                        modifier = Modifier.padding(end = 12.dp).size(24.dp).clickable {
+                            query = ""
+                            folders.removeAt(folders.lastIndex)
+                        },
                     )
                     Text(folder?.second ?: stringResource(R.string.add_to_playlist_saved_in_section_header), color = AppText,
                         fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -188,9 +191,17 @@ fun SavedInSheet(
                 }
             }
 
+            FindInListField(
+                query = query,
+                onQuery = { query = it },
+                hint = stringResource(R.string.add_to_playlist_search_hint),
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+
             // ── Liked Songs ──
-            if (folder == null) SavedInRow(
-                name = stringResource(R.string.collection_liked_songs_title),
+            val likedName = stringResource(R.string.collection_liked_songs_title)
+            if (folder == null && matchesFind(query, likedName)) SavedInRow(
+                name = likedName,
                 subtitle = "",
                 saved = liked,
                 cover = {
@@ -211,16 +222,21 @@ fun SavedInSheet(
                 onLikedChanged(!liked)
             }
 
-            when (val list = playlists) {
-                null -> Text(stringResource(R.string.loading_playlists), color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp))
+            when {
+                playlists == null -> Text(stringResource(R.string.loading_playlists), color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp))
                 // Said, rather than Liked Songs alone looking like all there is (reported in the Immersive look).
-                emptyList<com.music.spotui.data.api.EditablePlaylist>() -> if (folder == null) Text(stringResource(R.string.add_to_playlist_empty),
+                playlists.isEmpty() -> if (folder == null && !matchesFind(query, likedName)) Text(stringResource(R.string.add_to_playlist_empty),
                     color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp))
-                else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-                    items(list.size) { i ->
-                        val pl = list[i]
+                shown.isEmpty() && !pager.hasMore && (folder != null || !matchesFind(query, likedName)) -> Text(
+                    stringResource(R.string.add_to_playlist_no_match, query.trim()),
+                    color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
+                )
+                else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
+                    items(shown.size, key = { shown[it].folderUri ?: shown[it].id }) { i ->
+                        val pl = shown[i]
                         if (pl.isFolder) {
                             FolderRow(pl.name, pluralStringResource(R.plurals.add_to_playlist_folder_subtitle_playlists_count, pl.trackCount, pl.trackCount.toString())) {
+                                query = ""
                                 folders.add(pl.folderUri!! to pl.name)
                             }
                             return@items
@@ -270,6 +286,7 @@ fun SavedInSheet(
                             else SpotifySync.addTrackToPlaylist(context, pl.id, song.spotifyTrackId, done)
                         }
                     }
+                    item(key = "paging-footer") { PagingFooter(pager.loadingMore) }
                 }
             }
             // Spotify's own "Done": closes the sheet once the changes are made.

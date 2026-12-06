@@ -331,6 +331,7 @@ fun SettingsScreen(navController: NavController) {
             if (tab == TAB_LYRICS) {
             // Lyrics: word by word (karaoke) first, or line by line with Spotify's first.
             Section(R.string.settings_section_lyrics)
+            LyricsAnimationRow()
             var wordSync by remember { mutableStateOf(com.music.spotui.data.preferences.isLyricsWordSync(ctx)) }
             OptionRow(
                 label = stringResource(R.string.lyrics_word_sync_title),
@@ -486,12 +487,7 @@ fun SettingsScreen(navController: NavController) {
                 checked = com.music.spotui.data.preferences.PlayerSourceLinePref.on,
                 onChecked = { com.music.spotui.data.preferences.PlayerSourceLinePref.set(ctx, it) },
             )
-            OptionRow(
-                label = stringResource(R.string.artwork_loop_title),
-                detail = stringResource(R.string.artwork_loop_detail),
-                checked = com.music.spotui.data.preferences.ArtworkLoopPref.on,
-                onChecked = { com.music.spotui.data.preferences.ArtworkLoopPref.set(ctx, it) },
-            )
+            CoverAnimationRow()
             OptionRow(
                 label = stringResource(R.string.settings_solid_nav_title),
                 detail = stringResource(R.string.settings_solid_nav_detail),
@@ -613,9 +609,16 @@ fun SettingsScreen(navController: NavController) {
                     onChecked = { com.music.spotui.data.preferences.ConnectMirrorPref.set(ctx, it) },
                 )
             Divider()
-            // The Spotify accounts kept on the phone: switch, add, remove; and signing this one out.
+            // The Spotify accounts kept on the phone: switch, add, remove; Spotify account page; and signing this one out.
             Section(R.string.accounts_title)
             com.music.spotui.ui.components.AccountsList()
+            Column(
+                Modifier.fillMaxWidth().clickable { AccountBrowser.open(ctx, AccountBrowser.ACCOUNT_URL) }
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                Text(stringResource(R.string.account_page_title), color = AppText, fontSize = 16.sp)
+                Text(stringResource(R.string.account_page_detail), color = AppMuted, fontSize = 12.sp)
+            }
             Text(
                 stringResource(R.string.connect_device_menu_logout), color = AppText, fontSize = 16.sp,
                 modifier = Modifier.fillMaxWidth().clickable { com.music.spotui.di.SessionActions.logout(com.music.spotui.di.Graph.app) }
@@ -1048,6 +1051,66 @@ private fun OrientationRow() {
                 pref.PORTRAIT to R.string.settings_rotation_portrait,
                 pref.AUTO to R.string.settings_rotation_auto,
                 pref.LANDSCAPE to R.string.settings_rotation_landscape,
+            )) {
+                val selected = pref.mode == value
+                Text(
+                    stringResource(label),
+                    color = if (selected) Color.Black else AppText, fontSize = 14.sp,
+                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+                        .clickable { pref.set(ctx, value) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Synchronized lyrics animation style: Classic Spotify or Apple Music (am-lyrics). */
+@Composable
+private fun LyricsAnimationRow() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pref = com.music.spotui.data.preferences.LyricsAnimationPref
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Text(stringResource(R.string.settings_lyrics_animation_title), color = AppText, fontSize = 16.sp)
+        Text(stringResource(R.string.settings_lyrics_animation_detail), color = AppMuted, fontSize = 12.sp)
+        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+            for ((value, label) in listOf(
+                com.music.spotui.data.preferences.LyricsAnimationPref.Style.SPOTIFY to R.string.settings_lyrics_animation_classic,
+                com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC to R.string.settings_lyrics_animation_am,
+            )) {
+                val selected = pref.style == value
+                Text(
+                    stringResource(label),
+                    color = if (selected) Color.Black else AppText, fontSize = 14.sp,
+                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+                        .clickable { pref.set(ctx, value) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Album cover animation mode: Off, Subtle motion, or Apple Animated Artwork. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun CoverAnimationRow() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pref = com.music.spotui.data.preferences.CoverAnimationPref
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Text(stringResource(R.string.settings_cover_animation_title), color = AppText, fontSize = 16.sp)
+        Text(stringResource(R.string.settings_cover_animation_detail), color = AppMuted, fontSize = 12.sp)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 10.dp),
+        ) {
+            for ((value, label) in listOf(
+                com.music.spotui.data.preferences.CoverAnimationPref.Mode.OFF to R.string.settings_cover_animation_off,
+                com.music.spotui.data.preferences.CoverAnimationPref.Mode.SUBTLE_MOTION to R.string.settings_cover_animation_subtle,
+                com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED to R.string.settings_cover_animation_apple,
             )) {
                 val selected = pref.mode == value
                 Text(

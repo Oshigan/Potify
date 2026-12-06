@@ -204,16 +204,23 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
     private val _current = kotlinx.coroutines.flow.MutableStateFlow<NativeEngine?>(null)
     /** The engine registered on the account now, or null. */
     override val current: kotlinx.coroutines.flow.StateFlow<NativeEngine?> = _current
+    private val playSerial = java.util.concurrent.atomic.AtomicInteger(0)
 
     override suspend fun play(contextUri: String, trackUri: String?, index: Int?, positionMs: Long?, order: List<String>?, shuffle: Boolean?) {
+        val serial = playSerial.incrementAndGet()
         queuedSteps.set(0)
         val e = runCatching { ready() }.getOrElse { setAside("it did not start (${it.message})"); throw it }
+        if (serial != playSerial.get()) return
         foreground()
+        if (serial != playSerial.get()) return
         commandAtMs = System.currentTimeMillis()
         val since = e.clockMs()
         if (trackUri != null && trackUri != contextUri) e.play(contextUri, trackUri, index, order = order?.takeIf { it.isNotEmpty() }, shuffle = shuffle)
         else e.play(contextUri, shuffle = shuffle)
-        if (positionMs != null && positionMs > 0 && e.awaitLoaded(trackUri ?: contextUri.takeIf { it.startsWith("spotify:track:") }, since, LOAD_WAIT_MS)) e.seekTo(positionMs)
+        if (positionMs != null && positionMs > 0 && serial == playSerial.get() &&
+            e.awaitLoaded(trackUri ?: contextUri.takeIf { it.startsWith("spotify:track:") }, since, LOAD_WAIT_MS) &&
+            serial == playSerial.get()
+        ) e.seekTo(positionMs)
     }
     override suspend fun pause() { lastPauseAt = System.currentTimeMillis(); queuedSteps.set(0); engine?.pause() }
     override suspend fun resume() {

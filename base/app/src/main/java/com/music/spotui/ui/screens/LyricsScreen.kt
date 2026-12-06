@@ -68,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -75,9 +76,15 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import com.music.spotui.data.entity.LyricWord
 import androidx.compose.ui.draw.drawWithContent
@@ -169,10 +176,10 @@ private fun contrast(a: Color, b: Color): Float {
 /** What the sung (and karaoke) words need against the background to read at a glance. */
 private const val MIN_CONTRAST = 3.2f
 
-/** Playback position, re-read on every frame while playing (smooth word highlight). */
+/** Playback position, re-read on every vsync frame while playing (smooth 60/120Hz animation). */
 @Composable
 private fun rememberPosition(running: Boolean): () -> Long {
-    val frame = rememberFrameClock(running, fps = 30)
+    val frame = rememberFrameClock(running, fps = 60)
     return remember(frame) {
         // What is heard: Bluetooth plays it a little later than the player is.
         { frame.value; (SongPlayer.getCurrentPosition() - com.music.spotui.di.OutputLag.ms()).coerceAtLeast(0L) }
@@ -199,14 +206,24 @@ private fun activeIndexFor(lyrics: Lyrics, positionMs: Long): Int {
 }
 
 /**
- * How many characters of a word-timed line are lit at [p] (ms): each word lights up whole the
- * moment it is sung (asked for instead of a fill sliding through the words).
+ * How many characters of a word-timed line are lit at [p] (ms): interpolates smoothly within
+ * each word's active duration so karaoke sweeps continuously at display refresh rate.
  */
 private fun sungChars(words: List<LyricWord>, starts: List<Int>, p: Long): Float {
     var out = 0f
     for (i in words.indices) {
-        if (p < words[i].startMs) break
-        out = (starts[i] + words[i].text.length).toFloat()
+        val w = words[i]
+        if (p < w.startMs) break
+        val end = w.endMs.takeIf { it > w.startMs }
+            ?: words.getOrNull(i + 1)?.startMs?.takeIf { it > w.startMs }
+            ?: (w.startMs + 420L)
+        if (p >= end) {
+            out = (starts[i] + w.text.length).toFloat()
+        } else {
+            val frac = ((p - w.startMs).toFloat() / (end - w.startMs).toFloat()).coerceIn(0f, 1f)
+            out = starts[i] + w.text.length * frac
+            break
+        }
     }
     return out
 }
@@ -327,14 +344,33 @@ private fun LyricLineText(
     onHold: (() -> Unit)? = null,
     /** Picked to be shared: the line sits on a soft pill. */
     selected: Boolean = false,
+    amStyle: Boolean = false,
+    amClock: MutableLongState? = null,
+    nextLineMs: Long? = null,
+    lineDistance: Int = 0,
+    unblur: Boolean = false,
 ) {
     val appearance = com.music.spotui.ui.components.rememberLyricsAppearance()
     val shownPalette = palette.copy(text = appearance.color(palette.text), highlight = appearance.color(palette.highlight))
-    val target = when (state) {
-        1 -> shownPalette.text
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val target = when {
+        amStyle && state == 0 -> shownPalette.highlight
+        amStyle && state < 0 -> shownPalette.text.copy(alpha = shownPalette.text.alpha * 0.72f)
+        amStyle && state == 1 -> shownPalette.text.copy(alpha = shownPalette.text.alpha * 0.85f)
+        state == 1 -> shownPalette.text
         else -> shownPalette.highlight
     }
-    val color by animateColorAsState(target, tween(220), label = "lyricColor")
+    val color by animateColorAsState(target, tween(240), label = "lyricColor")
+    val amScale by animateFloatAsState(
+        targetValue = if (!amStyle || state == 2 || state == 0 || unblur) 1.02f else 0.94f,
+        animationSpec = if (reduce) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.75f, stiffness = 360f),
+        label = "amScale",
+    )
+    val amBlur by animateDpAsState(
+        targetValue = if (!amStyle || reduce || state == 2 || state == 0 || unblur) 0.dp else (lineDistance.coerceIn(1, 3) * 0.85f).dp,
+        animationSpec = tween(260),
+        label = "amBlur",
+    )
     // Explained by Genius: a light dotted line under each row of the text.
     var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     var pressAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
@@ -373,11 +409,43 @@ private fun LyricLineText(
                 androidx.compose.ui.geometry.Offset(t.getLineRight(r), y), strokeWidth = dot, cap = androidx.compose.ui.graphics.StrokeCap.Round, pathEffect = effect)
         }
     }
-    Column(lineModifier) {
-        val words = line.words
-        if (state == 0 && words != null && swept.isWordSynced) {
-            // Karaoke: each word goes straight from the upcoming colour to white as it is sung (drawn
-            // on each frame, the line is not recomposed). Words in another colour were hard to tell apart.
+    val words = line.words
+    val amModifier = if (amStyle && state != 2) {
+        val pivotX = if (align == TextAlign.End) 1f else 0f
+        lineModifier
+            .graphicsLayer {
+                scaleX = amScale
+                scaleY = amScale
+                transformOrigin = TransformOrigin(pivotX, 0.5f)
+            }
+            .then(if (amBlur > 0.dp) Modifier.blur(amBlur) else Modifier)
+    } else lineModifier
+    Column(amModifier) {
+        if (amStyle && words != null && swept.isWordSynced && amClock != null && state != 2) {
+            val amSwept = remember(line, nextLineMs) { line.toSwept(nextLineMs) }
+            val lineTextStyle = androidx.compose.ui.text.TextStyle(
+                fontFamily = com.music.spotui.ui.theme.AppSans,
+                fontSize = fontSize,
+                lineHeight = fontSize * 1.25f,
+                fontWeight = FontWeight.Bold,
+                textAlign = align,
+            )
+            com.music.spotui.ui.look.SweptLyricLine(
+                line = amSwept,
+                clock = amClock,
+                style = lineTextStyle,
+                dimAlpha = if (state == 0) 0.44f else 0.36f,
+                glowAlpha = if (state == 0) com.music.spotui.ui.look.GLOW_ALPHA else 0f,
+                glowRoom = if (state == 0) com.music.spotui.ui.look.GLOW_ROOM else 0.dp,
+                feather = true,
+                rise = true,
+                alignEnd = align == TextAlign.End,
+                laneLocked = duet,
+                color = shownPalette.highlight,
+                modifier = Modifier.fillMaxWidth().then(underline),
+            )
+        } else if (state == 0 && words != null && swept.isWordSynced) {
+            // Karaoke: each word wipes continuously at display refresh rate.
             val shown = remember(line) { words.joinToString("") { it.text }.trimEnd() }
             val starts = remember(line) { var c = 0; words.map { w -> c.also { c += w.text.length } } }
             var fill by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
@@ -386,6 +454,7 @@ private fun LyricLineText(
                     text = shown,
                     // The words to come keep the colour of the lines to come; sung, they turn white.
                     color = shownPalette.text,
+                    fontFamily = com.music.spotui.ui.theme.AppSans,
                     fontSize = fontSize,
                     lineHeight = fontSize * 1.25f,
                     fontWeight = FontWeight.Bold,
@@ -396,6 +465,7 @@ private fun LyricLineText(
                 Text(
                     text = shown,
                     color = shownPalette.highlight,
+                    fontFamily = com.music.spotui.ui.theme.AppSans,
                     fontSize = fontSize,
                     lineHeight = fontSize * 1.25f,
                     fontWeight = FontWeight.Bold,
@@ -422,6 +492,7 @@ private fun LyricLineText(
             Text(
                 text = line.text,
                 color = color,
+                fontFamily = com.music.spotui.ui.theme.AppSans,
                 fontSize = fontSize,
                 lineHeight = fontSize * 1.25f,
                 fontWeight = FontWeight.Bold,
@@ -635,6 +706,17 @@ fun LyricsScreen(
                 val listState = rememberLazyListState()
                 val duet = l.hasDuet
                 val romanizing = LyricsRomanizationPref.on && l.hasRomanization
+                val amStyle = com.music.spotui.data.preferences.LyricsAnimationPref.style == com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC
+                val amClock = remember(l) { mutableLongStateOf((position() + LINE_LEAD_MS).coerceAtLeast(0L)) }
+                val playing = SongPlayer.isPlaying()
+                LaunchedEffect(amStyle, playing, l) {
+                    amClock.longValue = (position() + LINE_LEAD_MS).coerceAtLeast(0L)
+                    if (!amStyle || !playing) return@LaunchedEffect
+                    while (true) {
+                        withFrameMillis { amClock.longValue = (position() + LINE_LEAD_MS).coerceAtLeast(0L) }
+                    }
+                }
+                val isScrolling = listState.isScrollInProgress
                 // Lines near the current one rise in one after the other, the first just
                 // above it; the rest of the screen's lines have no visible entrance.
                 val staggerBase = remember(l) { (active - 4).coerceAtLeast(0) }
@@ -645,7 +727,7 @@ fun LyricsScreen(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(24.dp, 8.dp, 24.dp, 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (amStyle) 18.dp else 14.dp),
                     ) {
                         if (notes.isNotEmpty() && !hintSeen) item(key = "genius-hint") {
                             Text(
@@ -667,7 +749,7 @@ fun LyricsScreen(
                                 line = line,
                                 state = lineState(l, i, active),
                                 palette = palette,
-                                fontSize = 24.sp * lyricsScale,
+                                fontSize = (if (amStyle) 26.sp else 24.sp) * lyricsScale,
                                 position = position,
                                 translation = if (state.showTranslation) state.translations?.getOrNull(i) else null,
                                 romanization = if (romanizing) line.romanization?.trim()?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) } else null,
@@ -687,6 +769,11 @@ fun LyricsScreen(
                                     vm.startSelecting(i)
                                 },
                                 selected = picked?.let { i in it } == true,
+                                amStyle = amStyle,
+                                amClock = amClock,
+                                nextLineMs = l.lines.getOrNull(i + 1)?.timeMs,
+                                lineDistance = if (active >= 0) kotlin.math.abs(i - active) else 0,
+                                unblur = selecting || isScrolling,
                                 modifier = Modifier.revealIn(reveal, 0.35f + 0.045f * (i - staggerBase).coerceIn(0, 8), 22f),
                             )
                         }
@@ -800,6 +887,28 @@ private fun LyricsMenu(
             },
         )
         if (canPickSource) DropdownMenuItem(text = { Text(stringResource(R.string.lyrics_other_source)) }, onClick = { onDismiss(); onPickSource() })
+        val isAm = com.music.spotui.data.preferences.LyricsAnimationPref.style == com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC
+        DropdownMenuItem(
+            text = {
+                Column {
+                    Text(stringResource(R.string.settings_lyrics_animation_title))
+                    Text(
+                        stringResource(if (isAm) R.string.settings_lyrics_animation_am else R.string.settings_lyrics_animation_classic),
+                        fontSize = 12.sp,
+                        color = Color.Gray,
+                    )
+                }
+            },
+            trailingIcon = { if (isAm) Icon(Icons.Default.Check, contentDescription = null) },
+            onClick = {
+                com.music.spotui.data.preferences.LyricsAnimationPref.set(
+                    context,
+                    if (isAm) com.music.spotui.data.preferences.LyricsAnimationPref.Style.SPOTIFY
+                    else com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC,
+                )
+                onDismiss()
+            },
+        )
         DropdownMenuItem(text = { Text(stringResource(R.string.lyrics_reload)) }, onClick = { onDismiss(); onReload() })
     }
 }
@@ -989,7 +1098,7 @@ fun InlineLyrics(
                 shareLyrics(context, title, artist, l.lines.getOrNull(active)?.text)
             }
             Spacer(Modifier.width(8.dp))
-            CardIconButton(palette, stringResource(R.string.lyrics_fullscreen), { Icon(Icons.Default.OpenInFull, null, tint = palette.highlight, modifier = Modifier.size(16.dp)) }, onExpand)
+            CardIconButton(palette, stringResource(R.string.lyrics_fullscreen), { Icon(painterResource(R.drawable.ic_fullscreen), null, tint = palette.highlight, modifier = Modifier.size(18.dp)) }, onExpand)
         }
         Spacer(Modifier.height(12.dp))
         LazyColumn(

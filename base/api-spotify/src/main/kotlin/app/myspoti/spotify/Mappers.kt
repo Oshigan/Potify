@@ -206,29 +206,55 @@ internal fun queue(q: JsonElement?): Queue? {
 
 /** Any `*ResponseWrapper` (or its `data`) -> a card for shelves and search tabs. */
 internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
-    val d = wrapper.obj("data") ?: wrapper
-    val uri = (d.str("uri") ?: wrapper.str("_uri") ?: wrapper.str("uri"))?.let(::canonicalUri) ?: return null
+    val rawD = wrapper.obj("data") ?: wrapper
+    val d = if (rawD.typename() == "Entity") rawD.obj("typedEntity.data") ?: rawD else rawD
+    // Handle BrowseSectionContainer cardRepresentation wrappers returned in some home/browse rows.
+    val browseCard = rawD.obj("data.cardRepresentation") ?: rawD.obj("cardRepresentation")
+    val uri = (d.str("uri") ?: rawD.str("uri") ?: wrapper.str("_uri") ?: wrapper.str("uri"))?.let(::canonicalUri) ?: return null
     val type = d.typename()
     var kind = app.myspoti.api.MediaKind.of(uri)
     if (type == "Audiobook") kind = app.myspoti.api.MediaKind.AUDIOBOOK
-    val title = d.str("name") ?: d.str("profile.name") ?: d.str("displayName") ?: d.str("title.transformedLabel") ?: d.str("title") ?: return null
+    val title = d.str("name")
+        ?: d.str("profile.name")
+        ?: d.str("displayName")
+        ?: d.str("identityTrait.name")
+        ?: d.str("title.transformedLabel")
+        ?: d.str("title")
+        ?: browseCard?.str("title.transformedLabel")
+        ?: return null
+    val desc = (d.str("description") ?: d.str("identityTrait.description"))
+        ?.replace(Regex("<[^>]+>"), "")
+        ?.trim()
+        ?.ifBlank { null }
+    val count = d.int("content.totalCount")
+        ?: d.int("tracks.totalCount")
+        ?: d.int("totalLength")
+        ?: d.int("count")
     val subtitle = when (type) {
-        "Playlist" -> d.str("ownerV2.data.name") ?: d.str("description")
+        "Playlist" -> d.str("ownerV2.data.name") ?: desc
         "Album" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
         "Track" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
         "Podcast" -> d.str("publisher.name")
         "Audiobook" -> d.list("authorsV2").mapNotNull { it.str("name") }.joinToString(", ").ifBlank { null }
         "Episode", "Chapter" -> d.str("podcastV2.data.name")
         "PseudoPlaylist" -> d.int("count")?.toString()
-        else -> null
+        else -> d.list("identityTrait.contributors.items")
+            .mapNotNull { it.str("name") }
+            .joinToString(", ")
+            .ifBlank { null }
+            ?: d.str("ownerV2.data.name")
+            ?: desc
     }
     val images = images(
         d.list("coverArt.sources").ifEmpty { d.list("visuals.avatarImage.sources") }
             .ifEmpty { d.list("images.items").flatMap { it.list("sources") } }
             .ifEmpty { d.list("avatar.sources") }.ifEmpty { d.list("image.sources") }
             .ifEmpty { d.list("albumOfTrack.coverArt.sources") }
+            .ifEmpty { d.list("visualIdentityTrait.squareCoverImage.image.data.sources") }
+            .ifEmpty { d.list("visualIdentityTrait.squareCoverImage.originalInstances").mapNotNull { it.obj("flatFile") } }
+            .ifEmpty { browseCard?.list("artwork.sources").orEmpty() }
     )
-    return app.myspoti.api.MediaCard(uri, kind, title, subtitle, images)
+    return app.myspoti.api.MediaCard(uri, kind, title, subtitle, images, description = desc, trackCount = count)
 }
 
 internal fun episode(d: JsonElement?): app.myspoti.api.Episode? {

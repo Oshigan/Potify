@@ -149,7 +149,7 @@ fun MainBottomNavigation(navController: NavHostController) {
                     ) {
                         TabItems.forEach { item ->
                             NavBarTab(
-                                iconRes = item.icon,
+                                iconRes = if (tabs.selected == item.route) item.selectedIcon else item.icon,
                                 label = if (item.labelRes != 0) stringResource(item.labelRes) else item.label,
                                 selected = tabs.selected == item.route,
                                 onClick = { tabs.open(item) },
@@ -241,7 +241,7 @@ fun MainNavigationRail(navController: NavHostController) {
         TabItems.forEach { item ->
             Row(Modifier.fillMaxWidth().height(72.dp)) {
                 NavBarTab(
-                    iconRes = item.icon,
+                    iconRes = if (tabs.selected == item.route) item.selectedIcon else item.icon,
                     label = if (item.labelRes != 0) stringResource(item.labelRes) else item.label,
                     selected = tabs.selected == item.route,
                     onClick = { tabs.open(item) },

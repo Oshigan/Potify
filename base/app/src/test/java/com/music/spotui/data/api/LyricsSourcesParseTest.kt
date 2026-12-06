@@ -127,4 +127,67 @@ class LyricsSourcesParseTest {
         assertEquals(3000L, parsed.lines[0].words!![1].endMs)
         assertNull(LyricsApi.parseBetterLyricsJson("{}") { org.kxml2.io.KXmlParser() })
     }
+
+    @Test
+    fun simpMusicParsesRichSyncedAndSyncedLyrics() {
+        val richBody = org.json.JSONObject().put("success", true).put("data", org.json.JSONArray().put(
+            org.json.JSONObject()
+                .put("songTitle", "Midnight City")
+                .put("artistName", "M83 - Topic")
+                .put("duration", 244)
+                .put("richSyncedLyric", "[00:10.00]<00:10.00>Waiting <00:10.50>in <00:10.80>a <00:11.00>car"),
+        )).toString()
+        val parsed = LyricsApi.parseSimpMusicJson(richBody, "Midnight City", "M83", 244_000L)
+        assertNotNull(parsed)
+        assertEquals("SimpMusic", parsed!!.provider)
+        assertEquals("simpmusic", LyricsApi.sourceOf(parsed))
+        assertTrue(parsed.wordSynced)
+        assertEquals("Waiting in a car", parsed.lines.single().text)
+        assertEquals(4, parsed.lines.single().words?.size)
+
+        val mismatch = LyricsApi.parseSimpMusicJson(richBody, "Midnight City", "Daft Punk", 244_000L)
+        assertNull(mismatch)
+    }
+
+    @Test
+    fun unisonParsesRichSyncTtmlAndRejectsMismatchedArtist() {
+        val ttml = """<tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+            |<p begin="0:02.000" end="0:04.000"><span begin="0:02.000" end="0:03.000">One </span><span begin="0:03.000" end="0:04.000">two</span></p>
+            |</div></body></tt>""".trimMargin()
+        val body = org.json.JSONObject().put("success", true).put("data", org.json.JSONObject()
+            .put("song", "Explorer")
+            .put("artist", "Justice")
+            .put("duration", 250)
+            .put("format", "ttml")
+            .put("syncType", "richsync")
+            .put("lyrics", ttml),
+        ).toString()
+        val parsed = LyricsApi.parseUnisonJson(body, "Explorer", "Justice", 250_000L) { org.kxml2.io.KXmlParser() }
+        assertNotNull(parsed)
+        assertEquals("Unison", parsed!!.provider)
+        assertEquals("unison", LyricsApi.sourceOf(parsed))
+        assertTrue(parsed.wordSynced)
+        assertEquals("One two", parsed.lines.single().text)
+        assertNull(LyricsApi.parseUnisonJson(body, "Explorer", "Other Artist", 250_000L) { org.kxml2.io.KXmlParser() })
+    }
+
+    @Test
+    fun megalobizSearchMatchesDurationAndParsesLrc() {
+        val searchJson = org.json.JSONObject().put("results", org.json.JSONArray().put(
+            org.json.JSONObject()
+                .put("id", 98765)
+                .put("title", "Numb")
+                .put("artist", "Linkin Park")
+                .put("duration", 187.4),
+        )).toString()
+        assertEquals("98765", LyricsApi.parseMegalobizSearch(searchJson, "Numb", "Linkin Park", 187_000L))
+        assertNull(LyricsApi.parseMegalobizSearch(searchJson, "Numb", "Linkin Park", 220_000L))
+
+        val lrcParsed = LyricsApi.parseMegalobizLrc("[00:05.00] I'm tired of being\n[00:08.50] What you want me to be")
+        assertNotNull(lrcParsed)
+        assertEquals("Megalobiz", lrcParsed!!.provider)
+        assertEquals("megalobiz", LyricsApi.sourceOf(lrcParsed))
+        assertEquals(2, lrcParsed.lines.size)
+        assertEquals(5000L, lrcParsed.lines[0].timeMs)
+    }
 }

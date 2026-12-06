@@ -39,7 +39,7 @@ fun DownloadBadge(status: OfflineStatus?, size: Dp = 16.dp, modifier: Modifier =
             Icon(Icons.Default.ArrowDownward, stringResource(R.string.download_badge_downloaded_content_description),
                 tint = Color.Black, modifier = Modifier.size(size * 0.7f))
         }
-        OfflineStatus.Queued -> Icon(Icons.Outlined.ArrowCircleDown,
+        OfflineStatus.Queued -> Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_download),
             stringResource(R.string.download_badge_downloading_content_description),
             tint = AppText.copy(alpha = 0.5f), modifier = modifier.size(size))
         is OfflineStatus.Downloading -> Box(contentAlignment = Alignment.Center, modifier = modifier.size(size)) {
@@ -72,7 +72,7 @@ fun DownloadListButton(
             all -> Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.context_menu_undownload),
                 tint = AppText.copy(alpha = 0.8f), modifier = Modifier.size(28.dp))
             busy -> DownloadBadge(OfflineStatus.Downloading(if (total > 0) downloaded.toFloat() / total else -1f), size = 24.dp)
-            else -> Icon(Icons.Outlined.ArrowCircleDown, stringResource(R.string.context_menu_download),
+            else -> Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_download), stringResource(R.string.context_menu_download),
                 tint = AppText.copy(alpha = 0.8f), modifier = Modifier.size(28.dp))
         }
     }

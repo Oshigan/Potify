@@ -51,7 +51,8 @@ fun LikedGenreChips(
     val available = LikedGenre.entries.filter { genre ->
         tracks.any { song -> song.artistIds.any { genre in state.byArtist[it.substringAfterLast(':')].orEmpty() } }
     }
-    if (available.isEmpty() && !state.loading && selected == null) return
+    // Keep the bar hidden until real genre chips are resolved (avoids stuck "All" + spinner).
+    if (available.isEmpty() && selected == null) return
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -65,9 +66,7 @@ fun LikedGenreChips(
             label = { Text(stringResource(R.string.liked_genre_all)) }, colors = colors, border = null)
         available.forEach { genre ->
             FilterChip(selected = selected == genre, onClick = { onSelect(if (selected == genre) null else genre) },
-                label = { Text(stringResource(genre.label)) }, colors = colors, border = null, enabled = !state.loading)
+                label = { Text(stringResource(genre.label)) }, colors = colors, border = null)
         }
-        if (state.loading) CircularProgressIndicator(color = AppMuted, strokeWidth = 2.dp,
-            modifier = Modifier.padding(start = 4.dp).size(18.dp))
     }
 }

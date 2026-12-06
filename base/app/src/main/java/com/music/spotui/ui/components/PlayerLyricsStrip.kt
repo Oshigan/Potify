@@ -82,7 +82,7 @@ internal fun CurrentLyricLine(
         Spacer(modifier.height(lyricPreviewHeight()))
         return
     }
-    val frame = rememberFrameClock(playing && lyricsState is LyricsViewModel.State.Loaded, fps = 8)
+    val frame = rememberFrameClock(playing && lyricsState is LyricsViewModel.State.Loaded, fps = 60)
     val currentPosition by rememberUpdatedState(position)
     val loadedLyrics = (lyricsState as? LyricsViewModel.State.Loaded)?.lyrics
     val wordMode = remember(loadedLyrics) { loadedLyrics?.lines?.any { !it.words.isNullOrEmpty() } == true }
@@ -145,7 +145,13 @@ internal fun CurrentLyricLine(
         contentAlignment = Alignment.CenterStart,
     ) {
         val previewMaxLines = PlayerLyricsPreviewLinesPref.lines
-        val lyricStyle = TextStyle(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+        val lyricStyle = TextStyle(
+            fontFamily = com.music.spotui.ui.theme.AppSans,
+            fontSize = 15.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.SemiBold,
+            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+        )
         AnimatedContent(
             modifier = Modifier.clipToBounds(),
             targetState = activeLine,

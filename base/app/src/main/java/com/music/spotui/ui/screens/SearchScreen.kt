@@ -814,12 +814,32 @@ private fun BrowseCategoryTile(
 
 @Composable
 fun SearchTopBar() {
+    val ctx = LocalContext.current
+    remember { com.music.spotui.data.api.ProfileCache.seed(ctx); true }
+    androidx.compose.runtime.LaunchedEffect(Unit) { com.music.spotui.data.api.ProfileCache.ensure(ctx) }
+    val sidebar = com.music.spotui.ui.components.LocalSidebarController.current
     Row(horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp)
     ) {
+        if (sidebar != null) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) { sidebar.open() },
+            ) {
+                com.music.spotui.ui.components.ProfileAvatar(
+                    url = com.music.spotui.data.api.ProfileCache.imageUrl,
+                    name = com.music.spotui.data.api.ProfileCache.name,
+                    size = 34.dp,
+                )
+            }
+        }
         Text(text = stringResource(R.string.navigationbar_musicappitems_search_title), color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
 

@@ -385,6 +385,32 @@ object ArtworkLoopPref {
     }
 }
 
+/**
+ * Full-screen synchronized lyrics animation style (Settings > Lyrics).
+ * [Style.SPOTIFY]: smooth continuous sweep/highlight.
+ * [Style.APPLE_MUSIC]: am-lyrics style word sweep with vertical lift, letter glow and depth blur.
+ */
+object LyricsAnimationPref {
+    enum class Style(val id: String) {
+        SPOTIFY("spotify"),
+        APPLE_MUSIC("am_lyrics"),
+        ;
+        companion object {
+            fun fromId(raw: String?): Style = entries.firstOrNull { it.id == raw } ?: SPOTIFY
+        }
+    }
+    private const val KEY = "lyrics_animation_style"
+    var style by androidx.compose.runtime.mutableStateOf(
+        Style.fromId(runCatching { prefs(com.music.spotui.di.Graph.app).getString(KEY, null) }.getOrNull())
+    )
+        private set
+
+    fun set(c: Context, value: Style) {
+        style = value
+        prefs(c).edit().putString(KEY, value.id).apply()
+    }
+}
+
 object PlayerSourceLinePref {
     private const val KEY = "player_source_line"
     var on by androidx.compose.runtime.mutableStateOf(prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true))
@@ -429,5 +455,41 @@ object SongPipPref {
     fun set(c: Context, value: Boolean) {
         on = value
         prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+}
+
+/**
+ * Album cover animation style (Settings > Appearance):
+ * - [Mode.OFF]: static square cover.
+ * - [Mode.SUBTLE_MOTION]: gentle slow zoom loop (`artworkLoop`).
+ * - [Mode.APPLE_ANIMATED]: Apple Music animated editorial artwork (`.m3u8` / `.mp4`) with subtle motion fallback.
+ */
+object CoverAnimationPref {
+    enum class Mode(val stored: Int) {
+        OFF(0),
+        SUBTLE_MOTION(1),
+        APPLE_ANIMATED(2);
+
+        companion object {
+            fun fromStored(v: Int): Mode = entries.firstOrNull { it.stored == v } ?: SUBTLE_MOTION
+        }
+    }
+
+    private const val KEY = "cover_animation_mode"
+    var mode by androidx.compose.runtime.mutableStateOf(loadInitial())
+        private set
+
+    private fun loadInitial(): Mode {
+        val p = prefs(com.music.spotui.di.Graph.app)
+        if (!p.contains(KEY)) {
+            return if (ArtworkLoopPref.on) Mode.SUBTLE_MOTION else Mode.OFF
+        }
+        return Mode.fromStored(p.getInt(KEY, Mode.SUBTLE_MOTION.stored))
+    }
+
+    fun set(c: Context, value: Mode) {
+        mode = value
+        prefs(c).edit().putInt(KEY, value.stored).apply()
+        ArtworkLoopPref.set(c, value != Mode.OFF)
     }
 }

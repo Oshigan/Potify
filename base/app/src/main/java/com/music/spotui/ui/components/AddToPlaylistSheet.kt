@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -70,17 +71,15 @@ fun AddToPlaylistSheet(
     excludePlaylistId: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // The last list at once, read again behind it.
-    var playlists by remember { mutableStateOf(EditablePlaylists.cachedWithCovers()) }
     var query by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        // Folders flattened: adding to a playlist does not need the folder tree.
-        playlists = EditablePlaylists.loadWithCovers()
-    }
-    // Filtered in one pass; accent-insensitive like the other "find" fields of the app.
-    val shown = remember(playlists, query) {
-        playlists.orEmpty().filter { it.id != excludePlaylistId && matchesFind(query, it.name) }
-    }
+    val listState = rememberLazyListState()
+    val (pager, shown) = rememberPagedPlaylists(
+        flat = true,
+        listState = listState,
+        query = query,
+        exclude = { it.id == excludePlaylistId },
+    )
+    val playlists = pager.items
 
     fun addTo(playlist: EditablePlaylist) {
         onDismiss()
@@ -123,16 +122,17 @@ fun AddToPlaylistSheet(
                     color = androidx.compose.ui.graphics.Color.Gray, fontSize = 14.sp,
                     modifier = Modifier.padding(20.dp, 12.dp),
                 )
-                shown.isEmpty() -> Text(
+                shown.isEmpty() && !pager.hasMore -> Text(
                     stringResource(if (list.isEmpty()) R.string.add_to_playlist_empty else R.string.add_to_playlist_no_match, query.trim()),
                     color = androidx.compose.ui.graphics.Color.Gray, fontSize = 14.sp,
                     modifier = Modifier.padding(20.dp, 12.dp),
                 )
-                else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
-                    items(shown.size) { i ->
+                else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
+                    items(shown.size, key = { shown[it].id }) { i ->
                         val pl = shown[i]
                         PickRow(pl) { addTo(pl) }
                     }
+                    item(key = "paging-footer") { PagingFooter(pager.loadingMore) }
                 }
             }
             Spacer(Modifier.height(16.dp))

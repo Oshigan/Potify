@@ -357,7 +357,6 @@
     <!-- Track options inside a playlist (A11/A12). -->
     <string name="context_menu_remove_from_playlist">Remove from this playlist</string>
     <string name="context_menu_add_to_another_playlist">Add to another playlist</string>
-    <string name="add_to_playlist_search_hint">Find a playlist</string>
     <string name="add_to_playlist_empty">You have no playlist to add this track to</string>
     <string name="add_to_playlist_no_match">No playlist matches \"%1$s\"</string>
     <string name="undo">Undo</string>
@@ -890,4 +889,19 @@
     <string name="lyrics_hide_translation">Hide translation</string>
     <string name="lyrics_show_translate_button">Show translation button</string>
     <string name="lyrics_button_detail">On the lyrics screen</string>
+    <string name="sidebar_your_updates">Your Updates</string>
+    <string name="sidebar_settings_privacy">Settings and privacy</string>
+    <string name="sidebar_listen_together">Listen Together</string>
+    <string name="home_preview_playlist">Preview playlist</string>
+    <string name="home_previewing_playlist">Previewing</string>
+    <string name="add_to_playlist_search_hint">Find a playlist</string>
+    <string name="settings_lyrics_animation_title">Lyrics animation</string>
+    <string name="settings_lyrics_animation_detail">Choose how synchronized lyrics animate while playing</string>
+    <string name="settings_lyrics_animation_classic">Classic (Spotify)</string>
+    <string name="settings_lyrics_animation_am">Apple Music (am-lyrics)</string>
+    <string name="settings_cover_animation_title">Album cover animation</string>
+    <string name="settings_cover_animation_detail">Animate player artwork with motion or Apple Animated Artwork</string>
+    <string name="settings_cover_animation_off">Off</string>
+    <string name="settings_cover_animation_subtle">Subtle motion</string>
+    <string name="settings_cover_animation_apple">Apple Animated Artwork</string>
 </resources>
