@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="docs/brand/banner_github_potify.png" width="100%" alt="Potify Banner" />
-</p>
+
 
 <p align="center">
   <img src="docs/brand/app-icons_versions/app_logo_github.png" width="96" height="96" alt="Potify logo" />
@@ -28,6 +26,10 @@
   <a href="https://github.com/amorish/Potify/releases/latest"><img src="https://img.shields.io/github/v/release/amorish/Potify?style=flat-square&color=1ED760&label=Release" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/amorish/Potify?style=flat-square" alt="License: GPL-3.0" /></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
+</p>
+
+<p align="center">
+  <img src="docs/brand/banner_github_potify.png" width="100%" alt="Potify Banner" />
 </p>
 
 ---
