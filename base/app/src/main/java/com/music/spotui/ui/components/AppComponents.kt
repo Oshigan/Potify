@@ -3,6 +3,14 @@ package com.music.spotui.ui.components
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.layout.Spacer
@@ -73,10 +81,9 @@ fun Loader(kind: SkeletonKind = SkeletonKind.List) {
             .background(com.music.spotui.ui.theme.PageFill)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        if (shown.value == 0f) return@Column
         val tile = tone(0xFF242424)
         val line = tone(0xFF2A2A2A)
-        // The shapes fade in, the page's background stays opaque under them.
+        // The shapes fade in smoothly and gently pulse, while the page background stays opaque.
         Column(Modifier.fillMaxWidth().graphicsLayer { alpha = shown.value }) {
             when (kind) {
                 SkeletonKind.Home -> {
@@ -105,33 +112,47 @@ fun Loader(kind: SkeletonKind = SkeletonKind.List) {
 }
 
 /**
- * The opacity of a loading placeholder: 0 for its first 200 ms (a quick load shows nothing),
- * then a short fade in instead of a pop. At once under "Remove animations".
+ * The opacity of a loading placeholder: ramps cleanly in from 0 without layout pop,
+ * then pulses gently while waiting. Flat under "Remove animations".
  */
 @Composable
 private fun placeholderAlpha(): androidx.compose.runtime.State<Float> {
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(200); visible = true }
+    LaunchedEffect(Unit) { delay(50); visible = true }
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
-    return androidx.compose.animation.core.animateFloatAsState(
-        if (visible) 1f else 0f,
-        if (reduce) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(Motion.FADE_MS),
-        label = "placeholder",
+    val fadeIn by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (reduce) snap() else tween(220),
+        label = "placeholder_fade",
     )
+    val pulse = if (reduce) {
+        1f
+    } else {
+        val transition = rememberInfiniteTransition(label = "placeholder_pulse")
+        transition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "placeholder_wave",
+        ).value
+    }
+    return remember { androidx.compose.runtime.derivedStateOf { fadeIn * pulse } }
 }
 
 enum class SkeletonKind { List, Home, Header }
 
 /**
  * Rows of grey shapes for a list that is loading, inside a page already drawn (a search, a
- * profile's lists): the same static placeholder as [Loader], without taking the whole screen.
+ * profile's lists): gently pulsing placeholders without sudden layout jumps.
  * [round] draws circles (people) instead of covers.
  */
 @Composable
 fun SkeletonList(count: Int = 6, round: Boolean = false, modifier: Modifier = Modifier) {
     val shown = placeholderAlpha()
     Column(modifier.fillMaxWidth().graphicsLayer { alpha = shown.value }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        if (shown.value == 0f) return@Column
         if (round) repeat(count) {
             Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tone(0xFF242424)))
@@ -141,12 +162,30 @@ fun SkeletonList(count: Int = 6, round: Boolean = false, modifier: Modifier = Mo
     }
 }
 
+/** Pulsing category-tile skeleton grid used while Browse categories load. */
+@Composable
+fun SkeletonBrowseGrid(cols: Int = 2, rows: Int = 5, modifier: Modifier = Modifier) {
+    val shown = placeholderAlpha()
+    val tile = tone(0xFF242424)
+    Column(modifier.fillMaxWidth().graphicsLayer { alpha = shown.value }) {
+        repeat(rows) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(8.dp, 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                repeat(cols) {
+                    Box(Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(8.dp)).background(tile))
+                }
+            }
+        }
+    }
+}
+
 /** Lyrics loading: lines of grey bars of varied widths, in the lyrics' own colour. */
 @Composable
 fun SkeletonLyrics(color: Color, modifier: Modifier = Modifier) {
     val shown = placeholderAlpha()
     Column(modifier.fillMaxWidth().graphicsLayer { alpha = shown.value }.padding(horizontal = 24.dp, vertical = 16.dp)) {
-        if (shown.value == 0f) return@Column
         for (w in floatArrayOf(0.85f, 0.6f, 0.75f, 0.5f, 0.9f, 0.65f, 0.7f, 0.45f)) {
             Box(Modifier.padding(vertical = 9.dp).fillMaxWidth(w).height(22.dp).clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.18f)))
         }

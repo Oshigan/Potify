@@ -113,6 +113,8 @@ interface DrmPlayer {
     fun resume()
     fun seekTo(positionMs: Long)
     fun stop()
+    /** Silences and pauses outgoing playback immediately when switching tracks, without emitting a user pause. */
+    fun suspendForSwitch() {}
     fun setVolume(volume: Int)
     fun setSpeed(speed: Double) {}
     fun setMuted(muted: Boolean) {}

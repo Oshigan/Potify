@@ -664,13 +664,19 @@ fun LyricsScreen(
                     canTranslate = state is LyricsViewModel.State.Loaded,
                     translating = (state as? LyricsViewModel.State.Loaded)?.showTranslation == true,
                     onTranslate = { vm.toggleTranslation(targetLanguage) },
-                    onReload = { SongPlayer.currentLyricsTrack()?.let { vm.load(it, force = true) } },
+                    onReload = {
+                        val t = SongPlayer.currentLyricsTrack() ?: LyricsApi.Track(
+                            trackId = trackId, title = title, artist = artist, album = album,
+                            durationMs = SongPlayer.getDuration().coerceAtLeast(0L),
+                        )
+                        vm.load(t, force = true)
+                    },
                     canShare = state is LyricsViewModel.State.Loaded,
                     onShare = { vm.startSelecting() },
                     canRomanize = lyrics?.hasRomanization == true,
                     romanizing = LyricsRomanizationPref.on,
                     onRomanize = { LyricsRomanizationPref.set(context, !LyricsRomanizationPref.on) },
-                    canPickSource = state !is LyricsViewModel.State.Loading,
+                    canPickSource = true,
                     onPickSource = { sourcesOpen = true },
                 )
             }
@@ -832,8 +838,8 @@ private fun LyricsMenu(
     onPickSource: () -> Unit,
 ) {
     val context = LocalContext.current
-    var extra by remember { mutableStateOf(isLyricsExtraSources(context)) }
-    var words by remember { mutableStateOf(com.music.spotui.data.preferences.isLyricsWordSync(context)) }
+    var extra by remember(expanded) { mutableStateOf(isLyricsExtraSources(context)) }
+    var words by remember(expanded) { mutableStateOf(com.music.spotui.data.preferences.isLyricsWordSync(context)) }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         // Word by word (karaoke) or line by line: the app then picks the source by itself.
         DropdownMenuItem(
@@ -882,6 +888,7 @@ private fun LyricsMenu(
                 LyricsApi.extraSources = extra
                 // Turned off by hand: Genius is no longer asked even when nothing else has the song.
                 LyricsApi.extraSourcesOff = !extra
+                LyricsApi.forgetAll()
                 onDismiss()
                 onReload()
             },

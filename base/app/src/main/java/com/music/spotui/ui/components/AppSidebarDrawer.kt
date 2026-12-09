@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
@@ -283,6 +284,12 @@ private fun AppSidebarSheet(
                 label = stringResource(R.string.sidebar_settings_privacy),
             ) {
                 controller.close { navController.navigateSingleTop(Routes.Settings.route) }
+            }
+            SidebarVectorRow(
+                icon = Icons.Outlined.Notifications,
+                label = stringResource(R.string.friends_title),
+            ) {
+                controller.close { navController.navigateSingleTop(Routes.Friends.route) }
             }
 
             // Plus "Listen Together" (Jam)

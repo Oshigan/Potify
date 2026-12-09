@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.3.0
+
+- **Future-Only Two-Way Liked Music Sync**: Added **"Sync Liked Music (Spotify & YouTube Music)"** in Library Settings with a baseline snapshot taken at enable time (no historical sync), live and foreground two-way syncing for newly liked songs, title/artist cleanup and official-audio prioritization within ±10 s duration matching, and persistent unlike suppression so removed tracks are never re-liked.
+- **Skip, Shuffle, Transition & Offline Fixes**: Immediately silence outgoing audio cleanly on Next/Prev/Shuffle skips, eliminate the 320 ms single-tap skip delay, replace cover transition flicker with directional dual-layer slide animations, and prevent offline playback/notifications from reverting to stale pre-offline Spotify state.
+- **Home, Search & Playlist UI Polish**: Fixed rectangular Home playlist cards to render true `1:1` squares, fixed playlist track counts showing `0` in Add to Playlist pickers, smoothed Browse & Search loading placeholders, resolved single-box Browse fallback layout, and moved **Friends Activity** into the profile sidebar drawer with a bell icon.
+- **Lyrics Switching & Menu Reliability**: Sped up manual lyrics provider picks with cleaned-title fallbacks, reactive track binding, clearer failure/same-language feedback, and fixed stale menu state when toggling Extra Sources or Word Sync.
+
 ## 1.2.0
 
 - **Spotify Sidebar Drawer & Header Polish**: Added a slide-out navigation drawer on profile tap (`View profile`, `+ Add account`, `Listening stats`, `Recents`, `Your Updates`, `Settings and privacy`, and `Listen Together`), replaced the startup avatar dot with capitalized account initials while photos load, moved the Library avatar left, and removed the Home notification bell.

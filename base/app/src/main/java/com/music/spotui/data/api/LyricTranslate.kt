@@ -13,11 +13,12 @@ object LyricTranslate {
     data class Result(val lines: List<String>, val sourceLanguage: String?)
 
     fun detectLanguage(lines: List<String>, targetLang: String): String? {
-        val sample = lines.asSequence()
+        val candidates = lines.asSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && it != "♪" }
-            .take(3)
-            .joinToString("\n")
+            .toList()
+        val substantive = candidates.filter { it.length >= 6 }.ifEmpty { candidates }
+        val sample = substantive.take(6).joinToString("\n")
         if (sample.isBlank()) return null
         return translateText(sample, targetLang)?.sourceLanguage
     }

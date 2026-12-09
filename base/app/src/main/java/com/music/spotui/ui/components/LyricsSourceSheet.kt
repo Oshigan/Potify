@@ -49,24 +49,26 @@ import com.music.spotui.ui.viewmodel.LyricsViewModel
 @Composable
 fun LyricsSourceSheet(onDismiss: () -> Unit, vm: LyricsViewModel = viewModel()) {
     val context = LocalContext.current
-    val track = remember { SongPlayer.currentLyricsTrack() }
+    val playingUri = SongPlayer.nowPlaying.value.uri
+    val track = remember(playingUri, SongPlayer.currentTrackId) { SongPlayer.currentLyricsTrack() }
     if (track == null) { LaunchedEffect(Unit) { onDismiss() }; return }
     val state by vm.state.collectAsState()
     val trying by vm.trying.collectAsState()
+    val pickResult by vm.pickResult.collectAsState()
+    val entrySeq = remember { vm.pickResult.value?.seq ?: 0L }
     val current = (state as? LyricsViewModel.State.Loaded)?.lyrics?.let { LyricsApi.sourceOf(it) }
     val sources = remember(track) { vm.sources(track) }
 
-    // The answer to a try: new lyrics close the sheet, a provider with nothing says so.
-    var asked by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(trying) {
-        val id = trying
-        if (id != null) { asked = id; return@LaunchedEffect }
-        val was = asked ?: return@LaunchedEffect
-        asked = null
-        if (vm.triedNothing.value == was) {
-            val name = sources.firstOrNull { it.id == was }?.name ?: was
+    // Only react to outcomes produced after this sheet opened.
+    LaunchedEffect(pickResult) {
+        val res = pickResult ?: return@LaunchedEffect
+        if (res.seq <= entrySeq) return@LaunchedEffect
+        if (res.applied) {
+            onDismiss()
+        } else {
+            val name = sources.firstOrNull { it.id == res.sourceId }?.name ?: res.sourceId
             Toast.makeText(context, context.getString(R.string.lyrics_source_nothing, name), Toast.LENGTH_SHORT).show()
-        } else onDismiss()
+        }
     }
 
     LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {

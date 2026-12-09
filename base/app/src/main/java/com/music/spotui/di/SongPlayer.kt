@@ -180,7 +180,15 @@ object SongPlayer {
             kotlinx.coroutines.withTimeoutOrNull(RECONCILE_READ_MS) { runCatching { MyspotiRuntime.spotify.player.refresh() } }
             if (leftAlone()) return@launch
             val s = api.player.state.value
-            if (s != null) { applyState(s); return@launch }
+            if (s != null) {
+                val offline = !com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app)
+                val shownUri = _nowPlaying.value.uri
+                if (offline && shownUri.isNotBlank() && s.item?.uri != shownUri && boundState?.title?.value?.isNotBlank() == true) {
+                    return@launch
+                }
+                applyState(s)
+                return@launch
+            }
             // The page never reported anything (it did not load): nothing plays, whatever was tapped.
             if (playing) {
                 playing = false
@@ -757,6 +765,17 @@ object SongPlayer {
         if (AccountSync.watchActive && AccountSync.holdsSpotify) { if (AccountSync.holdsSpotifyPage) AccountSync.listen.onProviderState(s); return }
         // Spotify's server still shows the song played before the local-player session saved at exit.
         if (com.music.spotui.data.preferences.LastSession.engineStateIsStale(savedSource, savedAtMs, s.timestampMs, s.isPaused)) return
+        val offline = !com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app)
+        val shownUri = _nowPlaying.value.uri
+        if (offline && shownUri.isNotBlank() && s.item?.uri != shownUri &&
+            (pendingTrackId != null || s.isPaused || (savedAtMs > 0L && s.timestampMs > 0L && s.timestampMs <= savedAtMs))
+        ) {
+            playing = resolvePlaying(s.isPaused)
+            bufferingState.value = false
+            boundState?.updatePlayingState(playing)
+            pushNotification(null, boundState?.likeState?.value ?: false)
+            return
+        }
         if (s.item != null && !s.isPaused) restoredQueuePending = false
         if (resumeWhenReady) {
             resumeWhenReady = false
@@ -772,10 +791,14 @@ object SongPlayer {
         val wasIntended = engineIntended()
         val pending = pendingTrackId
         if (pending != null) {
+            val engineAdvanced = pendingWasSkip && NativeAudio.on && _activeDevice.value == null &&
+                uri.isNotBlank() && uri != pendingSkippedFromUri
             // Rapid A -> B -> C picks can report B while C is pending: keep C until it shows up.
-            if (id == pending || pendingItemUri == uri || SystemClock.elapsedRealtime() > pendingUntil) {
+            if (id == pending || pendingItemUri == uri || engineAdvanced || SystemClock.elapsedRealtime() > pendingUntil) {
                 pendingTrackId = null
                 pendingItemUri = null
+                pendingWasSkip = false
+                pendingSkippedFromUri = ""
             } else return
         }
         val wasPlaying = playing
@@ -2391,6 +2414,8 @@ object SongPlayer {
             pendingSkip = 0
             pendingTrackId = null
             pendingItemUri = null
+            NativeAudio.suspendForSwitch()
+            showSkipTarget(forNativeSkip = true)
             bufferingState.value = true
             skipSentAt = now
             positionMs = 0L
@@ -2445,14 +2470,17 @@ object SongPlayer {
     private var skipShownSeq = 0
     /** The skip whose song is pending on screen; 0 when the pending song is not a skip's (a pick). */
     private var pendingSkip = 0
+    @Volatile private var pendingWasSkip = false
+    @Volatile private var pendingSkippedFromUri = ""
 
     /**
      * Shows the song the taps so far land on, before the page plays it: the song after the one
      * playing at the first tap, or [burstTaps] songs after it. -> the token [skipDone] is told
      * with, 0 when the target is unknown (the page's own states then show where it lands).
      */
-    private fun showSkipTarget(): Int {
+    private fun showSkipTarget(forNativeSkip: Boolean = false): Int {
         val token = ++skipShownSeq
+        val fromUri = _nowPlaying.value.uri
         // Reported (beta.9): each fast tap showed `nowPlaying.next` — the same second song every
         // time, held as pending, so the screen stayed on it for seconds while the page went on to
         // the fifth. A burst shows the song its taps add up to.
@@ -2462,13 +2490,20 @@ object SongPlayer {
             pendingTrackId = null
             pendingItemUri = null
             pendingSkip = 0
+            pendingWasSkip = false
+            pendingSkippedFromUri = ""
             return 0
         }
         markPending(n.spotifyTrackId, holdMs = SKIP_PENDING_MAX_MS)
         pendingSkip = token
+        pendingWasSkip = forNativeSkip
+        pendingSkippedFromUri = fromUri
+        savedAtMs = System.currentTimeMillis()
         boundState?.updateSongState(n.coverUri, n.title, n.singer, true, n.id, 0, n.album)
         durationMs = n.durationMs.toLong()
-        pushNotification(n, false)
+        val uri = SPOTIFY_TRACK_PREFIX + n.spotifyTrackId
+        val liked = likedFor(uri, library[uri] ?: false)
+        pushNotification(n, liked)
         return token
     }
 
@@ -2490,6 +2525,15 @@ object SongPlayer {
         pendingSkip = 0
         pendingTrackId = null
         pendingItemUri = null
+        pendingWasSkip = false
+        pendingSkippedFromUri = ""
+        if (!com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app)) {
+            playing = false
+            bufferingState.value = false
+            boundState?.updatePlayingState(false)
+            pushNotification(null, boundState?.likeState?.value ?: false)
+            return
+        }
         applyState(api.player.state.value)
     }
 
@@ -2661,10 +2705,15 @@ object SongPlayer {
         if (refusedWithoutAccountPlayer(songs.first().title, songs.first().spotifyTrackId)) return
         routeAsk.incrementAndGet(); routingState.value = null
         LocalPlayer.stop()
+        if (NativeAudio.on && _activeDevice.value == null) NativeAudio.suspendForSwitch()
         val ctx = contextRegistry[songs.first().url]
         cancelBurst()
         intendPlaying()
-        transport {
+        shuffleWanted = true
+        shuffleWantedUntil = SystemClock.elapsedRealtime() + SHUFFLE_HOLD_MS
+        boundState?.shuffle?.value = true
+        transport(supersedeRunning = true) {
+            if (!NativeAudio.on || _activeDevice.value != null) runCatching { api.player.pause() }
             api.player.setShuffle(true)
             Log.d(TAG, "shuffle-playing ${ctx ?: "a shuffled list"}: ${queueTag()}")
             if (ctx == null) {
@@ -3080,6 +3129,17 @@ object SongPlayer {
         if (trackId.isBlank()) return
         Haptics.toggle(on)
         setSaved(SPOTIFY_TRACK_PREFIX + trackId, on)
+    }
+
+    /** Updates local library cache when a track was liked remotely by sync, without re-triggering likedTaps. */
+    fun markExternallySaved(trackId: String) {
+        if (trackId.isBlank()) return
+        val uri = SPOTIFY_TRACK_PREFIX + trackId
+        main.post {
+            library[uri] = true
+            savedAt[uri] = SystemClock.elapsedRealtime()
+            likedChanges.value++
+        }
     }
 
     /** Save / remove any item (album, playlist, track, artist, show, episode) in the user's library. */
@@ -4015,12 +4075,12 @@ object SongPlayer {
             val source = if (t.uri.scheme == "file") com.music.spotui.data.local.ListenHistory.Source.DOWNLOAD
                 else com.music.spotui.data.local.ListenHistory.Source.LOCAL
             trackListen("local:${t.id}", song, source, isPlaying)
-            // An extension's stream or a download (it has a Spotify id): kept to come back to at launch.
-            if (likeUri != null) {
-                val rest = LocalPlayer.upcoming().map { localSong(it.second) }.filter { com.music.spotui.data.offline.OfflineSongKey.of(it).isNotBlank() }
-                saveLastTrack(song.copy(coverUri = cover), likeUri, liked, LocalPlayer.contextUri, LocalPlayer.contextName,
-                    com.music.spotui.data.preferences.LastSession.SOURCE_LOCAL, listOf(song) + rest)
-            }
+            // An extension's stream, download, or local device track: kept as the latest session track
+            // so offline notifications/restores never revert to an earlier Spotify track.
+            val persistUri = likeUri ?: "local:${t.id}"
+            val rest = LocalPlayer.upcoming().map { localSong(it.second) }.filter { com.music.spotui.data.offline.OfflineSongKey.of(it).isNotBlank() }
+            saveLastTrack(song.copy(coverUri = cover), persistUri, liked, LocalPlayer.contextUri, LocalPlayer.contextName,
+                com.music.spotui.data.preferences.LastSession.SOURCE_LOCAL, listOf(song) + rest)
         }
     }
 

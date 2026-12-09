@@ -95,11 +95,16 @@ class LyricsViewModel constructor() : ViewModel() {
         return true
     }
 
-    // "Try another source": the provider being asked, and the one that had nothing (until the next try).
+    // "Try another source": the provider being asked, and the outcome of the last manual pick.
+    data class PickResult(val seq: Long, val sourceId: String, val applied: Boolean)
+
     private val _trying = MutableStateFlow<String?>(null)
     val trying: StateFlow<String?> = _trying
     private val _triedNothing = MutableStateFlow<String?>(null)
     val triedNothing: StateFlow<String?> = _triedNothing
+    private val _pickResult = MutableStateFlow<PickResult?>(null)
+    val pickResult: StateFlow<PickResult?> = _pickResult
+    private var pickSeq = 0L
 
     /** The providers that can be asked for [track] by hand ([loadFrom]); [LyricsApi.sourceOf] names the one shown. */
     fun sources(track: LyricsApi.Track): List<LyricsApi.Source> = LyricsApi.sources(track)
@@ -114,14 +119,31 @@ class LyricsViewModel constructor() : ViewModel() {
         _triedNothing.value = null
         val key = track.key
         viewModelScope.launch {
-            val lyrics = runCatching { LyricsApi.fetchFrom(track, sourceId) }.getOrNull()
-            // A skip meanwhile: the answer is for the previous song.
-            if (loadedKey == key) {
-                if (lyrics == null) _triedNothing.value = sourceId
-                // The cache holds the latest: romanizations that came while this answer was on its way.
-                else _state.value = loadedState(LyricsApi.cached(track) ?: lyrics)
+            var applied = false
+            try {
+                val lyrics = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                    runCatching { LyricsApi.fetchFrom(track, sourceId) }.getOrNull()
+                }
+                val current = com.music.spotui.di.SongPlayer.currentLyricsTrack()
+                val matchesCurrent = loadedKey == key ||
+                    loadedKey == null ||
+                    (current != null && (current.key == key ||
+                        (current.title.equals(track.title, ignoreCase = true) &&
+                            current.artist.equals(track.artist, ignoreCase = true))))
+                if (matchesCurrent) {
+                    if (lyrics == null) {
+                        _triedNothing.value = sourceId
+                    } else {
+                        loadedKey = key
+                        _state.value = loadedState(LyricsApi.cached(track) ?: lyrics)
+                        applied = true
+                    }
+                }
+            } finally {
+                if (!applied && _triedNothing.value == null) _triedNothing.value = sourceId
+                _pickResult.value = PickResult(++pickSeq, sourceId, applied)
+                if (_trying.value == sourceId) _trying.value = null
             }
-            _trying.value = null
         }
     }
 
@@ -226,15 +248,24 @@ class LyricsViewModel constructor() : ViewModel() {
                 ?: LyricTranslate.detectLanguage(lines, targetLang)
             if (detectedLanguage != null) {
                 val matchesTarget = sameLanguage(detectedLanguage, targetLang)
+                var notifySameLanguage = false
                 withContext(Dispatchers.Main) {
                     val latest = _state.value as? State.Loaded ?: return@withContext
                     if (latest.lyrics == cur.lyrics) {
+                        notifySameLanguage = matchesTarget && latest.translationRequested
                         _state.value = latest.copy(
                             translationChecked = true,
                             sourceLanguage = detectedLanguage,
                             translating = !matchesTarget,
                             translationRequested = latest.translationRequested && !matchesTarget,
                         )
+                    }
+                    if (notifySameLanguage) {
+                        android.widget.Toast.makeText(
+                            com.music.spotui.di.Graph.app,
+                            app.myspoti.engine.R.string.lyrics_translation_same_language,
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
                 if (matchesTarget) return@launch

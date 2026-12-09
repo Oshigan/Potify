@@ -337,8 +337,12 @@ class NativeEngine(
 
     // ---------------------------------------------------------------- user commands
 
+    /** Silences the active local stream immediately before a track-switch command completes. */
+    fun suspendForSwitch() { player.suspendForSwitch() }
+
     /** Plays [contextUri] (album, playlist, `spotify:track:...`), optionally from a track of it. */
     suspend fun play(contextUri: String, trackUri: String? = null, trackIndex: Int? = null, feature: String = "harmony", order: List<String>? = null, shuffle: Boolean? = null) {
+        player.suspendForSwitch()
         command("play", Bodies.playFields(config, contextUri, trackUri, trackIndex, feature, order, env.nowMs(), shuffle))
     }
 
@@ -347,8 +351,14 @@ class NativeEngine(
         command("pause")
     }
     suspend fun resume() { command("resume") }
-    suspend fun skipNext() { command("skip_next") }
-    suspend fun skipTo(uri: String, uid: String? = null) { command("skip_next", targetFields(uri, uid)) }
+    suspend fun skipNext() {
+        player.suspendForSwitch()
+        command("skip_next")
+    }
+    suspend fun skipTo(uri: String, uid: String? = null) {
+        player.suspendForSwitch()
+        command("skip_next", targetFields(uri, uid))
+    }
 
     data class QueueEntry(val uri: String, val uid: String?)
     data class ForwardQueue(val current: QueueEntry, val upcoming: List<QueueEntry>)
@@ -422,6 +432,7 @@ class NativeEngine(
             seekTo(0)
         } else {
             lastRestartAtMs = 0L
+            player.suspendForSwitch()
             command("skip_prev")
         }
     }

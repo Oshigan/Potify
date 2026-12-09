@@ -18,7 +18,19 @@ import androidx.compose.ui.input.pointer.positionChange
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -72,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -234,8 +247,15 @@ fun PlayerScreen(navController: NavController) {
     // ── Swipe the artwork to change track: [previous, current, next] from Spotify ──
     val artworkPagerState = rememberPagerState(initialPage = 1, pageCount = { 3 })
     val classicSlideX = remember { androidx.compose.animation.core.Animatable(0f) }
-    val classicSlideAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
     var classicLastRewindMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val coverNavTracker = remember {
+        object {
+            var pendingDir = 0
+            var pendingUntilMs = 0L
+            var suppressNext = false
+            var lastFrame: Pair<Int, String>? = null
+        }
+    }
     val classicStepAnim: (Int) -> Unit = remember(titleScope) {
         { dir ->
             val now = android.os.SystemClock.elapsedRealtime()
@@ -243,26 +263,14 @@ fun PlayerScreen(navController: NavController) {
             if (dir > 0 && pos > 3_000L && now - classicLastRewindMs > 3_000L) {
                 classicLastRewindMs = now
                 titleScope.launch {
-                    classicSlideAlpha.snapTo(1f)
                     classicSlideX.snapTo(0f)
-                    classicSlideX.animateTo(0.12f, androidx.compose.animation.core.tween(90, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                    classicSlideX.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.64f, stiffness = 500f))
+                    classicSlideX.animateTo(0.08f, tween(90, easing = FastOutSlowInEasing))
+                    classicSlideX.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 500f))
                 }
             } else {
                 classicLastRewindMs = 0L
-                titleScope.launch {
-                    classicSlideAlpha.snapTo(1f)
-                    classicSlideX.snapTo(0f)
-                    launch {
-                        classicSlideAlpha.animateTo(0.25f, androidx.compose.animation.core.tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                    }
-                    classicSlideX.animateTo(dir * 0.85f, androidx.compose.animation.core.tween(190, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                    classicSlideX.snapTo(-dir * 0.55f)
-                    launch {
-                        classicSlideAlpha.animateTo(1f, androidx.compose.animation.core.tween(190, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                    }
-                    classicSlideX.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 460f))
-                }
+                coverNavTracker.pendingDir = dir
+                coverNavTracker.pendingUntilMs = now + 1_800L
             }
         }
     }
@@ -282,10 +290,12 @@ fun PlayerScreen(navController: NavController) {
                 if (page == 1) return@collect
                 if (!artworkSwiped) { artworkPagerState.scrollToPage(1); return@collect }
                 artworkSwiped = false
+                coverNavTracker.suppressNext = true
                 when (page) {
                     2 -> SongPlayer.swipeNext()
                     0 -> SongPlayer.swipePrevious()
                 }
+                artworkPagerState.scrollToPage(1)
             }
     }
 
@@ -595,43 +605,88 @@ fun PlayerScreen(navController: NavController) {
                     var animatedCoverFailed by remember(appleVideoUrl) {
                         mutableStateOf(appleVideoUrl != null && com.music.spotui.ui.components.AnimatedCoverPlayer.isFailed(appleVideoUrl!!))
                     }
-                    val coverBoxMod = if (immersive) Modifier.fillMaxSize()
+                    val coverBoxMod = if (immersive) Modifier.fillMaxSize().clipToBounds()
                         // Normal layout keeps the inset, rounded cover.
                         else Modifier.padding(horizontal = coverInset).aspectRatio(1f).clip(RoundedCornerShape(8.dp))
                     val showAppleVideo = page == 1 &&
                         coverMode == com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED &&
                         appleVideoUrl != null && !animatedCoverFailed &&
                         !canvasOn && !showLyrics && !adPlaying && !energy.policy.lowPower && !wifiBlocked
-                    val slideGraphics: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
+                    val layerGraphics: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
                         val shown = 1f - canvasProgress.value
-                        val slideFrac = if (page == 1) classicSlideX.value else 0f
-                        val slideAlpha = if (page == 1) classicSlideAlpha.value else 1f
-                        alpha = shown * slideAlpha
-                        translationX = slideFrac * size.width
-                        rotationZ = slideFrac * 4.5f
+                        val rewindFrac = if (page == 1) classicSlideX.value else 0f
+                        alpha = shown
+                        translationX = rewindFrac * size.width
                         val beat = if (page == 1) 1f + 0.025f * (mixPulse?.level() ?: 0f) else 1f
-                        val grow = (1f + (1f - shown) * 0.06f) * beat * (1f - 0.06f * kotlin.math.abs(slideFrac))
+                        val grow = (1f + (1f - shown) * 0.06f) * beat
                         scaleX = grow; scaleY = grow
                     }
-                    GlideImage(
-                        modifier = coverBoxMod
-                            .graphicsLayer(slideGraphics)
-                            .artworkLoop(page == 1 && songPlayingState && !audioBuffering && !canvasOn && !showLyrics && !adPlaying && !(showAppleVideo && animatedCoverShown)),
-                        model = app.myspoti.host.android.Covers.large(cover),
-                        contentScale = ContentScale.Crop,
-                        contentDescription = "")
-                    if (showAppleVideo) {
-                        val videoUrl = appleVideoUrl!!
-                        com.music.spotui.ui.components.AnimatedCoverVideo(
-                            url = videoUrl,
-                            playing = songPlayingState && !audioBuffering,
-                            onFirstFrame = { animatedCoverShown = true },
-                            onError = { animatedCoverFailed = true },
-                            modifier = coverBoxMod.graphicsLayer {
-                                slideGraphics()
-                                alpha *= if (animatedCoverShown) 1f else 0f
-                            },
+                    val largeCover = app.myspoti.host.android.Covers.large(cover)
+                    if (page != 1) {
+                        GlideImage(
+                            modifier = coverBoxMod.graphicsLayer(layerGraphics),
+                            model = largeCover,
+                            contentScale = ContentScale.Crop,
+                            contentDescription = "",
                         )
+                    } else {
+                        val frame = songId to largeCover
+                        val (slideDir, suppress) = remember(frame) {
+                            val prev = coverNavTracker.lastFrame
+                            coverNavTracker.lastFrame = frame
+                            if (prev == null || prev == frame) {
+                                0 to false
+                            } else {
+                                val sup = coverNavTracker.suppressNext
+                                val dir = if (!sup && android.os.SystemClock.elapsedRealtime() <= coverNavTracker.pendingUntilMs) coverNavTracker.pendingDir else 0
+                                coverNavTracker.suppressNext = false
+                                coverNavTracker.pendingDir = 0
+                                dir to sup
+                            }
+                        }
+                        AnimatedContent(
+                            targetState = frame,
+                            modifier = coverBoxMod.graphicsLayer(layerGraphics),
+                            transitionSpec = {
+                                when {
+                                    suppress -> EnterTransition.None togetherWith ExitTransition.None
+                                    slideDir != 0 -> {
+                                        val enterSign = -slideDir
+                                        val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(260, easing = FastOutSlowInEasing)
+                                        val fadeSpec = tween<Float>(200, easing = FastOutSlowInEasing)
+                                        (slideInHorizontally(slideSpec) { w -> (w * 0.85f * enterSign).toInt() } + fadeIn(fadeSpec))
+                                            .togetherWith(slideOutHorizontally(slideSpec) { w -> (-w * 0.85f * enterSign).toInt() } + fadeOut(fadeSpec))
+                                    }
+                                    else -> (fadeIn(tween(240, easing = FastOutSlowInEasing)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240, easing = FastOutSlowInEasing)))
+                                        .togetherWith(fadeOut(tween(180, easing = FastOutSlowInEasing)))
+                                }.using(SizeTransform(clip = false))
+                            },
+                            label = "artwork_transition",
+                        ) { animFrame ->
+                            Box(Modifier.fillMaxSize()) {
+                                val activeAnim = animFrame == frame
+                                GlideImage(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .artworkLoop(activeAnim && songPlayingState && !audioBuffering && !canvasOn && !showLyrics && !adPlaying && !(showAppleVideo && animatedCoverShown)),
+                                    model = animFrame.second,
+                                    contentScale = ContentScale.Crop,
+                                    contentDescription = "",
+                                )
+                                if (activeAnim && showAppleVideo) {
+                                    val videoUrl = appleVideoUrl!!
+                                    com.music.spotui.ui.components.AnimatedCoverVideo(
+                                        url = videoUrl,
+                                        playing = songPlayingState && !audioBuffering,
+                                        onFirstFrame = { animatedCoverShown = true },
+                                        onError = { animatedCoverFailed = true },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer { alpha = if (animatedCoverShown) 1f else 0f },
+                                    )
+                                }
+                            }
+                        }
                     }
                     // The song a crossfade fades out, dissolving into this one.
                     if (page == 1) com.music.spotui.ui.components.SongBlendCover(

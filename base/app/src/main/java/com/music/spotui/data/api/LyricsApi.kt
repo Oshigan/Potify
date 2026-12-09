@@ -151,6 +151,9 @@ object LyricsApi {
     /** A setting changed what is looked for: every song is read again when next shown. */
     fun forgetAll() { cache.clear(); health.forgetAll(); scope.launch { LyricsDisk.clear() } }
 
+    /** Notifies open lyrics views to reload from the current source preferences. */
+    fun bumpSources() { sourcesTick.value++ }
+
     /** Bumped when the lyrics extensions changed and the cache was dropped: an open lyrics view reads its song again. */
     val sourcesTick = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
@@ -249,7 +252,7 @@ object LyricsApi {
             "megalobiz" in p -> "megalobiz"
             "netease" in p -> "netease"
             "genius" in p -> "genius"
-            lyrics.colors != null -> "spotify"
+            "spotify" in p || "musixmatch" in p || lyrics.colors != null -> "spotify"
             else -> null
         }
     }
@@ -260,44 +263,50 @@ object LyricsApi {
      * replaces the song's lyrics in memory and storage; null (nothing changes) when it has none.
      */
     suspend fun fetchFrom(track: Track, sourceId: String): Lyrics? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val asked = track.title.trim()
-        val title = cleanTitle(track.title)
-        val artist = track.artist.substringBefore(",").trim()
-        val durationMs = track.durationMs
-        val durationSec = (durationMs / 1000).toInt()
-        fun <T> byHand(block: () -> T): T { bypass.set(true); try { return block() } finally { bypass.remove() } }
-        val spotify = if (sourceId in WORD_SOURCES) runCatching { fromSpotify(track) }.getOrNull() else null
-        val found = try {
-            when {
-                sourceId == "spotify" -> fromSpotify(track)
-                sourceId.startsWith("ext:") -> com.music.spotui.extensions.Extensions.lyricsFromExtension(
-                    sourceId.removePrefix("ext:"), track.trackId, track.title, track.artist, track.album, durationMs, track.coverUrl)
-                sourceId == "amll" -> byHand { fromAmll(track.trackId) }
-                sourceId == "betterlyrics" -> byHand { fromBetterLyrics(asked, artist, durationMs) }
-                sourceId == "unison" -> byHand { fromUnison(asked, title, artist, track.album, durationMs) }
-                sourceId == "lyricsplus" -> byHand { fromLyricsPlus(asked, title, artist, track.album, durationMs) }
-                sourceId == "lrcred" -> byHand { fromLrcRed(asked, title, artist, durationMs) }
-                sourceId == "simpmusic" -> byHand { fromSimpMusic(asked, title, artist, durationMs) }
-                sourceId == "kugou" -> byHand { fromKugou(title, artist, durationMs) }
-                sourceId == "lrclib" -> byHand {
-                    lrclibGet(title, artist, track.album, durationSec)
-                        ?: lrclibSearch("$LRCLIB/search?track_name=${enc(title)}&artist_name=${enc(artist)}", title, artist, durationSec)
-                        ?: lrclibSearch("$LRCLIB/search?track_name=${enc(title)}", title, artist, durationSec)
+        coroutineScope {
+            val asked = track.title.trim()
+            val title = cleanTitle(track.title)
+            val artist = track.artist.substringBefore(",").trim()
+            val durationMs = track.durationMs
+            val durationSec = (durationMs / 1000).toInt()
+            fun <T> byHand(block: () -> T): T { bypass.set(true); try { return block() } finally { bypass.remove() } }
+            // Fetch Spotify lines concurrently with a tight cap so WebView latency cannot block manual picks.
+            val spotifyDeferred = if (sourceId in WORD_SOURCES) async {
+                runCatching { kotlinx.coroutines.withTimeoutOrNull(1_800L) { fromSpotify(track) } }.getOrNull()
+            } else null
+            val found = try {
+                when {
+                    sourceId == "spotify" -> fromSpotify(track)
+                    sourceId.startsWith("ext:") -> com.music.spotui.extensions.Extensions.lyricsFromExtension(
+                        sourceId.removePrefix("ext:"), track.trackId, track.title, track.artist, track.album, durationMs, track.coverUrl)
+                    sourceId == "amll" -> byHand { fromAmll(track.trackId) }
+                    sourceId == "betterlyrics" -> byHand { fromBetterLyrics(asked, title, artist, durationMs) }
+                    sourceId == "unison" -> byHand { fromUnison(asked, title, artist, track.album, durationMs) }
+                    sourceId == "lyricsplus" -> byHand { fromLyricsPlus(asked, title, artist, track.album, durationMs) }
+                    sourceId == "lrcred" -> byHand { fromLrcRed(asked, title, artist, durationMs) }
+                    sourceId == "simpmusic" -> byHand { fromSimpMusic(asked, title, artist, durationMs) }
+                    sourceId == "kugou" -> byHand { fromKugou(title, artist, durationMs) }
+                    sourceId == "lrclib" -> byHand {
+                        lrclibGet(title, artist, track.album, durationSec)
+                            ?: lrclibSearch("$LRCLIB/search?track_name=${enc(title)}&artist_name=${enc(artist)}", title, artist, durationSec)
+                            ?: lrclibSearch("$LRCLIB/search?track_name=${enc(title)}", title, artist, durationSec)
+                    }
+                    sourceId == "megalobiz" -> byHand { fromMegalobiz(title, artist, durationMs) }
+                    sourceId == "netease" -> byHand { fromNetEaseWords(title, artist, durationMs) ?: fromNetEase(title, artist, durationSec) }
+                    sourceId == "genius" -> byHand { fromGenius(title, artist) }
+                    else -> null
                 }
-                sourceId == "megalobiz" -> byHand { fromMegalobiz(title, artist, durationMs) }
-                sourceId == "netease" -> byHand { fromNetEaseWords(title, artist, durationMs) ?: fromNetEase(title, artist, durationSec) }
-                sourceId == "genius" -> byHand { fromGenius(title, artist) }
-                else -> null
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Log.d("LyricsApi", "$sourceId by hand: ${e.javaClass.simpleName}"); null }
-        val lyrics = found?.takeIf { !it.isEmpty } ?: return@withContext null
-        // Words from another recording follow Spotify's own timing when that can be checked, and keep its colours.
-        val chosen = if (lyrics.wordSynced && spotify != null) (alignTo(lyrics, spotify) ?: lyrics).copy(colors = spotify.colors) else lyrics
-        cache[track.key] = chosen
-        LyricsDisk.write(track.key, chosen)
-        Log.d("LyricsApi", "${track.title}: ${chosen.lines.size} lines from ${chosen.provider} (chosen: $sourceId)")
-        romanizeLater(track, chosen)
-        chosen
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Log.d("LyricsApi", "$sourceId by hand: ${e.javaClass.simpleName}"); null }
+            val lyrics = found?.takeIf { !it.isEmpty } ?: run { spotifyDeferred?.cancel(); return@coroutineScope null }
+            val spotify = spotifyDeferred?.await()
+            // Words from another recording follow Spotify's own timing when that can be checked, and keep its colours.
+            val chosen = if (lyrics.wordSynced && spotify != null) (alignTo(lyrics, spotify) ?: lyrics).copy(colors = spotify.colors) else lyrics
+            cache[track.key] = chosen
+            LyricsDisk.write(track.key, chosen)
+            Log.d("LyricsApi", "${track.title}: ${chosen.lines.size} lines from ${chosen.provider} (chosen: $sourceId)")
+            romanizeLater(track, chosen)
+            chosen
+        }
     }
 
     /**
@@ -545,7 +554,7 @@ object LyricsApi {
         val artist = track.artist.substringBefore(",").trim()
         val durationMs = track.durationMs
         val spotify = async { fromSpotify(track) }
-        val better = async { within(WORD_WAIT_MS) { asking("betterlyrics", track) { fromBetterLyrics(asked, artist, durationMs) } } }
+        val better = async { within(WORD_WAIT_MS) { asking("betterlyrics", track) { fromBetterLyrics(asked, title, artist, durationMs) } } }
         val unison = async { within(WORD_WAIT_MS) { asking("unison", track) { fromUnison(asked, title, artist, track.album, durationMs) } } }
         val plus = async { within(WORD_WAIT_MS) { asking("lyricsplus", track) { fromLyricsPlus(asked, title, artist, track.album, durationMs) } } }
         val red = async { within(WORD_WAIT_MS) { asking("lrcred", track) { fromLrcRed(asked, title, artist, durationMs) } } }
@@ -661,8 +670,9 @@ object LyricsApi {
 
     // ── 1. Spotify color-lyrics ──
     private suspend fun fromSpotify(track: Track): Lyrics? {
-        if (track.trackId.isBlank()) return null
-        val sp = runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.lyrics("spotify:track:${track.trackId}") }
+        val id = track.trackId.substringAfterLast(':')
+        if (id.isBlank()) return null
+        val sp = runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.lyrics("spotify:track:$id") }
             .onFailure { Log.d("LyricsApi", "spotify lyrics miss for ${track.trackId}: ${it.message}") }
             .getOrNull() ?: return null
         if (sp.lines.isEmpty()) return null
@@ -708,8 +718,9 @@ object LyricsApi {
 
     /** The song's TTML in the AMLL database, by its Spotify id ([folder] "spotify-lyrics") or its NetEase id ("ncm-lyrics"). */
     private fun fromAmll(id: String, folder: String = "spotify-lyrics"): Lyrics? {
-        if (id.isBlank() || !id.all { it.isLetterOrDigit() }) return null
-        val ttml = httpGet("$AMLL/$folder/$id.ttml", timeoutMs = 5000, provider = "amll") ?: return null
+        val rawId = id.substringAfterLast(':')
+        if (rawId.isBlank() || !rawId.all { it.isLetterOrDigit() }) return null
+        val ttml = httpGet("$AMLL/$folder/$rawId.ttml", timeoutMs = 5000, provider = "amll") ?: return null
         return parseTtml(ttml)?.copy(provider = "AMLL TTML DB")
     }
 
@@ -890,21 +901,25 @@ object LyricsApi {
     )
 
     private fun fromLyricsPlus(asked: String, title: String, artist: String, album: String, durationMs: Long): Lyrics? {
-        // Apple Music first (the source wanted most), then the index's own and the others, word-timed before line-timed.
-        val q = buildString {
-            append("title=").append(enc(asked)).append("&artist=").append(enc(artist))
-            if (album.isNotBlank()) append("&album=").append(enc(album))
-            append("&source=").append(LYRICS_PLUS_ORDER)
-            if (durationMs > 0) append("&duration=").append(durationMs / 1000)
+        fun tryTitle(queryTitle: String): Lyrics? {
+            if (queryTitle.isBlank()) return null
+            // Apple Music first (the source wanted most), then the index's own and the others, word-timed before line-timed.
+            val q = buildString {
+                append("title=").append(enc(queryTitle)).append("&artist=").append(enc(artist))
+                if (album.isNotBlank()) append("&album=").append(enc(album))
+                append("&source=").append(LYRICS_PLUS_ORDER)
+                if (durationMs > 0) append("&duration=").append(durationMs / 1000)
+            }
+            for (base in LYRICS_PLUS) {
+                val body = httpGet("$base/v2/lyrics/get?$q", timeoutMs = 5000, provider = base) ?: continue
+                val o = runCatching { JSONObject(body) }.getOrNull() ?: continue
+                val meta = o.optJSONObject("metadata")
+                if (meta != null && !sameSong(meta.optString("title"), meta.optString("artist"), parseClock(meta.optString("totalDuration")), title, artist, durationMs)) continue
+                return lyricsPlusLines(o) ?: continue
+            }
+            return null
         }
-        for (base in LYRICS_PLUS) {
-            val body = httpGet("$base/v2/lyrics/get?$q", timeoutMs = 5000, provider = base) ?: continue
-            val o = runCatching { JSONObject(body) }.getOrNull() ?: continue
-            val meta = o.optJSONObject("metadata")
-            if (meta != null && !sameSong(meta.optString("title"), meta.optString("artist"), parseClock(meta.optString("totalDuration")), title, artist, durationMs)) return null
-            return lyricsPlusLines(o) ?: continue
-        }
-        return null
+        return tryTitle(asked) ?: title.takeIf { it != asked }?.let(::tryTitle)
     }
 
     /**
@@ -962,24 +977,32 @@ object LyricsApi {
         return parseTtml(ttml, newParser)?.copy(provider = "BetterLyrics")
     }
 
-    private fun fromBetterLyrics(asked: String, artist: String, durationMs: Long): Lyrics? {
+    private fun fromBetterLyrics(asked: String, title: String, artist: String, durationMs: Long): Lyrics? {
         val dur = (durationMs / 1000).toInt()
-        val url = buildString {
-            append("https://lyrics-api.boidu.dev/getLyrics?s=").append(enc(asked))
-            if (artist.isNotBlank()) append("&a=").append(enc(artist))
-            if (dur > 0) append("&d=").append(dur)
+        fun ask(queryTitle: String): Lyrics? {
+            if (queryTitle.isBlank()) return null
+            val url = buildString {
+                append("https://lyrics-api.boidu.dev/getLyrics?s=").append(enc(queryTitle))
+                if (artist.isNotBlank()) append("&a=").append(enc(artist))
+                if (dur > 0) append("&d=").append(dur)
+            }
+            val body = httpGet(url, timeoutMs = 5000, provider = "betterlyrics") ?: return null
+            return parseBetterLyricsJson(body)
         }
-        val body = httpGet(url, timeoutMs = 5000, provider = "betterlyrics") ?: return null
-        return parseBetterLyricsJson(body)
+        return ask(asked) ?: title.takeIf { it != asked }?.let(::ask)
     }
 
     // ── Word by word: lrc.red (Apple Music TTML, found by ISRC) ──
     private fun fromLrcRed(asked: String, title: String, artist: String, durationMs: Long): Lyrics? {
-        val search = httpGet("https://lrc.red/search.json?q=${enc("$asked $artist")}", timeoutMs = 5000, provider = "lrcred") ?: return null
-        val hits = runCatching { JSONObject(search).optJSONArray("hits") }.getOrNull() ?: return null
-        val hit = (0 until hits.length()).mapNotNull { hits.optJSONObject(it) }.firstOrNull {
-            sameSong(it.optString("title"), it.optString("artist"), (it.optDouble("duration", 0.0) * 1000).toLong(), title, artist, durationMs)
-        } ?: return null
+        fun findHit(queryTitle: String): org.json.JSONObject? {
+            if (queryTitle.isBlank()) return null
+            val search = httpGet("https://lrc.red/search.json?q=${enc("$queryTitle $artist")}", timeoutMs = 5000, provider = "lrcred") ?: return null
+            val hits = runCatching { JSONObject(search).optJSONArray("hits") }.getOrNull() ?: return null
+            return (0 until hits.length()).mapNotNull { hits.optJSONObject(it) }.firstOrNull {
+                sameSong(it.optString("title"), it.optString("artist"), (it.optDouble("duration", 0.0) * 1000).toLong(), title, artist, durationMs)
+            }
+        }
+        val hit = findHit(asked) ?: title.takeIf { it != asked }?.let(::findHit) ?: return null
         val isrc = hit.optString("isrc").takeIf { it.isNotBlank() } ?: return null
         val ttml = httpGet("https://lrc.red/s/${enc(isrc)}.ttml", timeoutMs = 6000, provider = "lrcred") ?: return null
         return parseTtml(ttml)?.copy(provider = "Apple Music · lrc.red (BiniLyrics)")
@@ -1443,17 +1466,19 @@ object LyricsApi {
      * set aside is not asked at all, unless asked for by hand ([fetchFrom]).
      */
     private fun httpGet(spec: String, timeoutMs: Int = 5000, provider: String? = null): String? {
-        if (provider != null && bypass.get() != true) health.reason(provider)?.let {
+        val manual = bypass.get() == true
+        if (provider != null && !manual) health.reason(provider)?.let {
             Log.d("LyricsApi", "$provider set aside ($it)")
             health.skipped()
             return null
         }
+        val effTimeout = if (manual) maxOf(timeoutMs, 10_000) else timeoutMs
         return runCatching {
             com.music.spotui.data.DataSaver.check()
             val conn = (URL(spec).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
+                connectTimeout = effTimeout
+                readTimeout = effTimeout
                 setRequestProperty("User-Agent", UA)
                 setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
             }

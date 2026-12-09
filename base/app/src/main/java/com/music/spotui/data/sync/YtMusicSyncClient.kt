@@ -1,0 +1,342 @@
+package com.music.spotui.data.sync
+
+import android.content.Context
+import android.webkit.CookieManager
+import app.myspoti.host.android.HiddenPageHost
+import app.myspoti.host.android.MyspotiRuntime
+import app.myspoti.web.parseCookieHeader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.security.MessageDigest
+
+/**
+ * Lightweight YouTube Music Innertube client for Liked Music sync:
+ * reads the user's isolated WebView profile cookies ("ytmusic_sync"), walks VLLM Liked Music
+ * playlists, searches tracks (distinguishing ATV official audio from music videos / UGC),
+ * and calls `like/like`.
+ */
+object YtMusicSyncClient {
+    const val ORIGIN = "https://music.youtube.com"
+    const val SIGN_IN_URL = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true" +
+        "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
+    private const val PROFILE = "ytmusic_sync"
+    private const val CLIENT_VERSION = "1.20251103.01.00"
+    private const val CLIENT_NAME_NUMBER = "67"
+    private const val USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+    private val SESSION_URLS = listOf(
+        ORIGIN, "https://www.youtube.com", "https://youtube.com",
+        "https://accounts.google.com", "https://www.google.com", "https://google.com",
+    )
+    private val JSON_MEDIA = "application/json".toMediaType()
+    private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
+    private val LENGTH_PATTERN = Regex("""\d{1,2}(:\d{2}){1,2}""")
+
+    data class LikedTrack(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val durationMs: Long,
+    )
+
+    @Volatile private var pageHost: HiddenPageHost? = null
+
+    fun host(context: Context): HiddenPageHost = pageHost ?: synchronized(this) {
+        pageHost ?: HiddenPageHost(
+            context = context.applicationContext,
+            profile = PROFILE,
+            origin = ORIGIN,
+            sessionUrls = SESSION_URLS,
+            userAgent = USER_AGENT,
+        ).also { pageHost = it }
+    }
+
+    fun signInDone(url: String?): Boolean = url != null && (url == ORIGIN || url.startsWith("$ORIGIN/"))
+
+    fun signedIn(cookieHeader: String?): Boolean = sapisid(cookieHeader) != null
+
+    fun sapisid(cookieHeader: String?): String? {
+        val cookies = parseCookieHeader(cookieHeader)
+        return (cookies["SAPISID"] ?: cookies["__Secure-3PAPISID"])?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun cookies(context: Context): String? = withContext(Dispatchers.Main.immediate) {
+        runCatching { host(context).cookies().getCookie(ORIGIN) }.getOrNull()
+    }
+
+    suspend fun isSignedIn(context: Context): Boolean = signedIn(cookies(context))
+
+    suspend fun signOut(context: Context) = withContext(Dispatchers.Main.immediate) {
+        val h = host(context)
+        val cm: CookieManager = h.cookies()
+        runCatching {
+            val all = SESSION_URLS.flatMap { listOf(it, "$it/") }
+            all.forEach { url ->
+                cm.getCookie(url)?.split(';')?.forEach { part ->
+                    val name = part.substringBefore('=').trim()
+                    if (name.isNotEmpty()) cm.setCookie(url, "$name=; Max-Age=0; path=/")
+                }
+            }
+            cm.flush()
+        }
+    }
+
+    private fun authorization(sapisid: String, nowSeconds: Long = System.currentTimeMillis() / 1000): String {
+        val digest = MessageDigest.getInstance("SHA-1").digest("$nowSeconds $sapisid $ORIGIN".toByteArray())
+        return "SAPISIDHASH ${nowSeconds}_" + digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private suspend fun post(
+        context: Context,
+        endpoint: String,
+        bodyFill: JSONObject.() -> Unit,
+        query: Map<String, String> = emptyMap(),
+    ): JSONObject {
+        val cookie = cookies(context)
+        val sid = sapisid(cookie) ?: throw IllegalStateException("YouTube Music not signed in")
+        val payload = JSONObject().apply {
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", CLIENT_VERSION)
+                    put("hl", "en")
+                    put("gl", "US")
+                })
+            })
+            bodyFill()
+        }
+        val url = "$ORIGIN/youtubei/v1/$endpoint".toHttpUrl().newBuilder()
+            .addQueryParameter("prettyPrint", "false")
+            .apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .header("User-Agent", USER_AGENT)
+            .header("Origin", ORIGIN)
+            .header("X-Origin", ORIGIN)
+            .header("Referer", "$ORIGIN/")
+            .header("X-Goog-AuthUser", "0")
+            .header("X-YouTube-Client-Name", CLIENT_NAME_NUMBER)
+            .header("X-YouTube-Client-Version", CLIENT_VERSION)
+            .header("Cookie", cookie!!)
+            .header("Authorization", authorization(sid))
+            .build()
+        return withContext(Dispatchers.IO) {
+            MyspotiRuntime.apiHttp.newCall(req).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) throw IllegalStateException("YouTube Music auth expired (${resp.code})")
+                if (!resp.isSuccessful) throw IOException("ytmusic $endpoint HTTP ${resp.code}")
+                val raw = resp.body.string()
+                val json = JSONObject(raw)
+                if (json.has("error")) throw IOException("ytmusic $endpoint error")
+                json
+            }
+        }
+    }
+
+    /**
+     * Fetches the user's YouTube Music Liked Music tracks (`browseId = "VLLM"`).
+     * Returns `(tracks, isCompleteWalk)` so incomplete paginated walks never mark missing tracks as un-liked.
+     */
+    suspend fun likedTracks(context: Context, maxPages: Int = 35): Pair<List<LikedTrack>, Boolean> {
+        val seenIds = LinkedHashSet<String>()
+        val out = ArrayList<LikedTrack>()
+        val seenTokens = HashSet<String>()
+        var response = post(context, "browse", { put("browseId", "VLLM") })
+        var pages = 1
+        while (true) {
+            val (items, continuation) = parsePlaylistSlice(response)
+            for (t in items) {
+                if (VIDEO_ID.matches(t.id) && seenIds.add(t.id)) {
+                    out += t
+                }
+            }
+            if (continuation == null || !seenTokens.add(continuation) || pages >= maxPages) {
+                return out to (continuation == null)
+            }
+            response = post(
+                context,
+                "browse",
+                { put("continuation", continuation) },
+                query = mapOf("ctoken" to continuation, "continuation" to continuation, "type" to "next"),
+            )
+            pages++
+        }
+    }
+
+    /** Searches YouTube Music and parses song/video candidates for matching. */
+    suspend fun searchTracks(context: Context, query: String): List<LikedTrackMatcher.SyncTrackCandidate> {
+        val response = post(context, "search", { put("query", query) })
+        return parseSearchCandidates(response)
+    }
+
+    /** Marks a YouTube Music video/track ID as liked (`like/like`). */
+    suspend fun likeTrack(context: Context, videoId: String) {
+        require(VIDEO_ID.matches(videoId)) { "Invalid YTM videoId: $videoId" }
+        post(context, "like/like", {
+            put("target", JSONObject().apply { put("videoId", videoId) })
+        })
+    }
+
+    internal fun parsePlaylistSlice(root: JSONObject): Pair<List<LikedTrack>, String?> {
+        val shelves = deepObjects(root, "musicPlaylistShelfRenderer") + deepObjects(root, "musicPlaylistShelfContinuation")
+        val lists = if (shelves.isNotEmpty()) {
+            shelves.mapNotNull { it.optJSONArray("contents") }
+        } else {
+            deepObjects(root, "appendContinuationItemsAction")
+                .filterNot { action ->
+                    val target = action.optString("targetId").lowercase()
+                    "suggest" in target || "recommend" in target
+                }
+                .mapNotNull { it.optJSONArray("continuationItems") }
+        }
+        val tracks = ArrayList<LikedTrack>()
+        for (arr in lists) {
+            for (i in 0 until arr.length()) {
+                val renderer = arr.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
+                parseCandidate(renderer)?.let { c ->
+                    tracks += LikedTrack(c.id, c.title, c.artist, c.durationMs)
+                }
+            }
+        }
+        val next = shelves.firstNotNullOfOrNull { shelf ->
+            shelf.optJSONArray("continuations")?.let { cont ->
+                deepObjects(cont, "nextContinuationData").firstNotNullOfOrNull { c ->
+                    c.optString("continuation").takeIf { it.isNotBlank() }
+                }
+            }
+        } ?: lists.firstNotNullOfOrNull { arr ->
+            (0 until arr.length()).firstNotNullOfOrNull { idx ->
+                arr.optJSONObject(idx)?.optJSONObject("continuationItemRenderer")?.let { r ->
+                    deepObjects(r, "continuationCommand").firstNotNullOfOrNull { it.optString("token").takeIf { t -> t.isNotBlank() } }
+                        ?: deepObjects(r, "nextContinuationData").firstNotNullOfOrNull { it.optString("continuation").takeIf { t -> t.isNotBlank() } }
+                }
+            }
+        }
+        return tracks to next
+    }
+
+    internal fun parseSearchCandidates(root: JSONObject): List<LikedTrackMatcher.SyncTrackCandidate> {
+        val out = ArrayList<LikedTrackMatcher.SyncTrackCandidate>()
+        val seenIds = HashSet<String>()
+        val renderers = ArrayList<JSONObject>()
+        renderers += deepObjects(root, "musicResponsiveListItemRenderer")
+        for (r in renderers) {
+            val cand = parseCandidate(r) ?: continue
+            if (seenIds.add(cand.id)) out += cand
+        }
+        return out
+    }
+
+    internal fun parseCandidate(r: JSONObject): LikedTrackMatcher.SyncTrackCandidate? {
+        val flex = r.optJSONArray("flexColumns")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")
+            }
+        }.orEmpty()
+        val fixed = r.optJSONArray("fixedColumns")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.optJSONObject("musicResponsiveListItemFixedColumnRenderer")?.optJSONObject("text")
+            }
+        }.orEmpty()
+        val titleRuns = runs(flex.getOrNull(0))
+        val title = titleRuns.firstOrNull()?.optString("text")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val watch = titleRuns.firstOrNull()?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
+            ?: r.optJSONObject("overlay")?.let { deepObjects(it, "playNavigationEndpoint").firstOrNull()?.optJSONObject("watchEndpoint") }
+        val videoId = r.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.isNotBlank() }
+            ?: watch?.optString("videoId")?.takeIf { it.isNotBlank() }
+            ?: return null
+        if (!VIDEO_ID.matches(videoId)) return null
+
+        val videoType = watch?.optJSONObject("watchEndpointMusicSupportedConfigs")
+            ?.optJSONObject("watchEndpointMusicConfig")
+            ?.optString("musicVideoType")
+            .orEmpty()
+        if (videoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE") return null
+
+        val restRuns = flex.drop(1).flatMap(::runs)
+        val durationMs = (fixed.mapNotNull(::textOf) + restRuns.mapNotNull { it.optString("text") })
+            .firstNotNullOfOrNull(::lengthMs) ?: 0L
+
+        val artistNames = restRuns.mapNotNull { run ->
+            val browse = run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+            val pageType = browse?.optJSONObject("browseEndpointContextSupportedConfigs")
+                ?.optJSONObject("browseEndpointContextMusicConfig")
+                ?.optString("pageType")
+            if (pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL") {
+                run.optString("text").trim().takeIf { it.isNotEmpty() }
+            } else null
+        }.ifEmpty {
+            listOfNotNull(
+                restRuns.mapNotNull { it.optString("text").trim().takeIf { s -> s.isNotEmpty() && s != "•" } }
+                    .firstOrNull { s ->
+                        lengthMs(s) == null &&
+                            !s.equals("Song", ignoreCase = true) &&
+                            !s.equals("Video", ignoreCase = true) &&
+                            !s.equals("Album", ignoreCase = true)
+                    },
+            )
+        }
+        val artist = artistNames.joinToString(", ")
+
+        val isAtv = videoType == "MUSIC_VIDEO_TYPE_ATV"
+        val isOmv = videoType == "MUSIC_VIDEO_TYPE_OMV"
+        val isUgc = videoType == "MUSIC_VIDEO_TYPE_UGC"
+        val isTopic = artist.contains(" - Topic", ignoreCase = true)
+
+        return LikedTrackMatcher.SyncTrackCandidate(
+            id = videoId,
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+            isOfficialAudio = isAtv || isTopic,
+            isMusicVideo = isOmv,
+            isCoverOrVariant = isUgc,
+        )
+    }
+
+    private fun runs(o: JSONObject?): List<JSONObject> {
+        val arr = o?.optJSONArray("runs") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+    }
+
+    private fun textOf(o: JSONObject?): String? {
+        if (o == null) return null
+        val simple = o.optString("simpleText")
+        if (simple.isNotEmpty()) return simple
+        return runs(o).joinToString("") { it.optString("text") }.takeIf { it.isNotEmpty() }
+    }
+
+    private fun lengthMs(s: String?): Long? {
+        val t = s?.trim()?.takeIf { LENGTH_PATTERN.matches(it) } ?: return null
+        val parts = t.split(':').mapNotNull { it.toLongOrNull() }
+        if (parts.isEmpty()) return null
+        return parts.fold(0L) { acc, v -> acc * 60L + v } * 1000L
+    }
+
+    private fun deepObjects(node: Any?, key: String): List<JSONObject> {
+        val out = ArrayList<JSONObject>()
+        fun walk(x: Any?) {
+            when (x) {
+                is JSONObject -> {
+                    val keys = x.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = x.opt(k)
+                        if (k == key && v is JSONObject) out += v
+                        walk(v)
+                    }
+                }
+                is JSONArray -> for (i in 0 until x.length()) walk(x.opt(i))
+            }
+        }
+        walk(node)
+        return out
+    }
+}

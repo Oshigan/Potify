@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -321,11 +322,6 @@ private fun HomeHeaderRow(navController: NavController, facet: String, facets: L
                     }
                 }
             }
-        }
-        // Friend activity, out of the tab bar: at the end of the header, as Spotify has it.
-        IconButton(onClick = { navController.navigate(com.music.spotui.ui.navigation.Routes.Friends.route) }) {
-            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_friends_big), contentDescription = stringResource(R.string.friends_title),
-                tint = AppText, modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -785,14 +781,14 @@ private fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
     Column(
         horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
         modifier = Modifier.pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onClick() }
-            .width(150.dp)
-            .padding(6.dp)
-            ,
+            .width(156.dp)
+            .padding(6.dp),
     ) {
         Box {
             GlideImage(
                 modifier = Modifier
-                    .size(150.dp)
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
                     .clip(if (isArtist) CircleShape else RoundedCornerShape(8.dp)),
                 contentScale = ContentScale.Crop,
                 model = item.imageUrl,

@@ -1,0 +1,183 @@
+package com.music.spotui.data.preferences
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Local persistence for two-way Spotify <-> YouTube Music Liked Music sync.
+ * Keeps baseline snapshots, known library IDs for diffing, processed IDs (at-most-once sync),
+ * and permanently suppressed un-liked IDs so un-liked songs are never re-liked.
+ */
+object LikedSyncStore {
+    private const val PREFS = "liked_music_sync"
+    private const val KEY_STATE = "state_json"
+
+    data class Snapshot(
+        val enabled: Boolean = false,
+        val enabledAtMs: Long = 0L,
+        val baselineSpotifyIds: Set<String> = emptySet(),
+        val baselineYtmIds: Set<String> = emptySet(),
+        val knownSpotifyIds: Set<String> = emptySet(),
+        val knownYtmIds: Set<String> = emptySet(),
+        val processedSpotifyIds: Set<String> = emptySet(),
+        val processedYtmIds: Set<String> = emptySet(),
+        val unlikedSpotifyIds: Set<String> = emptySet(),
+        val unlikedYtmIds: Set<String> = emptySet(),
+        val spotifyToYtm: Map<String, String> = emptyMap(),
+        val ytmToSpotify: Map<String, String> = emptyMap(),
+    )
+
+    interface Backend {
+        fun read(): String?
+        fun write(value: String)
+    }
+
+    private class PrefsBackend(private val prefs: SharedPreferences) : Backend {
+        override fun read(): String? = prefs.getString(KEY_STATE, null)
+        override fun write(value: String) {
+            prefs.edit().putString(KEY_STATE, value).apply()
+        }
+    }
+
+    class Store(private val backend: Backend) {
+        private val lock = Any()
+        @Volatile private var cached: Snapshot = decode(backend.read())
+
+        val snapshot: Snapshot get() = cached
+
+        fun update(transform: (Snapshot) -> Snapshot): Snapshot = synchronized(lock) {
+            val next = transform(cached)
+            cached = next
+            backend.write(encode(next))
+            next
+        }
+
+        fun enableWithBaseline(
+            spotifyIds: Set<String>,
+            ytmIds: Set<String>,
+            enabledAtMs: Long,
+        ): Snapshot = update {
+            Snapshot(
+                enabled = true,
+                enabledAtMs = enabledAtMs,
+                baselineSpotifyIds = spotifyIds.toSet(),
+                baselineYtmIds = ytmIds.toSet(),
+                knownSpotifyIds = spotifyIds.toSet(),
+                knownYtmIds = ytmIds.toSet(),
+            )
+        }
+
+        fun disable(): Snapshot = update { Snapshot(enabled = false) }
+
+        fun recordSpotifyUnlike(spotifyId: String): Snapshot = update { s ->
+            if (!s.enabled || spotifyId.isBlank()) return@update s
+            val linkedYtm = s.spotifyToYtm[spotifyId]
+            s.copy(
+                knownSpotifyIds = s.knownSpotifyIds - spotifyId,
+                unlikedSpotifyIds = s.unlikedSpotifyIds + spotifyId,
+                unlikedYtmIds = if (linkedYtm != null) s.unlikedYtmIds + linkedYtm else s.unlikedYtmIds,
+            )
+        }
+
+        fun recordYtmUnlike(ytmId: String): Snapshot = update { s ->
+            if (!s.enabled || ytmId.isBlank()) return@update s
+            val linkedSpotify = s.ytmToSpotify[ytmId]
+            s.copy(
+                knownYtmIds = s.knownYtmIds - ytmId,
+                unlikedYtmIds = s.unlikedYtmIds + ytmId,
+                unlikedSpotifyIds = if (linkedSpotify != null) s.unlikedSpotifyIds + linkedSpotify else s.unlikedSpotifyIds,
+            )
+        }
+
+        fun markSpotifyProcessed(spotifyId: String, targetYtmId: String? = null): Snapshot = update { s ->
+            if (!s.enabled || spotifyId.isBlank()) return@update s
+            s.copy(
+                knownSpotifyIds = s.knownSpotifyIds + spotifyId,
+                processedSpotifyIds = s.processedSpotifyIds + spotifyId,
+                knownYtmIds = if (targetYtmId != null) s.knownYtmIds + targetYtmId else s.knownYtmIds,
+                processedYtmIds = if (targetYtmId != null) s.processedYtmIds + targetYtmId else s.processedYtmIds,
+                spotifyToYtm = if (targetYtmId != null) s.spotifyToYtm + (spotifyId to targetYtmId) else s.spotifyToYtm,
+                ytmToSpotify = if (targetYtmId != null) s.ytmToSpotify + (targetYtmId to spotifyId) else s.ytmToSpotify,
+            )
+        }
+
+        fun markYtmProcessed(ytmId: String, targetSpotifyId: String? = null): Snapshot = update { s ->
+            if (!s.enabled || ytmId.isBlank()) return@update s
+            s.copy(
+                knownYtmIds = s.knownYtmIds + ytmId,
+                processedYtmIds = s.processedYtmIds + ytmId,
+                knownSpotifyIds = if (targetSpotifyId != null) s.knownSpotifyIds + targetSpotifyId else s.knownSpotifyIds,
+                processedSpotifyIds = if (targetSpotifyId != null) s.processedSpotifyIds + targetSpotifyId else s.processedSpotifyIds,
+                ytmToSpotify = if (targetSpotifyId != null) s.ytmToSpotify + (ytmId to targetSpotifyId) else s.ytmToSpotify,
+                spotifyToYtm = if (targetSpotifyId != null) s.spotifyToYtm + (targetSpotifyId to ytmId) else s.spotifyToYtm,
+            )
+        }
+    }
+
+    @Volatile private var defaultStore: Store? = null
+
+    fun forContext(context: Context): Store = defaultStore ?: synchronized(this) {
+        defaultStore ?: Store(
+            PrefsBackend(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
+        ).also { defaultStore = it }
+    }
+
+    internal fun encode(s: Snapshot): String = JSONObject().apply {
+        put("enabled", s.enabled)
+        put("enabledAtMs", s.enabledAtMs)
+        put("baselineSpotify", JSONArray(s.baselineSpotifyIds.toList()))
+        put("baselineYtm", JSONArray(s.baselineYtmIds.toList()))
+        put("knownSpotify", JSONArray(s.knownSpotifyIds.toList()))
+        put("knownYtm", JSONArray(s.knownYtmIds.toList()))
+        put("processedSpotify", JSONArray(s.processedSpotifyIds.toList()))
+        put("processedYtm", JSONArray(s.processedYtmIds.toList()))
+        put("unlikedSpotify", JSONArray(s.unlikedSpotifyIds.toList()))
+        put("unlikedYtm", JSONArray(s.unlikedYtmIds.toList()))
+        put("spotifyToYtm", JSONObject(s.spotifyToYtm))
+        put("ytmToSpotify", JSONObject(s.ytmToSpotify))
+    }.toString()
+
+    internal fun decode(raw: String?): Snapshot {
+        if (raw.isNullOrBlank()) return Snapshot()
+        return runCatching {
+            val o = JSONObject(raw)
+            Snapshot(
+                enabled = o.optBoolean("enabled", false),
+                enabledAtMs = o.optLong("enabledAtMs", 0L),
+                baselineSpotifyIds = readSet(o.optJSONArray("baselineSpotify")),
+                baselineYtmIds = readSet(o.optJSONArray("baselineYtm")),
+                knownSpotifyIds = readSet(o.optJSONArray("knownSpotify")),
+                knownYtmIds = readSet(o.optJSONArray("knownYtm")),
+                processedSpotifyIds = readSet(o.optJSONArray("processedSpotify")),
+                processedYtmIds = readSet(o.optJSONArray("processedYtm")),
+                unlikedSpotifyIds = readSet(o.optJSONArray("unlikedSpotify")),
+                unlikedYtmIds = readSet(o.optJSONArray("unlikedYtm")),
+                spotifyToYtm = readMap(o.optJSONObject("spotifyToYtm")),
+                ytmToSpotify = readMap(o.optJSONObject("ytmToSpotify")),
+            )
+        }.getOrDefault(Snapshot())
+    }
+
+    private fun readSet(arr: JSONArray?): Set<String> {
+        if (arr == null) return emptySet()
+        return buildSet(arr.length()) {
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
+    }
+
+    private fun readMap(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, String>(obj.length())
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k)
+            if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+        }
+        return out
+    }
+}

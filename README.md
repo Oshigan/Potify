@@ -28,7 +28,7 @@ Download releases from [GitHub Releases](https://github.com/amorish/Potify/relea
 Potify has no download source of its own. Install a **download-source extension** (Settings, Extensions) and you can download a song, an album, a playlist, or all your Liked Songs, and listen with no connection. The extension decides where the files come from and in which formats (FLAC, M4A, or MP3); Potify keeps them encrypted on your phone (or exports visible copies to `Download/Potify`), refuses files that do not match the song's duration, and keeps downloaded playlists in sync with Spotify.
 
 ### ✨ Built around Classic UI & Spotify
-Your Home, Search, Library, playlists, podcasts, Spotify Connect, and Android Auto, plus **word-by-word lyrics**, **Apple Animated Artwork**, and **song meanings from Genius** — focused on Classic UI without the Immersive UI shell or YouTube Music integration.
+Your Home, Search, Library, playlists, podcasts, Spotify Connect, and Android Auto, plus **word-by-word lyrics**, **Apple Animated Artwork**, **song meanings from Genius**, and optional **future-only two-way Liked Music sync** with YouTube Music — focused on Classic UI without the Immersive UI shell or YouTube Music playback UI.
 
 ## What is it?
 
@@ -45,7 +45,7 @@ Check for updates directly inside **Settings → About**, or track `https://gith
 ## What you get
 
 **Listening & Navigation**
-- Spotify-style **Home**, **Search**, and **Your Library** with a slide-out **profile sidebar drawer** (`Listening stats`, `Recents`, `Your Updates`, `Settings and privacy`, and `Listen Together`), account avatar initials before image load, artist-header shelves (`More like {artist}`), and tinted spotlight playlist cards with preview, save, and play actions.
+- Spotify-style **Home**, **Search**, and **Your Library** with a slide-out **profile sidebar drawer** (`Listening stats`, `Recents`, `Your Updates`, `Friends Activity`, `Settings and privacy`, and `Listen Together`), account avatar initials before image load, artist-header shelves (`More like {artist}`), and tinted spotlight playlist cards with preview, save, and play actions.
 - Shuffle (Spotify's or Potify's fair shuffle), Smart Shuffle, draggable queue, repeat (all, song, once), crossfade, sleep timer, and responsive play/pause coalescing.
 - For extension, downloaded, and device songs: 10-band **equalizer** with presets, playback speed, skip silence, and **Stats for nerds** (codec, sample rate, bit depth, bitrate, output).
 - Podcasts and audiobooks with speed control and ±15 s skips.
@@ -58,6 +58,7 @@ Check for updates directly inside **Settings → About**, or track `https://gith
 
 **Your playlists & Offline**
 - Create, edit (name, description, cover), sort, toggle public/private/collaborative playlists, find playlists quickly with search + scroll pagination in **Add to Playlist**, and **Add songs** from Spotify search.
+- Optional **future-only two-way Liked Music sync (Spotify & YouTube Music)** in Library Settings (baseline snapshot on enable, tag-stripped `±10 s` official-audio matching, and permanent unlike suppression).
 - Share any item as a scannable **Spotify Code** or link.
 - Private encrypted downloads or visible files in `Download/Potify` (backwards-compatible with `Download/Revera`, `Download/Orpheon`, and `Music/Orpheon`), plus local device audio files.
 

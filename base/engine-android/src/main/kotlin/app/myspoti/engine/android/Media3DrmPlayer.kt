@@ -142,6 +142,7 @@ class Media3DrmPlayer(
     // Metrics, read from the engine's thread.
     @Volatile private var initialBufferingMs = 0L
     @Volatile private var stallStartMs = 0L
+    @Volatile private var switching = false
     @Volatile private var stalls = 0
     @Volatile private var stalledMs = 0L
     @Volatile private var maxStalledMs = 0L
@@ -255,6 +256,7 @@ class Media3DrmPlayer(
             items.keys.retainAll(setOf(item.uri.toString()) + preloads.keys.mapNotNull { id -> items.values.firstOrNull { it.media.fileId == id }?.uri?.toString() })
             current = item
             currentUri = item.uri.toString()
+            switching = false
             loadedSent = false; endedSent = false; status = null; seekPending = false
             initialBufferingMs = 0; stallStartMs = 0; stalls = 0; stalledMs = 0; maxStalledMs = 0; seekStartMs = 0; seekRebufferingMs = 0
             loadAtMs = System.currentTimeMillis()
@@ -297,14 +299,28 @@ class Media3DrmPlayer(
     private fun releaseOnPlayback(s: DrmSession) { Handler(exo.playbackLooper).post { s.release(null) } }
 
     override fun pause() = onPlayer {
+        switching = false
         wantsPlay = false
         // Already paused (by itself, or before the engine's command came back): confirm it.
         if (!exo.playWhenReady) { status = Status.PAUSED; emit(PlayerEvent.Paused(position())) } else exo.pause()
     }
 
     override fun resume() = onPlayer {
+        switching = false
         wantsPlay = true
+        exo.volume = if (muted) 0f else volume
         if (exo.isPlaying) { status = Status.PLAYING; emit(PlayerEvent.Playing(position())) } else exo.play()
+    }
+
+    override fun suspendForSwitch() {
+        switching = true
+        handler.post {
+            if (released || !::exo.isInitialized) return@post
+            wantsPlay = false
+            exo.volume = 0f
+            if (exo.playWhenReady) exo.pause()
+            evaluate()
+        }
     }
 
     override fun seekTo(positionMs: Long) = onPlayer {
@@ -414,6 +430,7 @@ class Media3DrmPlayer(
     private fun evaluate() {
         if (current == null || exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) return
         val s = when {
+            switching -> Status.BUFFERING
             exo.isPlaying -> Status.PLAYING
             !exo.playWhenReady || exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE -> Status.PAUSED
             else -> Status.BUFFERING

@@ -25,6 +25,7 @@ internal object SettingsSearch {
         SettingsEntry(R.string.pass_send, R.string.pass_send_detail, "6"),
         SettingsEntry(R.string.pass_receive, R.string.pass_receive_detail, "6"),
         SettingsEntry(R.string.live_radio_settings_title, R.string.live_radio_settings_detail, "7"),
+        SettingsEntry(R.string.settings_liked_sync_title, R.string.settings_liked_sync_detail, "7"),
         SettingsEntry(R.string.settings_local_files_shown, R.string.settings_local_files_shown_detail, "7"),
         SettingsEntry(R.string.hidden_songs_title, R.string.hidden_songs_detail, "7"),
         SettingsEntry(R.string.settings_section_library, 0, "7"),

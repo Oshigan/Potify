@@ -13,6 +13,8 @@ import com.music.spotui.ui.components.pressable
 import com.music.spotui.ui.components.launchVoiceSearch
 import androidx.compose.ui.res.stringResource
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -403,13 +405,33 @@ sealed class SearchRow {
 /** The search filter chips (official labels). Podcasts shows shows + episodes. */
 @Composable
 private fun SearchStatus(query: String, loading: Boolean, failed: Boolean, onRetry: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(24.dp, 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        when {
-            loading -> com.music.spotui.ui.components.SkeletonList(count = 7, modifier = Modifier.padding(top = 0.dp))
-            failed -> com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.search_failed), Modifier.padding(0.dp), onRetry)
-            else -> Text(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, query.trim()),
-                color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    val mode = when {
+        loading -> 0
+        failed -> 1
+        else -> 2
+    }
+    Crossfade(
+        targetState = mode,
+        animationSpec = tween(220),
+        label = "search_status",
+    ) { state ->
+        when (state) {
+            0 -> com.music.spotui.ui.components.SkeletonList(
+                count = 7,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            1 -> Column(Modifier.fillMaxWidth().padding(24.dp, 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.search_failed), Modifier.padding(0.dp), onRetry)
+            }
+            else -> Column(Modifier.fillMaxWidth().padding(24.dp, 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    stringResource(R.string.assisted_curation_search_empty_view_no_result_title, query.trim()),
+                    color = AppText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -729,8 +751,13 @@ private data class BrowseTile(val key: String, val title: String, val color: Col
 fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
     val newReleases = stringResource(R.string.browse_new_releases)
     // Spotify's real categories (the Web Player's "Browse all"), New releases first.
-    val tiles by androidx.compose.runtime.produceState(initialValue = emptyList<BrowseTile>()) {
-        val categories = runCatching { app.myspoti.host.android.MyspotiRuntime.api.home.categories() }.getOrDefault(emptyList())
+    val tiles by androidx.compose.runtime.produceState<List<BrowseTile>?>(initialValue = null, newReleases) {
+        var categories = emptyList<app.myspoti.api.Category>()
+        for (attempt in 0 until 3) {
+            categories = runCatching { app.myspoti.host.android.MyspotiRuntime.api.home.categories() }.getOrDefault(emptyList())
+            if (categories.isNotEmpty()) break
+            if (attempt < 2) kotlinx.coroutines.delay(if (attempt == 0) 800L else 1500L)
+        }
         value = listOf(BrowseTile(NEW_RELEASES_GENRE, newReleases, Color(0xFFE8115B), "")) +
             categories.filter { com.music.spotui.data.api.Features.PODCASTS || !it.title.contains("odcast", ignoreCase = true) }.map { c ->
                 val color = runCatching { Color(android.graphics.Color.parseColor(c.color ?: "#333333")) }.getOrDefault(tone(0xFF333333))
@@ -748,23 +775,34 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
         // Wide windows: more tiles per row (two on phones), counted in the list's own width
         // (capped on wide windows), not the window's.
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cols = com.music.spotui.ui.components.WindowSize.columnsIn(maxWidth, 2, 220.dp)
-        Column(Modifier.fillMaxWidth()) {
-        tiles.chunked(cols).forEach { rowItems ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp, 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                rowItems.forEach { t ->
-                    BrowseCategoryTile(t.title, t.color, t.image, Modifier.weight(1f)) { onCategoryClick(t.key, t.title) }
+            val cols = com.music.spotui.ui.components.WindowSize.columnsIn(maxWidth, 2, 220.dp)
+            Crossfade(
+                targetState = tiles,
+                animationSpec = tween(220),
+                label = "browse_all_grid",
+            ) { currentTiles ->
+                if (currentTiles == null) {
+                    com.music.spotui.ui.components.SkeletonBrowseGrid(cols = cols, rows = 5)
+                } else {
+                    Column(Modifier.fillMaxWidth()) {
+                        val effectiveCols = if (currentTiles.size == 1) 1 else cols
+                        currentTiles.chunked(effectiveCols).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(8.dp, 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                rowItems.forEach { t ->
+                                    BrowseCategoryTile(t.title, t.color, t.image, Modifier.weight(1f)) { onCategoryClick(t.key, t.title) }
+                                }
+                                // Keep the tiles' width on a last row that is not full.
+                                repeat(effectiveCols - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
                 }
-                // Keep the tiles' width on a last row that is not full.
-                repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
             }
-        }
-        }
         }
     }
 }

@@ -206,9 +206,14 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
     override val current: kotlinx.coroutines.flow.StateFlow<NativeEngine?> = _current
     private val playSerial = java.util.concurrent.atomic.AtomicInteger(0)
 
+    fun suspendForSwitch() {
+        engine?.suspendForSwitch()
+    }
+
     override suspend fun play(contextUri: String, trackUri: String?, index: Int?, positionMs: Long?, order: List<String>?, shuffle: Boolean?) {
         val serial = playSerial.incrementAndGet()
         queuedSteps.set(0)
+        engine?.suspendForSwitch()
         val e = runCatching { ready() }.getOrElse { setAside("it did not start (${it.message})"); throw it }
         if (serial != playSerial.get()) return
         foreground()
@@ -265,6 +270,7 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
 
     private val queuedSteps = java.util.concurrent.atomic.AtomicInteger(0)
     private val lastNextTap = java.util.concurrent.atomic.AtomicLong(0)
+    private val lastDispatchedAt = java.util.concurrent.atomic.AtomicLong(0)
     // A burst on the phone can include a >220 ms gap even during continuous tapping.
     private const val NEXT_QUIET_MS = 320L
     private const val NEXT_BATCH_MAX_MS = 2_000L
@@ -276,20 +282,26 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
     }
 
     private suspend fun collectSteps(): Int {
-        val deadline = android.os.SystemClock.elapsedRealtime() + NEXT_BATCH_MAX_MS
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        // Dispatch an isolated first tap immediately; only hold to coalesce rapid follow-up taps.
+        if (queuedSteps.get() == 1 && startedAt - lastDispatchedAt.get() >= NEXT_QUIET_MS) {
+            return queuedSteps.getAndSet(0).also { lastDispatchedAt.set(startedAt) }
+        }
+        val deadline = startedAt + NEXT_BATCH_MAX_MS
         while (queuedSteps.get() > 0) {
             val now = android.os.SystemClock.elapsedRealtime()
             val wait = minOf(lastNextTap.get() + NEXT_QUIET_MS, deadline) - now
             if (wait <= 0) break
             kotlinx.coroutines.delay(wait)
         }
-        return queuedSteps.getAndSet(0)
+        return queuedSteps.getAndSet(0).also { if (it != 0) lastDispatchedAt.set(android.os.SystemClock.elapsedRealtime()) }
     }
     private val drainingSteps = java.util.concurrent.atomic.AtomicBoolean(false)
     internal val skipInFlight: Boolean get() = drainingSteps.get() || queuedSteps.get() != 0
 
     fun skipNextQueued() {
         lastNextTap.set(android.os.SystemClock.elapsedRealtime())
+        engine?.suspendForSwitch()
         queuedSteps.incrementAndGet()
         commandAtMs = System.currentTimeMillis()
         drainSteps()
@@ -301,6 +313,7 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
             queuedSteps.decrementAndGet()
             return
         }
+        engine?.suspendForSwitch()
         queuedSteps.decrementAndGet()
         commandAtMs = System.currentTimeMillis()
         drainSteps()

@@ -53,6 +53,11 @@ fun App() {
     UpdatePrompt()
     // The playlists at the top of the library, fetched ahead on Wi-Fi (see PagePrefetch).
     LaunchedEffect(Unit) { com.music.spotui.data.api.PagePrefetch.start() }
+    val syncCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    LaunchedEffect(Unit) { com.music.spotui.data.sync.LikedMusicSync.start(syncCtx) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) {
+        com.music.spotui.data.sync.LikedMusicSync.scheduleSync(force = false)
+    }
 
     // A collaborative-playlist invitation was opened (see InviteLinks): its playlist page offers "Join".
     val invite by com.music.spotui.data.api.InviteLinks.pending.collectAsState()

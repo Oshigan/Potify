@@ -24,6 +24,7 @@ data class EditablePlaylist(
 object EditablePlaylists {
     /** Ids of the playlists this account can change, read at most every [IDS_TTL_MS]. */
     @Volatile private var ids: Set<String>? = null
+    @Volatile private var counts: Map<String, Int> = emptyMap()
     @Volatile private var idsAt = 0L
     private const val IDS_TTL_MS = 5 * 60_000L
 
@@ -53,7 +54,13 @@ object EditablePlaylists {
      * that showed the last list at once).
      */
     private fun kept(key: String): List<EditablePlaylist>? =
-        shown[key] ?: prefs().getString(key, null)?.let(::decodeList)?.also { shown[key] = it }
+        (shown[key] ?: prefs().getString(key, null)?.let(::decodeList)?.also { shown[key] = it })
+            ?.let { list ->
+                val map = counts
+                if (map.isEmpty()) list else list.map { p ->
+                    if (!p.isFolder && p.trackCount == 0) p.copy(trackCount = map[p.id] ?: 0) else p
+                }
+            }
 
     private fun keep(key: String, list: List<EditablePlaylist>) {
         if (shown.put(key, list) != list) prefs().edit().putString(key, encodeList(list)).apply()
@@ -93,13 +100,17 @@ object EditablePlaylists {
     suspend fun ids(): Set<String> {
         val now = System.currentTimeMillis()
         ids?.takeIf { now - idsAt < IDS_TTL_MS }?.let { return it }
-        return runCatching { load().mapTo(HashSet()) { it.id } }.getOrNull()?.also { ids = it; idsAt = now } ?: ids.orEmpty()
+        return runCatching { load() }.getOrNull()?.let { loaded ->
+            loaded.mapTo(HashSet()) { it.id }.also { ids = it; idsAt = now }
+        } ?: ids.orEmpty()
     }
 
     /** The user's own and collaborative playlists, in library order, folders flattened. */
     suspend fun load(): List<EditablePlaylist> =
         runCatching { MyspotiRuntime.api.playlists.editable() }.getOrDefault(emptyList()).map {
             EditablePlaylist(it.uri.substringAfterLast(':'), it.name, it.trackCount, it.images.best(160)?.url)
+        }.also { list ->
+            if (list.isNotEmpty()) counts = list.associate { it.id to it.trackCount }
         }
 
     /**
@@ -143,7 +154,7 @@ object EditablePlaylists {
                             collected += EditablePlaylist(
                                 id = id,
                                 name = item.name,
-                                trackCount = item.count ?: 0,
+                                trackCount = item.count?.takeIf { it > 0 } ?: counts[id] ?: 0,
                                 imageUrl = item.images.best(160)?.url,
                             )
                         }

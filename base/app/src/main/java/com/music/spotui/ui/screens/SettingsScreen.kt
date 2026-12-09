@@ -317,6 +317,70 @@ fun SettingsScreen(navController: NavController) {
                 checked = com.music.spotui.radio.RadioFeaturePref.on,
                 onChecked = { com.music.spotui.radio.RadioFeaturePref.set(ctx, it) },
             )
+            val syncEnabled by com.music.spotui.data.sync.LikedMusicSync.enabled.collectAsStateWithLifecycle()
+            val syncBusy by com.music.spotui.data.sync.LikedMusicSync.busy.collectAsStateWithLifecycle()
+            val syncScope = androidx.compose.runtime.rememberCoroutineScope()
+            var ytmSignedIn by remember { mutableStateOf(false) }
+            androidx.compose.runtime.LaunchedEffect(tab, syncEnabled) {
+                ytmSignedIn = com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
+            }
+            val ytmLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+            ) { res ->
+                syncScope.launch {
+                    val signed = res.resultCode == android.app.Activity.RESULT_OK &&
+                        com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
+                    ytmSignedIn = signed
+                    if (signed) {
+                        val baseline = com.music.spotui.data.sync.LikedMusicSync.enableWithBaseline(ctx)
+                        if (baseline.isFailure) {
+                            android.widget.Toast.makeText(ctx, R.string.settings_liked_sync_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            OptionRow(
+                label = stringResource(R.string.settings_liked_sync_title),
+                detail = stringResource(
+                    when {
+                        syncBusy -> R.string.settings_liked_sync_busy
+                        syncEnabled && !ytmSignedIn -> R.string.settings_liked_sync_reconnect
+                        else -> R.string.settings_liked_sync_detail
+                    }
+                ),
+                checked = syncEnabled,
+                onChecked = { want ->
+                    if (syncBusy) return@OptionRow
+                    if (!want) {
+                        com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
+                    } else {
+                        syncScope.launch {
+                            val signed = com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
+                            ytmSignedIn = signed
+                            if (!signed) {
+                                ytmLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(ctx))
+                            } else {
+                                val baseline = com.music.spotui.data.sync.LikedMusicSync.enableWithBaseline(ctx)
+                                if (baseline.isFailure) {
+                                    android.widget.Toast.makeText(ctx, R.string.settings_liked_sync_failed, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+            if (ytmSignedIn) Column(
+                Modifier.fillMaxWidth().clickable {
+                    syncScope.launch {
+                        com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
+                        com.music.spotui.data.sync.YtMusicSyncClient.signOut(ctx)
+                        ytmSignedIn = false
+                    }
+                }.padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                Text(stringResource(R.string.settings_liked_sync_ytm_sign_out), color = AppText, fontSize = 15.sp)
+                Text(stringResource(R.string.settings_liked_sync_ytm_connected), color = AppMuted, fontSize = 12.sp)
+            }
             // Songs marked "Not interested": skipped by lists, listed here to be shown again.
             Column(
                 Modifier.fillMaxWidth().clickable { navController.navigate(com.music.spotui.ui.navigation.Routes.HiddenSongs.route) }
@@ -342,6 +406,7 @@ fun SettingsScreen(navController: NavController) {
                     com.music.spotui.data.preferences.setLyricsWordSync(ctx, it)
                     com.music.spotui.data.api.LyricsApi.wordSync = it
                     com.music.spotui.data.api.LyricsApi.forgetAll()
+                    com.music.spotui.data.api.LyricsApi.bumpSources()
                 },
             )
             // NetEase and Genius after Spotify and LRCLIB (also in the lyrics' own menu).
@@ -356,6 +421,7 @@ fun SettingsScreen(navController: NavController) {
                     com.music.spotui.data.api.LyricsApi.extraSources = it
                     com.music.spotui.data.api.LyricsApi.extraSourcesOff = !it
                     com.music.spotui.data.api.LyricsApi.forgetAll()
+                    com.music.spotui.data.api.LyricsApi.bumpSources()
                 },
             )
             // Genius: the meaning of songs and the notes on their lines, and its lyrics as a last resort.
@@ -363,7 +429,11 @@ fun SettingsScreen(navController: NavController) {
                 label = stringResource(R.string.settings_genius_title),
                 detail = stringResource(R.string.settings_genius_detail),
                 checked = com.music.spotui.data.preferences.GeniusPref.on,
-                onChecked = { com.music.spotui.data.preferences.GeniusPref.set(ctx, it) },
+                onChecked = {
+                    com.music.spotui.data.preferences.GeniusPref.set(ctx, it)
+                    com.music.spotui.data.api.LyricsApi.forgetAll()
+                    com.music.spotui.data.api.LyricsApi.bumpSources()
+                },
             )
             OptionRow(
                 label = stringResource(R.string.settings_lyrics_keep_awake_title),

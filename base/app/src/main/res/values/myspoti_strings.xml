@@ -60,6 +60,7 @@
     <string name="lyrics_source_words">Word by word</string>
     <string name="lyrics_source_aside">Not answering for now</string>
     <string name="lyrics_source_nothing">%1$s has no lyrics for this song</string>
+    <string name="lyrics_translation_same_language">Lyrics are already in the selected language</string>
     <string name="lyrics_fullscreen">Open lyrics full screen</string>
     <string name="browse_all">Browse all</string>
     <string name="home_error">Couldn\'t load Home.\nCheck your connection and try again.</string>
@@ -71,6 +72,13 @@
     <string name="grid_view">Show as grid</string>
     <string name="library_error">Couldn\'t load your Library</string>
     <string name="library_empty">Your Library is empty</string>
+    <string name="settings_liked_sync_title">Sync Liked Music (Spotify &amp; YouTube Music)</string>
+    <string name="settings_liked_sync_detail">Only songs liked after enabling will sync between platforms.</string>
+    <string name="settings_liked_sync_busy">Saving baseline snapshot… Only songs liked after enabling will sync.</string>
+    <string name="settings_liked_sync_reconnect">YouTube Music sign-in required. Tap to connect; only songs liked after enabling will sync.</string>
+    <string name="settings_liked_sync_failed">Couldn\'t connect both libraries right now. Check your connection and try again.</string>
+    <string name="settings_liked_sync_ytm_sign_out">Disconnect YouTube Music</string>
+    <string name="settings_liked_sync_ytm_connected">YouTube Music connected · Tap to disconnect</string>
     <string name="background_playback_title">Background playback</string>
     <string name="background_playback_on">Battery optimization is off: music and Spotify Connect keep going with the screen off.</string>
     <string name="background_playback_off">Turn off battery optimization so Android does not pause the app in the background.</string>
