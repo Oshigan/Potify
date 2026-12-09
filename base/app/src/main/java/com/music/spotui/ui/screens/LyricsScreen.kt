@@ -361,11 +361,6 @@ private fun LyricLineText(
         else -> shownPalette.highlight
     }
     val color by animateColorAsState(target, tween(240), label = "lyricColor")
-    val amScale by animateFloatAsState(
-        targetValue = if (!amStyle || state == 2 || state == 0 || unblur) 1.02f else 0.94f,
-        animationSpec = if (reduce) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.75f, stiffness = 360f),
-        label = "amScale",
-    )
     val amBlur by animateDpAsState(
         targetValue = if (!amStyle || reduce || state == 2 || state == 0 || unblur) 0.dp else (lineDistance.coerceIn(1, 3) * 0.85f).dp,
         animationSpec = tween(260),
@@ -410,15 +405,10 @@ private fun LyricLineText(
         }
     }
     val words = line.words
-    val amModifier = if (amStyle && state != 2) {
-        val pivotX = if (align == TextAlign.End) 1f else 0f
-        lineModifier
-            .graphicsLayer {
-                scaleX = amScale
-                scaleY = amScale
-                transformOrigin = TransformOrigin(pivotX, 0.5f)
-            }
-            .then(if (amBlur > 0.dp) Modifier.blur(amBlur) else Modifier)
+    // Keep font scale and inner glow room uniform across every line in AM mode so adjacent lines never
+    // shrink, swell, or wrap-shift when the active line advances.
+    val amModifier = if (amStyle && state != 2 && amBlur > 0.dp) {
+        lineModifier.blur(amBlur)
     } else lineModifier
     Column(amModifier) {
         if (amStyle && words != null && swept.isWordSynced && amClock != null && state != 2) {
@@ -436,7 +426,7 @@ private fun LyricLineText(
                 style = lineTextStyle,
                 dimAlpha = if (state == 0) 0.44f else 0.36f,
                 glowAlpha = if (state == 0) com.music.spotui.ui.look.GLOW_ALPHA else 0f,
-                glowRoom = if (state == 0) com.music.spotui.ui.look.GLOW_ROOM else 0.dp,
+                glowRoom = com.music.spotui.ui.look.GLOW_ROOM,
                 feather = true,
                 rise = true,
                 alignEnd = align == TextAlign.End,
@@ -498,7 +488,9 @@ private fun LyricLineText(
                 fontWeight = FontWeight.Bold,
                 textAlign = align,
                 onTextLayout = { layout = it },
-                modifier = Modifier.fillMaxWidth().then(underline),
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (amStyle && state != 2) Modifier.padding(com.music.spotui.ui.look.GLOW_ROOM) else Modifier)
+                    .then(underline),
             )
         }
         // Under the line, smaller and dimmer: its backing vocals, the romanization, the translation.
@@ -732,8 +724,8 @@ fun LyricsScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(24.dp, 8.dp, 24.dp, 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (amStyle) 18.dp else 14.dp),
+                        contentPadding = PaddingValues(if (amStyle) 14.dp else 24.dp, 8.dp, if (amStyle) 14.dp else 24.dp, 48.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (amStyle) 4.dp else 14.dp),
                     ) {
                         if (notes.isNotEmpty() && !hintSeen) item(key = "genius-hint") {
                             Text(

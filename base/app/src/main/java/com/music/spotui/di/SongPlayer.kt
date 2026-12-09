@@ -3137,8 +3137,17 @@ object SongPlayer {
         if (trackId.isBlank()) return
         val uri = SPOTIFY_TRACK_PREFIX + trackId
         main.post {
-            library[uri] = true
-            savedAt[uri] = SystemClock.elapsedRealtime()
+            onLibraryItem(uri, true)
+            likedChanges.value++
+        }
+    }
+
+    /** Updates local library cache when a track was unliked remotely by sync, without re-triggering likedTaps. */
+    fun markExternallyRemoved(trackId: String) {
+        if (trackId.isBlank()) return
+        val uri = SPOTIFY_TRACK_PREFIX + trackId
+        main.post {
+            onLibraryItem(uri, false)
             likedChanges.value++
         }
     }
@@ -3312,25 +3321,20 @@ object SongPlayer {
     @Volatile private var lastAutoPullAt = 0L
 
     private suspend fun takeBackPlayback() {
-        // The device list as Spotify has it now: the one kept here is only refreshed on a song
-        // change, and after a cold start it does not know a device that took playback before.
-        // But this used to run on EVERY tap, i.e. a server round trip before the song was even
-        // asked for: measured 963 ms from tap to sound against 554 ms for a skip, which takes the
-        // same playback path without this call. The list is read again only once the entry is
-        // older than [DEVICES_FRESH_MS] — a takeover within those seconds is still caught by the
-        // play check (the page does not move, the play is sent again) and by the next read.
-        // Measured (15/10 run): this refresh answers from the page's cache in 8-36 ms, so it is not
-        // what makes a tap slower than a skip (963 vs 554 ms then) — keeping it unconditional keeps
-        // "a device that took playback is pulled back at once" (beta.7 behaviour). The timing stays
-        // in the log because the day it becomes slow, that line says so.
-        devicesFreshUntil = 0L
+        val nowMs = SystemClock.elapsedRealtime()
+        // When NativeAudio is active on this phone and Connect was checked very recently, skip redundant device refreshes.
+        if (NativeAudio.on && _activeDevice.value == null && nowMs < devicesFreshUntil) return
         val started = System.currentTimeMillis()
         kotlinx.coroutines.withTimeoutOrNull(DEVICES_WAIT_MS) { runCatching { api.devices.refresh() } }
         Log.i(TAG, "device list read in ${System.currentTimeMillis() - started} ms")
         val active = api.devices.devices.value.firstOrNull { it.active }
         _activeDevice.value = active?.takeIf { !it.local }?.let { ConnectDevice(it.id, it.name, it.type, false, true) }
         MyspotiRuntime.spotify.player.remoteControl = _activeDevice.value != null
-        val remote = _activeDevice.value ?: return
+        val remote = _activeDevice.value ?: run {
+            devicesFreshUntil = SystemClock.elapsedRealtime() + DEVICES_FRESH_MS
+            return
+        }
+        devicesFreshUntil = 0L
         if (remote.id == chosenRemote) return
         // A Jam joined here: the music plays on the host's device and the commands go to it (Connect,
         // to the session's device): pulling it back took the host's playback away and broke the Jam.

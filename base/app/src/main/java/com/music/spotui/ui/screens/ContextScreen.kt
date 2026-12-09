@@ -776,7 +776,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     }
     var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
     var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-    var filterBarOpen by remember(p.uri) { mutableStateOf(true) }
+    var filterBarOpen by remember(p.uri) { mutableStateOf(false) }
     val genreState = com.music.spotui.ui.components.rememberLikedGenres(if (p.type == "liked") all else emptyList())
     val availableGenres = remember(all, genreState.byArtist) {
         if (p.type == "liked") com.music.spotui.ui.components.availableLikedGenres(all, genreState) else emptyList()

@@ -50,6 +50,8 @@ class MyspotiApplication : Application() {
         prefetch()
         // New releases of the artists followed, said in a notification (a setting).
         com.music.spotui.data.NewReleaseNotifier.start(this)
+        // Future-only two-way Spotify <-> YouTube Music Liked Music sync (foreground + background worker).
+        com.music.spotui.data.sync.LikedMusicSync.start(this)
         // Another account kept on the phone takes over: its own quality and extension settings.
         followAccount()
         // A TV: what it has no screen for, off; the energy saver on when it is short of means.

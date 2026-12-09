@@ -130,15 +130,20 @@ jobs:
       - name: Release notes
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          awk -v v="$VERSION" '$0 == "## " v {f=1; next} /^## / && f {exit} f' ../CHANGELOG.md > release-notes.md
+          awk -v v="$VERSION" '$0 == "## " v {f=1; next} /^## / && f {exit} f' ../CHANGELOG.md > release-notes-body.md
           # A beta without its own section: the CHANGELOG lines added since the previous tag,
           # else (first beta) the section of the version it leads to.
           PREVIOUS="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
-          if [ ! -s release-notes.md ] && [ "$VERSION" != "${VERSION%%-*}" ] && [ -n "$PREVIOUS" ]; then
-            git diff "$PREVIOUS" "$GITHUB_REF_NAME" -- ../CHANGELOG.md | grep '^+- ' | sed 's/^+//' > release-notes.md || true
+          if [ ! -s release-notes-body.md ] && [ "$VERSION" != "${VERSION%%-*}" ] && [ -n "$PREVIOUS" ]; then
+            git diff "$PREVIOUS" "$GITHUB_REF_NAME" -- ../CHANGELOG.md | grep '^+- ' | sed 's/^+//' > release-notes-body.md || true
           fi
-          [ -s release-notes.md ] || awk -v v="${VERSION%%-*}" '$0 == "## " v {f=1; next} /^## / && f {exit} f' ../CHANGELOG.md > release-notes.md
-          [ -s release-notes.md ] || echo "See the commits since the previous release." > release-notes.md
+          [ -s release-notes-body.md ] || awk -v v="${VERSION%%-*}" '$0 == "## " v {f=1; next} /^## / && f {exit} f' ../CHANGELOG.md > release-notes-body.md
+          [ -s release-notes-body.md ] || echo "See the commits since the previous release." > release-notes-body.md
+          {
+            echo "![Potify](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/docs/brand/banner_github_potify.png)"
+            echo ""
+            cat release-notes-body.md
+          } > release-notes.md
           cat release-notes.md
 
       - uses: softprops/action-gh-release@v3

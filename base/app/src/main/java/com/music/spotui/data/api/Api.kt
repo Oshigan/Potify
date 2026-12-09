@@ -451,7 +451,7 @@ class Api constructor(
                     }
                 }
                 val model = HomeFeedModel(greeting = feed.greeting, sections = sections)
-                if (facet.isEmpty()) { HomeCache.home = model; ScreenCache.home.write(model) } else HomeCache.facets[facet] = model
+                if (facet.isEmpty()) { HomeCache.home = model; ScreenCache.home.write(model); com.music.spotui.widget.NowPlayingWidget.refreshShortcuts(com.music.spotui.di.Graph.app) } else HomeCache.facets[facet] = model
                 emit(Response.Success(model))
             },
             onFailure = { Log.e("Api", "getHomeFeed failed", it); if (cached == null) emit(Response.Error(it.message ?: "error")) },
@@ -1172,7 +1172,7 @@ class Api constructor(
         HomeCache.libraryRoot?.let { emit(Response.Success(it)) } ?: emit(Response.Loading())
         if (!ready()) { if (HomeCache.libraryRoot == null) emit(Response.Error(notSignedIn())); return@flow }
         runCatching { listOf(likedEntry()) + libraryLevel(null).mapNotNull(::entryOf) }.fold(
-            onSuccess = { HomeCache.libraryRoot = it; ScreenCache.libraryRoot.write(it); PagePrefetch.schedule(it); emit(Response.Success(it)) },
+            onSuccess = { HomeCache.libraryRoot = it; ScreenCache.libraryRoot.write(it); PagePrefetch.schedule(it); com.music.spotui.widget.NowPlayingWidget.refreshShortcuts(com.music.spotui.di.Graph.app); emit(Response.Success(it)) },
             onFailure = { Log.e("Api", "getLibraryRoot failed", it); if (HomeCache.libraryRoot == null) emit(Response.Error(it.message ?: "error")) },
         )
     }

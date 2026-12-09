@@ -14,6 +14,12 @@ object LikedSyncStore {
     private const val PREFS = "liked_music_sync"
     private const val KEY_STATE = "state_json"
 
+    data class TrackMeta(
+        val title: String,
+        val artist: String,
+        val durationMs: Long,
+    )
+
     data class Snapshot(
         val enabled: Boolean = false,
         val enabledAtMs: Long = 0L,
@@ -27,6 +33,7 @@ object LikedSyncStore {
         val unlikedYtmIds: Set<String> = emptySet(),
         val spotifyToYtm: Map<String, String> = emptyMap(),
         val ytmToSpotify: Map<String, String> = emptyMap(),
+        val trackMeta: Map<String, TrackMeta> = emptyMap(),
     )
 
     interface Backend {
@@ -58,6 +65,7 @@ object LikedSyncStore {
             spotifyIds: Set<String>,
             ytmIds: Set<String>,
             enabledAtMs: Long,
+            trackMeta: Map<String, TrackMeta> = emptyMap(),
         ): Snapshot = update {
             Snapshot(
                 enabled = true,
@@ -66,6 +74,7 @@ object LikedSyncStore {
                 baselineYtmIds = ytmIds.toSet(),
                 knownSpotifyIds = spotifyIds.toSet(),
                 knownYtmIds = ytmIds.toSet(),
+                trackMeta = trackMeta.toMap(),
             )
         }
 
@@ -137,6 +146,15 @@ object LikedSyncStore {
         put("unlikedYtm", JSONArray(s.unlikedYtmIds.toList()))
         put("spotifyToYtm", JSONObject(s.spotifyToYtm))
         put("ytmToSpotify", JSONObject(s.ytmToSpotify))
+        put("trackMeta", JSONObject().apply {
+            for ((k, m) in s.trackMeta) {
+                put(k, JSONObject().apply {
+                    put("t", m.title)
+                    put("a", m.artist)
+                    put("d", m.durationMs)
+                })
+            }
+        })
     }.toString()
 
     internal fun decode(raw: String?): Snapshot {
@@ -156,8 +174,24 @@ object LikedSyncStore {
                 unlikedYtmIds = readSet(o.optJSONArray("unlikedYtm")),
                 spotifyToYtm = readMap(o.optJSONObject("spotifyToYtm")),
                 ytmToSpotify = readMap(o.optJSONObject("ytmToSpotify")),
+                trackMeta = readMeta(o.optJSONObject("trackMeta")),
             )
         }.getOrDefault(Snapshot())
+    }
+
+    private fun readMeta(obj: JSONObject?): Map<String, TrackMeta> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, TrackMeta>(obj.length())
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val item = obj.optJSONObject(k) ?: continue
+            val t = item.optString("t")
+            val a = item.optString("a")
+            val d = item.optLong("d", 0L)
+            if (k.isNotBlank() && t.isNotBlank()) out[k] = TrackMeta(t, a, d)
+        }
+        return out
     }
 
     private fun readSet(arr: JSONArray?): Set<String> {

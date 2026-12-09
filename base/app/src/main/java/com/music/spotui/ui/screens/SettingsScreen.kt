@@ -641,6 +641,7 @@ fun SettingsScreen(navController: NavController) {
             )
             WallpaperLink(onOpen = { sub = SUB_WALLPAPER })
             ThemesLink(onOpen = { sub = SUB_THEMES })
+            AppIconRow()
             OrientationRow()
             LanguageRow()
             }
@@ -1197,6 +1198,100 @@ private fun LyricsAnimationRow() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AppIconRow() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var selected by remember { mutableStateOf(com.music.spotui.data.preferences.AppIconPref.current(ctx)) }
+    var restartPrompt by remember { mutableStateOf<com.music.spotui.data.preferences.AppIconPref.Variant?>(null) }
+
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Text(
+            stringResource(R.string.settings_app_icon_title),
+            color = AppText,
+            fontSize = 16.sp,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Text(
+            stringResource(R.string.settings_app_icon_detail),
+            color = AppMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
+        )
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            items(com.music.spotui.data.preferences.AppIconPref.Variant.entries.size) { idx ->
+                val variant = com.music.spotui.data.preferences.AppIconPref.Variant.entries[idx]
+                val isSelected = selected == variant
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            if (selected != variant) {
+                                com.music.spotui.data.preferences.AppIconPref.apply(ctx, variant)
+                                selected = variant
+                                restartPrompt = variant
+                            }
+                        }
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF121212))
+                            .border(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) com.music.spotui.ui.theme.AppAccent else tone(0xFF3E3E3E),
+                                shape = RoundedCornerShape(16.dp),
+                            ),
+                    ) {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(variant.previewRes),
+                            contentDescription = stringResource(variant.labelRes),
+                            contentScale = if (variant.isVectorFg) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(15.dp)),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(variant.labelRes),
+                        color = if (isSelected) com.music.spotui.ui.theme.AppAccent else AppMuted,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+
+    restartPrompt?.let { chosen ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { restartPrompt = null },
+            containerColor = tone(0xFF282828),
+            title = { Text(stringResource(R.string.restart_app_icon_title), color = AppText) },
+            text = { Text(stringResource(R.string.restart_app_icon_message), color = AppMuted) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    restartPrompt = null
+                    com.music.spotui.data.preferences.AppIconPref.restartApp(ctx, chosen)
+                }) {
+                    Text(stringResource(R.string.restart_app_action), color = com.music.spotui.ui.theme.AppAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { restartPrompt = null }) {
+                    Text(stringResource(R.string.cancel), color = AppMuted)
+                }
+            },
+        )
     }
 }
 

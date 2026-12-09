@@ -17,6 +17,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -170,6 +171,7 @@
             android:targetActivity="app.myspoti.MainActivity"
             android:exported="true"
             android:enabled="true"
+            android:label="${appLabel}"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>
@@ -178,48 +180,78 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".ui.LauncherBlue"
+            android:name=".ui.LauncherSpotify"
             android:targetActivity="app.myspoti.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@mipmap/ic_launcher_blue"
-            android:roundIcon="@mipmap/ic_launcher_blue">
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_spotify"
+            android:roundIcon="@mipmap/ic_launcher_spotify">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".ui.LauncherPurple"
+            android:name=".ui.LauncherMinimalistic"
             android:targetActivity="app.myspoti.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@mipmap/ic_launcher_purple"
-            android:roundIcon="@mipmap/ic_launcher_purple">
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_minimalistic"
+            android:roundIcon="@mipmap/ic_launcher_minimalistic">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".ui.LauncherPink"
+            android:name=".ui.LauncherAppleMusic"
             android:targetActivity="app.myspoti.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@mipmap/ic_launcher_pink"
-            android:roundIcon="@mipmap/ic_launcher_pink">
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_apple_music"
+            android:roundIcon="@mipmap/ic_launcher_apple_music">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".ui.LauncherOrange"
+            android:name=".ui.LauncherDoomsday"
             android:targetActivity="app.myspoti.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@mipmap/ic_launcher_orange"
-            android:roundIcon="@mipmap/ic_launcher_orange">
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_doomsday"
+            android:roundIcon="@mipmap/ic_launcher_doomsday">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ui.LauncherDune"
+            android:targetActivity="app.myspoti.MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_dune"
+            android:roundIcon="@mipmap/ic_launcher_dune">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ui.LauncherGtaVi"
+            android:targetActivity="app.myspoti.MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_gta_vi"
+            android:roundIcon="@mipmap/ic_launcher_gta_vi">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -265,6 +297,11 @@
         </receiver>
 
 
+
+        <service
+            android:name="com.music.spotui.data.sync.LikedSyncJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Home screen widget: now playing with controls. -->
         <receiver

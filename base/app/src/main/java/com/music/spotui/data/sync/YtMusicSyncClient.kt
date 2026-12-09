@@ -30,6 +30,8 @@ object YtMusicSyncClient {
     private const val PROFILE = "ytmusic_sync"
     private const val CLIENT_VERSION = "1.20251103.01.00"
     private const val CLIENT_NAME_NUMBER = "67"
+    /** Innertube filter parameter narrowing YTM search to official Songs (audio tracks, not music videos). */
+    private const val SEARCH_PARAM_SONGS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
     private const val USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
     private val SESSION_URLS = listOf(
         ORIGIN, "https://www.youtube.com", "https://youtube.com",
@@ -40,6 +42,7 @@ object YtMusicSyncClient {
     private val LENGTH_PATTERN = Regex("""\b\d{1,2}(:\d{2}){1,2}\b""")
     private val YEAR_ONLY = Regex("""^(19|20)\d{2}$""")
     private val STATS_TEXT = Regex("""\b(?:views?|plays?|subscribers?|listeners?)\b""", RegexOption.IGNORE_CASE)
+    private val VIEW_STATS_TEXT = Regex("""\bviews?\b""", RegexOption.IGNORE_CASE)
     private val BADGE_WORDS = setOf("song", "video", "single", "ep", "album", "playlist", "podcast", "episode", "•", "-", "|")
 
     data class LikedTrack(
@@ -72,9 +75,14 @@ object YtMusicSyncClient {
 
     suspend fun cookies(context: Context): String? = withContext(Dispatchers.Main.immediate) {
         val cm = host(context).cookies()
-        runCatching { cm.getCookie(ORIGIN) }.getOrNull()
-            ?.takeIf { signedIn(it) }
-            ?: runCatching { cm.getCookie("https://www.youtube.com") }.getOrNull()
+        val origin = runCatching { cm.getCookie(ORIGIN) }.getOrNull()
+        if (signedIn(origin)) return@withContext origin
+        val yt = runCatching { cm.getCookie("https://www.youtube.com") }.getOrNull()
+        when {
+            signedIn(yt) && !origin.isNullOrBlank() -> "$origin; $yt"
+            signedIn(yt) -> yt
+            else -> origin ?: yt
+        }
     }
 
     suspend fun isSignedIn(context: Context): Boolean = signedIn(cookies(context))
@@ -183,10 +191,21 @@ object YtMusicSyncClient {
         }
     }
 
-    /** Searches YouTube Music (Top Result card + shelf rows + two-row items) for matching tracks. */
-    suspend fun searchTracks(context: Context, query: String): List<LikedTrackMatcher.SyncTrackCandidate> {
-        val response = post(context, "search", { put("query", query) })
-        return parseSearchCandidates(response)
+    /**
+     * Searches YouTube Music (Top Result card + shelf rows + two-row items) for matching tracks.
+     * When [songsOnly] is true, passes the innertube Songs filter so official audio (`ATV`) is returned
+     * instead of music videos (`OMV`/`UGC`).
+     */
+    suspend fun searchTracks(
+        context: Context,
+        query: String,
+        songsOnly: Boolean = true,
+    ): List<LikedTrackMatcher.SyncTrackCandidate> {
+        val response = post(context, "search", {
+            put("query", query)
+            if (songsOnly) put("params", SEARCH_PARAM_SONGS)
+        })
+        return parseSearchCandidates(response, songsFiltered = songsOnly)
     }
 
     /** Resolves exact duration (ms) for a track/video when a search card omits length. */
@@ -216,8 +235,19 @@ object YtMusicSyncClient {
         })
     }
 
+    /** Removes a YouTube Music video/track ID from Liked Music (`like/removelike`). */
+    suspend fun unlikeTrack(context: Context, videoId: String) {
+        require(VIDEO_ID.matches(videoId)) { "Invalid YTM videoId: $videoId" }
+        post(context, "like/removelike", {
+            put("target", JSONObject().apply { put("videoId", videoId) })
+        })
+    }
+
     internal fun parsePlaylistSlice(root: JSONObject): Pair<List<LikedTrack>, String?> {
-        val shelves = deepObjects(root, "musicPlaylistShelfRenderer") + deepObjects(root, "musicPlaylistShelfContinuation")
+        val shelves = deepObjects(root, "musicPlaylistShelfRenderer") +
+            deepObjects(root, "musicPlaylistShelfContinuation") +
+            deepObjects(root, "musicShelfRenderer") +
+            deepObjects(root, "musicShelfContinuation")
         val lists = if (shelves.isNotEmpty()) {
             shelves.mapNotNull { it.optJSONArray("contents") }
         } else {
@@ -254,31 +284,34 @@ object YtMusicSyncClient {
         return tracks to next
     }
 
-    internal fun parseSearchCandidates(root: JSONObject): List<LikedTrackMatcher.SyncTrackCandidate> {
+    internal fun parseSearchCandidates(
+        root: JSONObject,
+        songsFiltered: Boolean = false,
+    ): List<LikedTrackMatcher.SyncTrackCandidate> {
         val out = ArrayList<LikedTrackMatcher.SyncTrackCandidate>()
         val seenIds = HashSet<String>()
         // 1. Parse Top Result card (`musicCardShelfRenderer`) first — uncommon queries often surface the song here.
         for (card in deepObjects(root, "musicCardShelfRenderer")) {
-            parseTopCard(card)?.let { c ->
+            parseTopCard(card, songsFiltered)?.let { c ->
                 if (seenIds.add(c.id)) out += c
             }
         }
         // 2. Parse shelf rows (`musicResponsiveListItemRenderer`).
         for (r in deepObjects(root, "musicResponsiveListItemRenderer")) {
-            parseCandidate(r)?.let { c ->
+            parseCandidate(r, songsFiltered)?.let { c ->
                 if (seenIds.add(c.id)) out += c
             }
         }
         // 3. Parse two-row items (`musicTwoRowItemRenderer`).
         for (c in deepObjects(root, "musicTwoRowItemRenderer")) {
-            parseTwoRow(c)?.let { cand ->
+            parseTwoRow(c, songsFiltered)?.let { cand ->
                 if (seenIds.add(cand.id)) out += cand
             }
         }
         return out
     }
 
-    internal fun parseTopCard(card: JSONObject): LikedTrackMatcher.SyncTrackCandidate? {
+    internal fun parseTopCard(card: JSONObject, songsFiltered: Boolean = false): LikedTrackMatcher.SyncTrackCandidate? {
         val titleRun = runs(card.optJSONObject("title")).firstOrNull()
         val title = titleRun?.optString("text")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val watch = titleRun.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
@@ -288,34 +321,28 @@ object YtMusicSyncClient {
                 ?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
             ?: return null
         val videoId = watch.optString("videoId").takeIf { VIDEO_ID.matches(it) } ?: return null
-        val videoType = watch.optJSONObject("watchEndpointMusicSupportedConfigs")
-            ?.optJSONObject("watchEndpointMusicConfig")
-            ?.optString("musicVideoType")
-            .orEmpty()
+        val videoType = resolveVideoType(watch, card)
         if (videoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE") return null
 
         val subRuns = runs(card.optJSONObject("subtitle"))
         val durationMs = subRuns.firstNotNullOfOrNull { lengthMs(it.optString("text")) } ?: 0L
         val artist = extractArtists(subRuns)
-        return buildCandidate(videoId, title, artist, durationMs, videoType)
+        return buildCandidate(videoId, title, artist, durationMs, videoType, subRuns, songsFiltered)
     }
 
-    private fun parseTwoRow(card: JSONObject): LikedTrackMatcher.SyncTrackCandidate? {
+    private fun parseTwoRow(card: JSONObject, songsFiltered: Boolean = false): LikedTrackMatcher.SyncTrackCandidate? {
         val title = textOf(card.optJSONObject("title"))?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val watch = card.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint") ?: return null
         val videoId = watch.optString("videoId").takeIf { VIDEO_ID.matches(it) } ?: return null
-        val videoType = watch.optJSONObject("watchEndpointMusicSupportedConfigs")
-            ?.optJSONObject("watchEndpointMusicConfig")
-            ?.optString("musicVideoType")
-            .orEmpty()
+        val videoType = resolveVideoType(watch, card)
         if (videoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE") return null
         val subRuns = runs(card.optJSONObject("subtitle"))
         val durationMs = subRuns.firstNotNullOfOrNull { lengthMs(it.optString("text")) } ?: 0L
         val artist = extractArtists(subRuns)
-        return buildCandidate(videoId, title, artist, durationMs, videoType)
+        return buildCandidate(videoId, title, artist, durationMs, videoType, subRuns, songsFiltered)
     }
 
-    internal fun parseCandidate(r: JSONObject): LikedTrackMatcher.SyncTrackCandidate? {
+    internal fun parseCandidate(r: JSONObject, songsFiltered: Boolean = false): LikedTrackMatcher.SyncTrackCandidate? {
         val flex = r.optJSONArray("flexColumns")?.let { arr ->
             (0 until arr.length()).mapNotNull { i ->
                 arr.optJSONObject(i)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")
@@ -335,17 +362,25 @@ object YtMusicSyncClient {
             ?: return null
         if (!VIDEO_ID.matches(videoId)) return null
 
-        val videoType = watch?.optJSONObject("watchEndpointMusicSupportedConfigs")
-            ?.optJSONObject("watchEndpointMusicConfig")
-            ?.optString("musicVideoType")
-            .orEmpty()
+        val videoType = resolveVideoType(watch, r)
         if (videoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE") return null
 
         val restRuns = flex.drop(1).flatMap(::runs)
         val durationMs = (fixed.mapNotNull(::textOf) + restRuns.mapNotNull { it.optString("text") })
             .firstNotNullOfOrNull(::lengthMs) ?: 0L
         val artist = extractArtists(restRuns)
-        return buildCandidate(videoId, title, artist, durationMs, videoType)
+        return buildCandidate(videoId, title, artist, durationMs, videoType, restRuns, songsFiltered)
+    }
+
+    private fun resolveVideoType(primaryWatch: JSONObject?, node: JSONObject): String {
+        val direct = primaryWatch?.optJSONObject("watchEndpointMusicSupportedConfigs")
+            ?.optJSONObject("watchEndpointMusicConfig")
+            ?.optString("musicVideoType")
+            .orEmpty()
+        if (direct.isNotBlank()) return direct
+        return deepObjects(node, "watchEndpointMusicConfig")
+            .firstNotNullOfOrNull { it.optString("musicVideoType").takeIf { t -> t.isNotBlank() } }
+            .orEmpty()
     }
 
     private fun extractArtists(restRuns: List<JSONObject>): String {
@@ -376,17 +411,23 @@ object YtMusicSyncClient {
         artist: String,
         durationMs: Long,
         videoType: String,
+        metaRuns: List<JSONObject> = emptyList(),
+        songsFiltered: Boolean = false,
     ): LikedTrackMatcher.SyncTrackCandidate {
-        val isAtv = videoType == "MUSIC_VIDEO_TYPE_ATV"
-        val isOmv = videoType == "MUSIC_VIDEO_TYPE_OMV"
+        val runTexts = metaRuns.map { it.optString("text").trim() }
+        val hasVideoBadge = runTexts.any { it.equals("video", ignoreCase = true) || VIEW_STATS_TEXT.containsMatchIn(it) }
+        val hasSongBadge = runTexts.any { it.equals("song", ignoreCase = true) }
+        val isExplicitAtv = videoType == "MUSIC_VIDEO_TYPE_ATV"
+        val isOmv = videoType == "MUSIC_VIDEO_TYPE_OMV" || (!isExplicitAtv && videoType != "MUSIC_VIDEO_TYPE_UGC" && hasVideoBadge)
         val isUgc = videoType == "MUSIC_VIDEO_TYPE_UGC"
         val isTopic = artist.contains(" - Topic", ignoreCase = true)
+        val isAudio = isExplicitAtv || isTopic || (!isOmv && !isUgc && (hasSongBadge || (songsFiltered && videoType.isBlank())))
         return LikedTrackMatcher.SyncTrackCandidate(
             id = videoId,
             title = title,
             artist = artist,
             durationMs = durationMs,
-            isOfficialAudio = isAtv || isTopic,
+            isOfficialAudio = isAudio,
             isMusicVideo = isOmv,
             isCoverOrVariant = isUgc,
         )

@@ -24,13 +24,17 @@ class LikedMusicSyncTest {
         val spotifyLiked = mutableListOf<SpotifySyncTrack>()
         val ytmLiked = mutableListOf<YtMusicSyncClient.LikedTrack>()
         val ytmCatalog = mutableMapOf<String, List<LikedTrackMatcher.SyncTrackCandidate>>()
+        val ytmAllCatalog = mutableMapOf<String, List<LikedTrackMatcher.SyncTrackCandidate>>()
         val spotifyCatalog = mutableMapOf<String, List<LikedTrackMatcher.SyncTrackCandidate>>()
         val trackDetails = mutableMapOf<String, SpotifySyncTrack>()
         val ytmDurations = mutableMapOf<String, Long>()
 
         val spotifyLikedAdditions = mutableListOf<String>()
+        val spotifyLikedRemovals = mutableListOf<String>()
         val ytmLikedAdditions = mutableListOf<String>()
+        val ytmLikedRemovals = mutableListOf<String>()
         val locallyMarked = mutableListOf<String>()
+        val locallyRemoved = mutableListOf<String>()
 
         override suspend fun isYtmSignedIn(): Boolean = ytmSignedIn
 
@@ -51,25 +55,39 @@ class LikedMusicSyncTest {
             }
         }
 
+        override suspend fun spotifyUnlikeTrack(id: String) {
+            spotifyLikedRemovals += id
+            spotifyLiked.removeAll { it.id == id }
+        }
+
         override suspend fun ytmLikedTracks(): Pair<List<YtMusicSyncClient.LikedTrack>, Boolean> =
             ytmLiked.toList() to true
 
-        override suspend fun ytmSearch(query: String): List<LikedTrackMatcher.SyncTrackCandidate> =
-            ytmCatalog[query].orEmpty()
+        override suspend fun ytmSearch(query: String, songsOnly: Boolean): List<LikedTrackMatcher.SyncTrackCandidate> =
+            if (songsOnly) ytmCatalog[query].orEmpty() else ytmAllCatalog[query] ?: ytmCatalog[query].orEmpty()
 
         override suspend fun ytmResolveDurationMs(videoId: String): Long =
             ytmDurations[videoId] ?: 0L
 
         override suspend fun ytmLikeTrack(videoId: String) {
             ytmLikedAdditions += videoId
-            val cand = ytmCatalog.values.flatten().firstOrNull { it.id == videoId }
+            val cand = (ytmCatalog.values + ytmAllCatalog.values).flatten().firstOrNull { it.id == videoId }
             if (ytmLiked.none { it.id == videoId }) {
                 ytmLiked.add(0, YtMusicSyncClient.LikedTrack(videoId, cand?.title ?: videoId, cand?.artist ?: "Artist", cand?.durationMs ?: 200_000L))
             }
         }
 
+        override suspend fun ytmUnlikeTrack(videoId: String) {
+            ytmLikedRemovals += videoId
+            ytmLiked.removeAll { it.id == videoId }
+        }
+
         override fun onSpotifyTrackSavedLocally(spotifyId: String) {
             locallyMarked += spotifyId
+        }
+
+        override fun onSpotifyTrackRemovedLocally(spotifyId: String) {
+            locallyRemoved += spotifyId
         }
     }
 
@@ -130,36 +148,72 @@ class LikedMusicSyncTest {
         assertEquals(listOf("sp_star"), gw.spotifyLikedAdditions)
     }
 
-    @Test fun unlikedSongIsNeverRelikedBySync() = runBlocking {
+    @Test fun spotifyToYtmRejectsMusicVideoOnlyResults() = runBlocking {
         val store = LikedSyncStore.Store(FakeBackend())
         val gw = FakeGateway().apply {
-            trackDetails["sp_song"] = SpotifySyncTrack("sp_song", "Time", "Pink Floyd", 413_000L, addedAtMs = 10_000L)
-            ytmCatalog["Time Pink Floyd"] = listOf(
-                LikedTrackMatcher.SyncTrackCandidate("ytm_time_11", "Time", "Pink Floyd", 413_000L, isOfficialAudio = true),
-            )
-            spotifyCatalog["Time Pink Floyd"] = listOf(
-                LikedTrackMatcher.SyncTrackCandidate("sp_song", "Time", "Pink Floyd", 413_000L, isOfficialAudio = true),
+            trackDetails["sp_mv"] = SpotifySyncTrack("sp_mv", "Hysteria", "Muse", 227_000L)
+            ytmCatalog["Hysteria Muse"] = listOf(
+                LikedTrackMatcher.SyncTrackCandidate("ytm_mv_only", "Hysteria", "Muse", 227_000L, isMusicVideo = true),
             )
         }
         val engine = LikedSyncEngine(store, gw, nowMs = { 5_000L })
         engine.enableWithBaseline()
 
-        // Like on Spotify -> synced to YTM
+        gw.spotifyLiked += gw.trackDetails["sp_mv"]!!
+        engine.onSpotifyTap("sp_mv", liked = true)
+        assertTrue(gw.ytmLikedAdditions.isEmpty())
+    }
+
+    @Test fun twoWayUnlikeRemovesMatchedTrackAndNeverRelikes() = runBlocking {
+        val store = LikedSyncStore.Store(FakeBackend())
+        val gw = FakeGateway().apply {
+            spotifyLiked += SpotifySyncTrack("sp_base_shared", "Shared Song", "Band", 180_000L)
+            ytmLiked += YtMusicSyncClient.LikedTrack("ytm_base_sh", "Shared Song", "Band", 180_000L)
+
+            trackDetails["sp_song"] = SpotifySyncTrack("sp_song", "Time", "Pink Floyd", 413_000L, addedAtMs = 10_000L)
+            ytmCatalog["Time Pink Floyd"] = listOf(
+                LikedTrackMatcher.SyncTrackCandidate("ytm_time_11", "Time", "Pink Floyd", 413_000L, isOfficialAudio = true),
+            )
+            spotifyCatalog["Starlight Muse"] = listOf(
+                LikedTrackMatcher.SyncTrackCandidate("sp_star", "Starlight", "Muse", 240_000L, isOfficialAudio = true),
+            )
+        }
+        val engine = LikedSyncEngine(store, gw, nowMs = { 5_000L })
+        engine.enableWithBaseline()
+
+        // 1. Like on Spotify -> synced to YTM
         gw.spotifyLiked += gw.trackDetails["sp_song"]!!
         engine.onSpotifyTap("sp_song", liked = true)
         assertEquals(listOf("ytm_time_11"), gw.ytmLikedAdditions)
 
-        // Later user un-likes on Spotify (still present on YTM until removed or kept separately)
+        // 2. Unlike on Spotify -> removes paired YTM track and suppresses future re-likes.
         gw.spotifyLiked.removeAll { it.id == "sp_song" }
         engine.onSpotifyTap("sp_song", liked = false)
+        assertEquals(listOf("ytm_time_11"), gw.ytmLikedRemovals)
+        assertTrue(gw.ytmLiked.none { it.id == "ytm_time_11" })
 
-        // Even after re-syncing with ytm_time_11 still on YTM, Spotify track is NEVER re-liked.
+        // Re-syncing never re-likes either side.
         engine.syncNow()
         assertTrue(gw.spotifyLikedAdditions.isEmpty())
-
-        // Even if user removed on YTM and re-liked or another tap fires, un-like stays suppressed.
         engine.onSpotifyTap("sp_song", liked = true)
         assertEquals(listOf("ytm_time_11"), gw.ytmLikedAdditions)
+
+        // 3. YTM addition synced to Spotify, then externally unliked on YTM -> removes from Spotify.
+        gw.ytmLiked += YtMusicSyncClient.LikedTrack("ytm_star111", "Starlight", "Muse", 240_000L)
+        engine.syncNow()
+        assertEquals(listOf("sp_star"), gw.spotifyLikedAdditions)
+
+        gw.ytmLiked.removeAll { it.id == "ytm_star111" }
+        val r = engine.syncNow()
+        assertEquals(1, r?.removedFromSpotify)
+        assertEquals(listOf("sp_star"), gw.spotifyLikedRemovals)
+        assertEquals(listOf("sp_star"), gw.locallyRemoved)
+
+        // 4. Unliking a baseline song externally on Spotify also unlikes matching baseline track on YTM.
+        gw.spotifyLiked.removeAll { it.id == "sp_base_shared" }
+        val baseRemove = engine.syncNow()
+        assertEquals(1, baseRemove?.removedFromYtm)
+        assertTrue("ytm_base_sh" in gw.ytmLikedRemovals)
     }
 
     @Test fun syncRetriesTransientMissAndHydratesTopResultDuration() = runBlocking {

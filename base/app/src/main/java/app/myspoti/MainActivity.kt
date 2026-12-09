@@ -658,6 +658,10 @@ class MainActivity : AppCompatActivity() {
         intent ?: return
         when (intent.action) {
             Intent.ACTION_VIEW -> {
+                intent.getStringExtra(com.music.spotui.widget.NowPlayingWidget.EXTRA_WIDGET_URI)?.takeIf { it.isNotBlank() }?.let { widgetUri ->
+                    com.music.spotui.data.api.InviteLinks.page.value = widgetUri
+                    return
+                }
                 val link = intent.data?.toString() ?: return
                 // A pass QR code opened by the camera (orpheon://pass?…): its confirmation, never a send on its own.
                 if (com.music.spotui.pass.PassLinks.offer(this, link, signedIn)) return

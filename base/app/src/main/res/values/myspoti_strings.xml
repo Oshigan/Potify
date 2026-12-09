@@ -78,12 +78,12 @@
     <string name="library_error">Couldn\'t load your Library</string>
     <string name="library_empty">Your Library is empty</string>
     <string name="settings_liked_sync_title">Sync Liked Music (Spotify &amp; YouTube Music)</string>
-    <string name="settings_liked_sync_detail">Only songs liked after enabling will sync between platforms.</string>
-    <string name="settings_liked_sync_busy">Saving baseline snapshot… Only songs liked after enabling will sync.</string>
-    <string name="settings_liked_sync_reconnect">YouTube Music sign-in required. Tap to connect; only songs liked after enabling will sync.</string>
+    <string name="settings_liked_sync_detail">Two-way sync for newly liked or removed songs (prefers audio-only versions and runs in background).</string>
+    <string name="settings_liked_sync_busy">Saving baseline snapshot… Only changes after enabling will sync.</string>
+    <string name="settings_liked_sync_reconnect">YouTube Music sign-in required. Tap to connect; only changes after enabling will sync.</string>
     <string name="settings_liked_sync_failed">Couldn\'t connect both libraries right now. Check your connection and try again.</string>
     <string name="settings_liked_sync_now">Sync liked music now</string>
-    <string name="settings_liked_sync_now_detail">Checks new additions since enabling across Spotify &amp; YouTube Music</string>
+    <string name="settings_liked_sync_now_detail">Checks new additions and removals across Spotify &amp; YouTube Music</string>
     <string name="settings_liked_sync_ytm_sign_out">Disconnect YouTube Music</string>
     <string name="settings_liked_sync_ytm_connected">YouTube Music connected · Tap to disconnect</string>
     <string name="background_playback_title">Background playback</string>

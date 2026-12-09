@@ -81,4 +81,16 @@
     <string name="save_queue_include_current" tools:ignore="MissingTranslation">Include currently playing track</string>
     <string name="save_queue_include_upcoming" tools:ignore="MissingTranslation">Include upcoming context</string>
     <string name="save_queue_track_count" tools:ignore="MissingTranslation">%1$d tracks will be saved</string>
+    <string name="settings_app_icon_title" tools:ignore="MissingTranslation">App icon</string>
+    <string name="settings_app_icon_detail" tools:ignore="MissingTranslation">Choose the launcher icon displayed on your home screen</string>
+    <string name="app_icon_default" tools:ignore="MissingTranslation">Default</string>
+    <string name="app_icon_spotify" tools:ignore="MissingTranslation">Spotify</string>
+    <string name="app_icon_minimalistic" tools:ignore="MissingTranslation">Minimalistic</string>
+    <string name="app_icon_apple_music" tools:ignore="MissingTranslation">Apple Music</string>
+    <string name="app_icon_doomsday" tools:ignore="MissingTranslation">Doomsday</string>
+    <string name="app_icon_dune" tools:ignore="MissingTranslation">Dune</string>
+    <string name="app_icon_gta_vi" tools:ignore="MissingTranslation">GTA VI</string>
+    <string name="restart_app_icon_title" tools:ignore="MissingTranslation">Restart app?</string>
+    <string name="restart_app_icon_message" tools:ignore="MissingTranslation">Restart Potify now to update the app icon on your home screen launcher.</string>
+    <string name="restart_app_action" tools:ignore="MissingTranslation">Restart app</string>
 </resources>

@@ -190,8 +190,8 @@ class Media3DrmPlayer(
             .setAudioAttributes(MUSIC, managesAudioFocus)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            // The Web Player kept 10-20 s ahead (two segments at start, then one every 10 s).
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 25_000, 1_000, 2_000).build())
+            // Low initial playback threshold (350 ms) cuts cold/skip start latency while keeping a deep ahead buffer.
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(12_000, 25_000, 350, 1_200).build())
             .build()
         exo.addListener(Events())
     }

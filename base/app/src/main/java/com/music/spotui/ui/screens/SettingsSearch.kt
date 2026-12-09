@@ -75,6 +75,7 @@ internal object SettingsSearch {
         SettingsEntry(R.string.settings_transitions_title, 0, "transitions"),
         SettingsEntry(R.string.wallpaper_title, R.string.wallpaper_detail, "wallpaper"),
         SettingsEntry(R.string.themes_title, R.string.themes_detail, "themes"),
+        SettingsEntry(R.string.settings_app_icon_title, R.string.settings_app_icon_detail, "4"),
         SettingsEntry(R.string.equalizer_title, 0, "0"),
         SettingsEntry(R.string.settings_section_data, 0, "0"),
         SettingsEntry(R.string.settings_automix_segue, R.string.settings_automix_segue_detail, "transitions"),

@@ -176,19 +176,19 @@ object ExtensionAudio {
 
     private val warming = ConcurrentHashMap.newKeySet<String>()
     /** How long a song asked right after launch waits for the extensions to finish starting. */
-    private const val START_WAIT_MS = 20_000L
+    private const val START_WAIT_MS = 5_000L
     /** Taps being answered ([playList]): asking ahead waits, the extension's one thread is theirs. */
     private val picking = java.util.concurrent.atomic.AtomicInteger()
 
     /**
      * A page just opened: the first of its [songs] are asked ahead, and a DASH answer's index and
-     * first segment fetched, so a tap starts at once. 3 songs on Wi-Fi, 1 on mobile data; none
+     * first segment fetched, so a tap starts at once. 4 songs on Wi-Fi, 2 on mobile data; none
      * offline or with the data saver on. A song asked a moment ago is not asked again.
      */
     suspend fun warm(songs: List<SongsModel>) {
         if (!Extensions.hasAudioSource() || com.music.spotui.data.DataSaver.active || !OfflineStore.isOnline(com.music.spotui.di.Graph.app)) return
         if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return
-        val count = if (com.music.spotui.data.DataSaver.metered) 1 else 3
+        val count = if (com.music.spotui.data.DataSaver.metered) 2 else 4
         songs.asSequence()
             .filter { it.spotifyTrackId.isNotBlank() && it.playable && !OfflineStore.isDownloaded(it.spotifyTrackId) }
             .filter { known[it.spotifyTrackId]?.fresh != true }

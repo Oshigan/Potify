@@ -107,5 +107,6 @@ class YtMusicSyncParseTest {
         assertEquals("xyz98765432", row.id)
         assertEquals("Indie Maker", row.artist)
         assertEquals(225_000L, row.durationMs)
+        assertTrue(row.isMusicVideo)
     }
 }

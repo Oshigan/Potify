@@ -35,6 +35,7 @@ class YtMusicSignInActivity : ComponentActivity() {
         ) { ok ->
             if (completed) return@signInView
             completed = true
+            runCatching { pageHost.cookies().flush() }
             setResult(if (ok) RESULT_OK else RESULT_CANCELED)
             finish()
         }

@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.3.2
+
+- **Two-Way Liked Music Sync (Audio-Only, Unlikes & Background)**: Enforced YouTube Music `Songs` search and music-video filtering so Spotify likes only match official audio versions, added two-way unlike removal so unliking a track on either platform removes the matched track from the other without re-liking, switched Spotify library writes to direct GraphQL mutations, and added a persistent `JobScheduler` background sync service so syncing continues even when the app is closed.
+- **Spotify-Style Adaptive Home Widget**: Redesigned the Now Playing widget across 4 responsive shapes (mini pill, wide strip, 3-tile compact card, and 4-tile expanded card) with cover-extracted background tinting, white circular Play/Pause control, and clickable Liked Songs and recent playlist/album quick shortcuts.
+- **Runtime App Icon Switcher**: Added a customizable App Icon selector in Appearance settings (`Default`, `Spotify`, `Minimalistic`, `Apple Music`, `Doomsday`, `Dune`, and `GTA VI`) with a **Restart app / Cancel** prompt to apply the updated launcher icon.
+- **Liked Filters, Stable Apple Lyrics & Faster Playback**: Collapsed Liked Songs music-type filters by default until tapping **Filter**, kept Apple Music (`am-lyrics`) line sizing stable without font scaling or wrapping shifts on active line transitions, reduced Media3/ExoPlayer startup buffers and cold extension wait times, and refreshed `README.md` with updated branding, badges, and release banner.
+
 ## 1.3.1
 
 - **Two-Way Liked Music Sync Reliability**: Routed Spotify matching & likes directly through `MyspotiRuntime.spotify` instead of metadata catalog overrides, added YouTube Music Top Result (`musicCardShelfRenderer`) and duration (`next`) parsing, added retry handling for transient lookup misses and partial continuation fetches, added foreground resume sync triggers, added a manual **Sync liked music now** diagnostic row, and added the **YouTube Music** logo to Liked Sync settings.

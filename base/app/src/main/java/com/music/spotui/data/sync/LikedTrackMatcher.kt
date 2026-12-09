@@ -157,6 +157,7 @@ object LikedTrackMatcher {
         sourceArtist: String,
         sourceDurationMs: Long,
         candidates: List<SyncTrackCandidate>,
+        requireAudioOnly: Boolean = false,
     ): SyncTrackCandidate? {
         val srcClean = cleanTitle(sourceTitle)
         if (srcClean.isBlank() || candidates.isEmpty()) return null
@@ -170,6 +171,10 @@ object LikedTrackMatcher {
                 if (abs(cand.durationMs - sourceDurationMs) > DURATION_TOLERANCE_MS) return@mapNotNull null
             }
 
+            val candLower = cand.title.lowercase(Locale.ROOT)
+            val isVideoLike = cand.isMusicVideo || videoMarkers.containsMatchIn(candLower)
+            if (requireAudioOnly && isVideoLike) return@mapNotNull null
+
             val candClean = cleanTitle(cand.title)
             val titleMatched = titlesMatch(srcClean, candClean) ||
                 candClean.substringAfter(" - ", "").takeIf { it.length >= 2 }?.let { titlesMatch(srcClean, it) } == true ||
@@ -177,13 +182,11 @@ object LikedTrackMatcher {
             if (!titleMatched) return@mapNotNull null
             if (cand.artist.isNotBlank() && !artistsMatch(sourceArtist, cand.artist, cand.title)) return@mapNotNull null
 
-            val candLower = cand.title.lowercase(Locale.ROOT)
             val unwantedVariant = cand.isCoverOrVariant || variantChecks.any { (_, pattern) ->
                 pattern.containsMatchIn(candLower) && !pattern.containsMatchIn(srcLower)
             }
             if (unwantedVariant) return@mapNotNull null
 
-            val isVideoLike = cand.isMusicVideo || videoMarkers.containsMatchIn(candLower)
             val candTokens = tokens(candClean)
             val exactTitle = candTokens == srcTokens
             val exactArtist = tokens(cleanArtist(sourceArtist)) == tokens(cleanArtist(cand.artist))
