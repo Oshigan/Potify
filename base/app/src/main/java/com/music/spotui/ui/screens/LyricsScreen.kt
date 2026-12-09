@@ -997,6 +997,7 @@ private fun LyricsControls(
             Text(formatLyricsTime(pos * 1000), color = palette.highlight.copy(alpha = 0.75f), fontSize = 12.sp)
             Text(formatLyricsTime(durationMs), color = palette.highlight.copy(alpha = 0.75f), fontSize = 12.sp)
         }
+        val lyricsBuffering = SongPlayer.isBuffering && !SongPlayer.adPlaying
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -1005,10 +1006,11 @@ private fun LyricsControls(
                 .size(60.dp)
                 .clip(CircleShape)
                 .background(palette.highlight)
-                .pressable(0.92f) { if (SongPlayer.isPlaying()) SongPlayer.pause() else SongPlayer.play() },
+                .pressable(0.92f) { if (SongPlayer.isPlaying() || lyricsBuffering) SongPlayer.pause() else SongPlayer.play() },
         ) {
             com.music.spotui.ui.components.PlayPauseIcon(
                 playing = playing,
+                loading = lyricsBuffering,
                 contentDescription = if (playing) stringResource(R.string.content_description_pause_button) else stringResource(R.string.content_description_play_button),
                 tint = palette.background,
                 modifier = Modifier.size(30.dp),

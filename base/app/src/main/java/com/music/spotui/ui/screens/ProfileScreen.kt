@@ -78,7 +78,34 @@ fun ProfileScreen(navController: NavController, userId: String, userName: String
     LaunchedEffect(userId, attempt) {
         failed = false
         runCatching { MyspotiRuntime.api.users.profile(uri) }
-            .onSuccess { profile = it }.onFailure { failed = true }
+            .onSuccess { profile = it }
+            .onFailure {
+                if (me) {
+                    val account = runCatching { MyspotiRuntime.api.users.me() }.getOrNull()
+                    val mine = runCatching { MyspotiRuntime.api.playlists.mine() }.getOrDefault(emptyList())
+                        .filter { pl ->
+                            val ownerId = pl.ownerUri?.substringAfterLast(':')
+                            ownerId == userId || (account != null && (pl.owner == account.name || pl.owner == account.username))
+                        }
+                    if (account != null || com.music.spotui.data.api.ProfileCache.name != null) {
+                        profile = UserProfile(
+                            uri = account?.uri?.takeIf { it.isNotBlank() } ?: uri,
+                            name = account?.name?.takeIf { it.isNotBlank() }
+                                ?: com.music.spotui.data.api.ProfileCache.name
+                                ?: userName.ifEmpty { userId },
+                            images = account?.images?.takeIf { it.isNotEmpty() }
+                                ?: listOfNotNull(com.music.spotui.data.api.ProfileCache.imageUrl?.let { app.myspoti.api.Image(it) }),
+                            followers = null,
+                            following = null,
+                            publicPlaylists = mine,
+                        )
+                    } else {
+                        failed = true
+                    }
+                } else {
+                    failed = true
+                }
+            }
         if (!me) following = runCatching { MyspotiRuntime.api.users.isFollowing(listOf(uri)).single() }.getOrNull()
         if (!me) blocked = runCatching { MyspotiRuntime.api.users.isBlocked(uri) }.getOrNull()
     }

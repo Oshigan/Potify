@@ -429,12 +429,14 @@ fun MiniPlayer() {
             )
             if (SongPlayer.canLike) com.music.spotui.ui.screens.AddButton(song = { com.music.spotui.ui.screens.nowPlayingSong(vm) }, liked = liked, size = 24.dp, touch = MINI_TOUCH) { vm.updateLikeState(!(com.music.spotui.radio.RadioPlayer.current() != null && liked)) }
             Spacer(modifier = Modifier.width(1.dp))
+            val miniBuffering = SongPlayer.isBuffering && !SongPlayer.adPlaying
             com.music.spotui.ui.components.PlayPauseIcon(
                 playing = songPlayingState,
+                loading = miniBuffering,
                 contentDescription = if (songPlayingState) stringResource(R.string.content_description_pause_button) else stringResource(R.string.content_description_play_button),
                 tint = Color.White,
                 modifier = Modifier.size(MINI_TOUCH).pressable(0.96f) {
-                        if (songPlayingState) {
+                        if (songPlayingState || miniBuffering) {
                             SongPlayer.pause()
                             vm.updateSongState(songCoverUri, songTitle, songSinger, false, songId, vm.currentSongIndex.value, vm.currentSongAlbum.value)
                         } else {

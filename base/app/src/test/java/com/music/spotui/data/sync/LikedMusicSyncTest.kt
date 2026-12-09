@@ -26,6 +26,7 @@ class LikedMusicSyncTest {
         val ytmCatalog = mutableMapOf<String, List<LikedTrackMatcher.SyncTrackCandidate>>()
         val spotifyCatalog = mutableMapOf<String, List<LikedTrackMatcher.SyncTrackCandidate>>()
         val trackDetails = mutableMapOf<String, SpotifySyncTrack>()
+        val ytmDurations = mutableMapOf<String, Long>()
 
         val spotifyLikedAdditions = mutableListOf<String>()
         val ytmLikedAdditions = mutableListOf<String>()
@@ -55,6 +56,9 @@ class LikedMusicSyncTest {
 
         override suspend fun ytmSearch(query: String): List<LikedTrackMatcher.SyncTrackCandidate> =
             ytmCatalog[query].orEmpty()
+
+        override suspend fun ytmResolveDurationMs(videoId: String): Long =
+            ytmDurations[videoId] ?: 0L
 
         override suspend fun ytmLikeTrack(videoId: String) {
             ytmLikedAdditions += videoId
@@ -156,5 +160,34 @@ class LikedMusicSyncTest {
         // Even if user removed on YTM and re-liked or another tap fires, un-like stays suppressed.
         engine.onSpotifyTap("sp_song", liked = true)
         assertEquals(listOf("ytm_time_11"), gw.ytmLikedAdditions)
+    }
+
+    @Test fun syncRetriesTransientMissAndHydratesTopResultDuration() = runBlocking {
+        val store = LikedSyncStore.Store(FakeBackend())
+        val gw = FakeGateway()
+        val engine = LikedSyncEngine(store, gw, nowMs = { 5_000L })
+        engine.enableWithBaseline()
+
+        // Newly liked uncommon Spotify song added after baseline; search initially returns empty.
+        gw.spotifyLiked += SpotifySyncTrack("sp_rare", "Obscure Echoes", "Indie Maker", 225_000L, addedAtMs = 4_000L)
+        val firstRun = engine.syncNow()
+        assertEquals(0, firstRun?.addedToYtm)
+        assertEquals(1, firstRun?.unmatchedSpotify)
+
+        // Now YTM returns Top Result without duration in subtitle; engine resolves duration via next().
+        gw.ytmCatalog["Obscure Echoes Indie Maker"] = listOf(
+            LikedTrackMatcher.SyncTrackCandidate(
+                id = "rareVid1234",
+                title = "Obscure Echoes",
+                artist = "Indie Maker",
+                durationMs = 0L,
+                isOfficialAudio = true,
+            ),
+        )
+        gw.ytmDurations["rareVid1234"] = 225_000L
+
+        val retryRun = engine.syncNow()
+        assertEquals(1, retryRun?.addedToYtm)
+        assertEquals(listOf("rareVid1234"), gw.ytmLikedAdditions)
     }
 }

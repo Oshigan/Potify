@@ -16,8 +16,8 @@ object ProfileCache {
         private set
     var imageUrl by mutableStateOf<String?>(null)
         private set
-    /** Spotify user id (owner of the playlists the user can edit). */
-    @Volatile var id: String? = null
+    /** Spotify user id (owner of the playlists the user can edit). Compose state so UI updates on arrival. */
+    var id by mutableStateOf<String?>(null)
         private set
 
     private val fetching = AtomicBoolean(false)
@@ -43,7 +43,7 @@ object ProfileCache {
                 ?: prefs.getString(PREF_IMAGE, null)?.takeIf { it.isNotBlank() }
         }
         if (id.isNullOrBlank()) {
-            id = prefs.getString(PREF_ID, null)?.takeIf { it.isNotBlank() }
+            id = prefs.getString(PREF_ID, null)?.substringAfterLast(':')?.takeIf { it.isNotBlank() }
         }
     }
 
@@ -62,7 +62,7 @@ object ProfileCache {
 
     fun ensure(context: Context) {
         seed(context)
-        if (name != null && imageUrl != null) return
+        if (!name.isNullOrBlank() && !imageUrl.isNullOrBlank() && !id.isNullOrBlank()) return
         if (!fetching.compareAndSet(false, true)) return
         val prefs = appPrefs ?: context.applicationContext
             .getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
@@ -77,14 +77,16 @@ object ProfileCache {
                     if (generation.get() != requestGeneration) continue
                     // No account (an anonymous token): nothing is kept, the next session's is read.
                     if (me == null || me.username.isBlank()) return@launch
+                    val cleanId = me.username.substringAfterLast(':').trim()
+                    if (cleanId.isBlank()) return@launch
                     val img = me.images.best(160)?.url
                     name = me.name
                     imageUrl = img
-                    id = me.username
+                    id = cleanId
                     prefs.edit()
                         .putString(PREF_NAME, me.name)
                         .putString(PREF_IMAGE, img)
-                        .putString(PREF_ID, me.username)
+                        .putString(PREF_ID, cleanId)
                         .apply()
                     // The accounts kept on the phone: this profile's name and picture, under the opaque key
                     // of its downloads (no id, no e-mail). The same account in another profile is one account.

@@ -149,12 +149,13 @@ fun DownloadsScreen(navController: NavController) {
                         Icon(painterResource(R.drawable.ic_player_shuffle), stringResource(R.string.play_mode_item_shuffle_title), tint = AppText,
                             modifier = Modifier.size(28.dp).pressable { if (tracks.isNotEmpty()) play(tracks.indices.random(), shuffle = true) })
                         Spacer(Modifier.width(20.dp))
+                        val downloadsBuffering = playingHere && SongPlayer.isBuffering && !SongPlayer.adPlaying
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.size(56.dp)
                                 .pressable(0.92f) {
                                     when {
-                                        playingHere && SongPlayer.isPlaying() -> SongPlayer.pause()
+                                        playingHere && (SongPlayer.isPlaying() || downloadsBuffering) -> SongPlayer.pause()
                                         playingHere -> SongPlayer.play()
                                         else -> play(0)
                                     }
@@ -162,7 +163,7 @@ fun DownloadsScreen(navController: NavController) {
                                 .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
                         ) {
                             com.music.spotui.ui.components.PlayPauseIcon(playingHere && SongPlayer.isPlaying(),
-                                stringResource(R.string.content_description_play_button), tint = Color.Black, modifier = Modifier.size(26.dp))
+                                stringResource(R.string.content_description_play_button), tint = Color.Black, modifier = Modifier.size(26.dp), loading = downloadsBuffering)
                         }
                     }
                 }

@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.3.1
+
+- **Two-Way Liked Music Sync Reliability**: Routed Spotify matching & likes directly through `MyspotiRuntime.spotify` instead of metadata catalog overrides, added YouTube Music Top Result (`musicCardShelfRenderer`) and duration (`next`) parsing, added retry handling for transient lookup misses and partial continuation fetches, added foreground resume sync triggers, added a manual **Sync liked music now** diagnostic row, and added the **YouTube Music** logo to Liked Sync settings.
+- **View Profile & Editable Playlist Filtering**: Fixed `ProfileCache.id` state updates and sidebar drawer navigation so **View profile** reliably opens your profile (with a `users.me()` fallback if `user-profile-view` fails), and fixed **Add to playlist** pickers (`playlist_pickers_v2`) so followed/uneditable playlists are strictly excluded while keeping created and collaborative playlists (including foldered ones).
+- **Liked Songs Cover & Music-Type Filters**: Removed the redundant playlist cover inside **Liked Songs** to match Spotify's layout, fixed artist/track genre resolution with public iTunes fallback when Spotify Web API `/v1/artists` refuses web tokens, and added a Spotify-style **Filter** button with floating music-type filter pills.
+- **Buffering Spinner & Local Files Icon**: Show a circular loading spinner on Play/Pause buttons whenever a track starts loading or buffers (replacing the triangular play icon), and updated the **Local Files** artwork to Spotify's green rounded folder on deep royal blue (`#202F72`).
+
 ## 1.3.0
 
 - **Future-Only Two-Way Liked Music Sync**: Added **"Sync Liked Music (Spotify & YouTube Music)"** in Library Settings with a baseline snapshot taken at enable time (no historical sync), live and foreground two-way syncing for newly liked songs, title/artist cleanup and official-audio prioritization within ±10 s duration matching, and persistent unlike suppression so removed tracks are never re-liked.

@@ -42,6 +42,11 @@
     <string name="liked_genre_latin">Latin</string>
     <string name="liked_genre_country">Country</string>
     <string name="liked_genre_empty">No liked songs in this genre</string>
+    <string name="liked_genre_acoustic">Acoustic &amp; Chill</string>
+    <string name="liked_genre_desi">Desi &amp; Indian</string>
+    <string name="liked_genre_soundtrack">Soundtrack</string>
+    <string name="liked_filter_button">Filter</string>
+    <string name="liked_filter_loading">Finding genres…</string>
     <string name="verified_artist">Verified Artist</string>
     <string name="lyrics_share">Share lyrics</string>
     <string name="lyrics_extra_title">More lyrics sources</string>
@@ -77,6 +82,8 @@
     <string name="settings_liked_sync_busy">Saving baseline snapshot… Only songs liked after enabling will sync.</string>
     <string name="settings_liked_sync_reconnect">YouTube Music sign-in required. Tap to connect; only songs liked after enabling will sync.</string>
     <string name="settings_liked_sync_failed">Couldn\'t connect both libraries right now. Check your connection and try again.</string>
+    <string name="settings_liked_sync_now">Sync liked music now</string>
+    <string name="settings_liked_sync_now_detail">Checks new additions since enabling across Spotify &amp; YouTube Music</string>
     <string name="settings_liked_sync_ytm_sign_out">Disconnect YouTube Music</string>
     <string name="settings_liked_sync_ytm_connected">YouTube Music connected · Tap to disconnect</string>
     <string name="background_playback_title">Background playback</string>

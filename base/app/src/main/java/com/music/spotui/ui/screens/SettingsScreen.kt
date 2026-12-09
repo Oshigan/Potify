@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -319,6 +320,7 @@ fun SettingsScreen(navController: NavController) {
             )
             val syncEnabled by com.music.spotui.data.sync.LikedMusicSync.enabled.collectAsStateWithLifecycle()
             val syncBusy by com.music.spotui.data.sync.LikedMusicSync.busy.collectAsStateWithLifecycle()
+            val syncStatus by com.music.spotui.data.sync.LikedMusicSync.status.collectAsStateWithLifecycle()
             val syncScope = androidx.compose.runtime.rememberCoroutineScope()
             var ytmSignedIn by remember { mutableStateOf(false) }
             androidx.compose.runtime.LaunchedEffect(tab, syncEnabled) {
@@ -339,38 +341,65 @@ fun SettingsScreen(navController: NavController) {
                     }
                 }
             }
-            OptionRow(
-                label = stringResource(R.string.settings_liked_sync_title),
-                detail = stringResource(
-                    when {
-                        syncBusy -> R.string.settings_liked_sync_busy
-                        syncEnabled && !ytmSignedIn -> R.string.settings_liked_sync_reconnect
-                        else -> R.string.settings_liked_sync_detail
-                    }
-                ),
-                checked = syncEnabled,
-                onChecked = { want ->
-                    if (syncBusy) return@OptionRow
-                    if (!want) {
-                        com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
-                    } else {
-                        syncScope.launch {
-                            val signed = com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
-                            ytmSignedIn = signed
-                            if (!signed) {
-                                ytmLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(ctx))
-                            } else {
-                                val baseline = com.music.spotui.data.sync.LikedMusicSync.enableWithBaseline(ctx)
-                                if (baseline.isFailure) {
-                                    android.widget.Toast.makeText(ctx, R.string.settings_liked_sync_failed, android.widget.Toast.LENGTH_SHORT).show()
-                                }
+            val likedSyncDetail = stringResource(
+                when {
+                    syncBusy -> R.string.settings_liked_sync_busy
+                    syncEnabled && !ytmSignedIn -> R.string.settings_liked_sync_reconnect
+                    else -> R.string.settings_liked_sync_detail
+                }
+            )
+            val toggleLikedSync: (Boolean) -> Unit = toggle@{ want ->
+                if (syncBusy) return@toggle
+                if (!want) {
+                    com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
+                } else {
+                    syncScope.launch {
+                        val signed = com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
+                        ytmSignedIn = signed
+                        if (!signed) {
+                            ytmLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(ctx))
+                        } else {
+                            val baseline = com.music.spotui.data.sync.LikedMusicSync.enableWithBaseline(ctx)
+                            if (baseline.isFailure) {
+                                android.widget.Toast.makeText(ctx, R.string.settings_liked_sync_failed, android.widget.Toast.LENGTH_SHORT).show()
                             }
                         }
                     }
-                },
-            )
-            if (ytmSignedIn) Column(
-                Modifier.fillMaxWidth().clickable {
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                    .toggleable(syncEnabled, enabled = true, role = Role.Switch, onValueChange = toggleLikedSync)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_yt_music_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                )
+                Spacer(Modifier.width(14.dp))
+                androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(stringResource(R.string.settings_liked_sync_title), color = AppText, fontSize = 16.sp)
+                    Text(likedSyncDetail, color = AppMuted, fontSize = 12.sp)
+                }
+                androidx.compose.material3.Switch(checked = syncEnabled, onCheckedChange = null)
+            }
+            if (syncEnabled && ytmSignedIn) Column(
+                Modifier.fillMaxWidth().clickable(enabled = !syncBusy) {
+                    com.music.spotui.data.sync.LikedMusicSync.scheduleSync(force = true)
+                }.padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                Text(stringResource(R.string.settings_liked_sync_now), color = AppText, fontSize = 15.sp)
+                Text(
+                    syncStatus ?: stringResource(R.string.settings_liked_sync_now_detail),
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                )
+            }
+            if (ytmSignedIn) Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clickable {
                     syncScope.launch {
                         com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
                         com.music.spotui.data.sync.YtMusicSyncClient.signOut(ctx)
@@ -378,8 +407,16 @@ fun SettingsScreen(navController: NavController) {
                     }
                 }.padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
-                Text(stringResource(R.string.settings_liked_sync_ytm_sign_out), color = AppText, fontSize = 15.sp)
-                Text(stringResource(R.string.settings_liked_sync_ytm_connected), color = AppMuted, fontSize = 12.sp)
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_yt_music_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(stringResource(R.string.settings_liked_sync_ytm_sign_out), color = AppText, fontSize = 15.sp)
+                    Text(stringResource(R.string.settings_liked_sync_ytm_connected), color = AppMuted, fontSize = 12.sp)
+                }
             }
             // Songs marked "Not interested": skipped by lists, listed here to be shown again.
             Column(

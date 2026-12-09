@@ -227,6 +227,8 @@ class SpotifyPlaylists(private val gql: Gql, private val bridge: Bridge, private
             for (item in items) when (item.str("type")) {
                 "folder" -> walk(item.list("items"))
                 else -> item.str("uri")?.let(::canonicalUri)?.takeIf { it.startsWith("spotify:playlist:") }?.let { uri ->
+                    val ownerUri = item.str("owner.uri")
+                        ?: item.str("owner.username")?.takeIf { it.isNotBlank() }?.let { "spotify:user:$it" }
                     out += Playlist(
                         uri = uri,
                         name = item.str("name") ?: "",
@@ -238,6 +240,7 @@ class SpotifyPlaylists(private val gql: Gql, private val bridge: Bridge, private
                         // `isOwnedBySelf ?: canAdd` never read canAdd for a collaborator (false is not
                         // null): the playlist they joined stayed read-only in the app (reported).
                         editable = item.bool("isOwnedBySelf") == true || item.bool("canAdd") == true,
+                        ownerUri = ownerUri,
                     )
                 }
             }
@@ -249,8 +252,10 @@ class SpotifyPlaylists(private val gql: Gql, private val bridge: Bridge, private
     override suspend fun mine(): List<Playlist> = rootPlaylists(bridge.service("RootlistAPI", "getContents"))
 
     override suspend fun editable(): List<Playlist> {
-        val me = bridge.service("UserAPI", "getUser").str("username")
-        return mine().filter { it.editable || (me != null && it.owner == me) }
+        val me = runCatching { bridge.service("UserAPI", "getUser").str("username") }.getOrNull()
+        return mine().filter { pl ->
+            pl.editable || (me != null && (pl.ownerUri?.substringAfterLast(':') == me || pl.owner == me))
+        }
     }
 
     override suspend fun create(name: String, folderUri: Uri?): Uri {

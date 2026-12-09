@@ -129,6 +129,29 @@ object LikedTrackMatcher {
         return overlap >= maxOf(1, (minSize * 0.75).toInt()) && overlap.toDouble() / maxOf(st.size, ct.size) >= 0.65
     }
 
+    /**
+     * Generates clean search queries (ordered primary -> fallback) for a track title and artist.
+     * Strips parenthesized tags, feature tails, remaster labels, and optional "Artist - Title" prefixes.
+     */
+    fun searchQueries(title: String, artist: String): List<String> {
+        val cleaned = cleanTitle(title)
+        val primaryArtist = cleanArtist(artist)
+        val splitSong = cleaned.split(Regex("""\s+[-–—]\s+"""), limit = 2)
+            .takeIf { it.size == 2 && it[1].trim().length >= 2 }
+            ?.get(1)
+            ?.trim()
+        return buildList {
+            listOf(cleaned, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
+                .takeIf { it.isNotBlank() }?.let(::add)
+            if (cleaned.isNotBlank()) add(cleaned)
+            if (!splitSong.isNullOrBlank()) {
+                listOf(splitSong, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
+                    .takeIf { it.isNotBlank() }?.let(::add)
+                add(splitSong)
+            }
+        }.distinct()
+    }
+
     fun match(
         sourceTitle: String,
         sourceArtist: String,
@@ -148,8 +171,11 @@ object LikedTrackMatcher {
             }
 
             val candClean = cleanTitle(cand.title)
-            if (!titlesMatch(srcClean, candClean)) return@mapNotNull null
-            if (!artistsMatch(sourceArtist, cand.artist, cand.title)) return@mapNotNull null
+            val titleMatched = titlesMatch(srcClean, candClean) ||
+                candClean.substringAfter(" - ", "").takeIf { it.length >= 2 }?.let { titlesMatch(srcClean, it) } == true ||
+                srcClean.substringAfter(" - ", "").takeIf { it.length >= 2 }?.let { titlesMatch(it, candClean) } == true
+            if (!titleMatched) return@mapNotNull null
+            if (cand.artist.isNotBlank() && !artistsMatch(sourceArtist, cand.artist, cand.title)) return@mapNotNull null
 
             val candLower = cand.title.lowercase(Locale.ROOT)
             val unwantedVariant = cand.isCoverOrVariant || variantChecks.any { (_, pattern) ->

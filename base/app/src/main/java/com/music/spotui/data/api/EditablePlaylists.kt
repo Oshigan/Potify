@@ -26,6 +26,7 @@ object EditablePlaylists {
     @Volatile private var ids: Set<String>? = null
     @Volatile private var counts: Map<String, Int> = emptyMap()
     @Volatile private var idsAt = 0L
+    @Volatile private var idsLoaded = false
     private const val IDS_TTL_MS = 5 * 60_000L
 
     /**
@@ -45,7 +46,8 @@ object EditablePlaylists {
     /** What [level] gave last for [folderUri], or null. */
     fun cachedLevel(folderUri: String?): List<EditablePlaylist>? = kept(folderUri ?: ROOT)
 
-    private const val PREF = "playlist_pickers"
+    // Bumped so pre-fix unfiltered pickers (which included non-editable followed playlists) are dropped.
+    private const val PREF = "playlist_pickers_v2"
     private fun prefs() = com.music.spotui.di.Graph.app.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
 
     /**
@@ -85,7 +87,7 @@ object EditablePlaylists {
 
     /** Sign-out: nothing of the account's playlists is kept. */
     fun clear() {
-        shown.clear(); covers.clear(); ids = null
+        shown.clear(); covers.clear(); ids = null; idsAt = 0L; idsLoaded = false; cachedEditableList = null
         prefs().edit().clear().apply()
     }
 
@@ -97,21 +99,50 @@ object EditablePlaylists {
 
     const val PAGE_SIZE = 20
 
+    internal fun canEditPlaylist(
+        id: String,
+        ownerUri: String?,
+        editableIds: Set<String>,
+        editableLoaded: Boolean,
+        myOwnerUri: String?,
+    ): Boolean {
+        if (editableLoaded) return id in editableIds
+        return id in editableIds || (!myOwnerUri.isNullOrBlank() && ownerUri == myOwnerUri)
+    }
+
+    @Volatile private var cachedEditableList: List<EditablePlaylist>? = null
+
+    private suspend fun fetchEditableResult(): Result<List<EditablePlaylist>> = runCatching {
+        MyspotiRuntime.api.playlists.editable().map {
+            EditablePlaylist(it.uri.substringAfterLast(':'), it.name, it.trackCount, it.images.best(160)?.url)
+        }.also { list ->
+            counts = list.associate { it.id to it.trackCount }
+            cachedEditableList = list
+        }
+    }
+
     suspend fun ids(): Set<String> {
         val now = System.currentTimeMillis()
-        ids?.takeIf { now - idsAt < IDS_TTL_MS }?.let { return it }
-        return runCatching { load() }.getOrNull()?.let { loaded ->
-            loaded.mapTo(HashSet()) { it.id }.also { ids = it; idsAt = now }
+        ids?.takeIf { idsLoaded && now - idsAt < IDS_TTL_MS }?.let { return it }
+        return fetchEditableResult().getOrNull()?.let { loaded ->
+            loaded.mapTo(HashSet()) { it.id }.also {
+                ids = it
+                idsAt = now
+                idsLoaded = true
+            }
         } ?: ids.orEmpty()
     }
 
     /** The user's own and collaborative playlists, in library order, folders flattened. */
-    suspend fun load(): List<EditablePlaylist> =
-        runCatching { MyspotiRuntime.api.playlists.editable() }.getOrDefault(emptyList()).map {
-            EditablePlaylist(it.uri.substringAfterLast(':'), it.name, it.trackCount, it.images.best(160)?.url)
-        }.also { list ->
-            if (list.isNotEmpty()) counts = list.associate { it.id to it.trackCount }
-        }
+    suspend fun load(): List<EditablePlaylist> {
+        val now = System.currentTimeMillis()
+        cachedEditableList?.takeIf { idsLoaded && now - idsAt < IDS_TTL_MS }?.let { return it }
+        return fetchEditableResult().getOrNull()?.also { list ->
+            ids = list.mapTo(HashSet()) { it.id }
+            idsAt = now
+            idsLoaded = true
+        } ?: emptyList()
+    }
 
     /**
      * Loads a single incremental page of playlists/folders from Spotify's library API
@@ -125,7 +156,16 @@ object EditablePlaylists {
     ): PlaylistPage {
         val api = MyspotiRuntime.api
         val editableIds = ids()
-        val myOwnerUri = ProfileCache.id?.let { "spotify:user:$it" }
+        val editableKnown = idsLoaded
+        if (flat && folderUri == null && editableKnown) {
+            val allEditable = cachedEditableList.orEmpty()
+            val slice = allEditable.drop(offset).take(limit)
+            val next = (offset + slice.size).takeIf { slice.isNotEmpty() && it < allEditable.size }
+            if (offset == 0) keep(ALL, slice)
+            return PlaylistPage(slice, next, next != null)
+        }
+        val myId = ProfileCache.id ?: ProfileCache.awaitId(com.music.spotui.di.Graph.app, 2_500L)
+        val myOwnerUri = myId?.takeIf { it.isNotBlank() }?.let { "spotify:user:$it" }
         val filter = if (flat) LibraryFilter.PLAYLISTS else LibraryFilter.ALL
         val collected = ArrayList<EditablePlaylist>()
         var cursor: Int? = offset
@@ -149,8 +189,7 @@ object EditablePlaylists {
                     }
                     MediaKind.PLAYLIST -> {
                         val id = item.uri.substringAfterLast(':')
-                        val canEdit = id in editableIds || (editableIds.isEmpty() && (myOwnerUri == null || item.ownerUri == myOwnerUri))
-                        if (canEdit) {
+                        if (canEditPlaylist(id, item.ownerUri, editableIds, editableKnown, myOwnerUri)) {
                             collected += EditablePlaylist(
                                 id = id,
                                 name = item.name,
@@ -167,19 +206,20 @@ object EditablePlaylists {
         }
 
         val cacheKey = if (flat) ALL else (folderUri ?: ROOT)
-        if (offset == 0 && collected.isNotEmpty()) {
-            keep(cacheKey, collected)
-        } else if (offset == 0 && cursor == null && collected.isEmpty()) {
-            // Fall back to RootlistAPI editable list if library filter yielded nothing at root.
-            if (folderUri == null) {
-                val fallback = load()
-                if (fallback.isNotEmpty()) {
-                    val first = fallback.take(limit)
-                    keep(cacheKey, first)
-                    return PlaylistPage(first, if (fallback.size > limit) limit else null, fallback.size > limit)
+        if (offset == 0 && (editableKnown || myOwnerUri != null)) {
+            if (collected.isNotEmpty()) {
+                keep(cacheKey, collected)
+            } else if (cursor == null) {
+                if (folderUri == null) {
+                    val fallback = load()
+                    if (fallback.isNotEmpty()) {
+                        val first = fallback.take(limit)
+                        keep(cacheKey, first)
+                        return PlaylistPage(first, if (fallback.size > limit) limit else null, fallback.size > limit)
+                    }
                 }
+                keep(cacheKey, emptyList())
             }
-            keep(cacheKey, emptyList())
         }
         return PlaylistPage(collected, cursor, cursor != null)
     }

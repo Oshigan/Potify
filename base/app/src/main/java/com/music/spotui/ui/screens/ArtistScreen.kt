@@ -363,9 +363,10 @@ private fun ArtistOverviewContent(
                             ,
                     )
                     Spacer(Modifier.width(20.dp))
+                    val artistBuffering = isThisArtist && SongPlayer.isBuffering && !SongPlayer.adPlaying
                     Box(modifier = Modifier.pressable(0.96f) {
                             when {
-                                isThisArtist && playingNow -> SongPlayer.pause()
+                                isThisArtist && (playingNow || artistBuffering) -> SongPlayer.pause()
                                 isThisArtist -> SongPlayer.play()
                                 else -> playTrackAt(0)
                             }
@@ -378,6 +379,7 @@ private fun ArtistOverviewContent(
                     ) {
                         com.music.spotui.ui.components.PlayPauseIcon(
                             playing = isThisArtist && playingNow,
+                            loading = artistBuffering,
                             contentDescription = if (isThisArtist && playingNow) stringResource(R.string.content_description_pause_button) else stringResource(R.string.content_description_play_button),
                             tint = Color.Black,
                             modifier = Modifier.size(26.dp),

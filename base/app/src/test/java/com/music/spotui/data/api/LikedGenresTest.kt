@@ -25,4 +25,14 @@ class LikedGenresTest {
         assertEquals(listOf("first"), LikedGenres.filter(tracks, LikedGenre.JAZZ, genres).map { it.title })
         assertEquals(tracks, LikedGenres.filter(tracks, null, genres))
     }
+
+    @Test fun filterFallsBackToSingerNameWhenArtistIdsAbsent() {
+        val track = SongsModel(
+            id = 1, title = "Song", album = "", singer = "Tame Impala, Gorillaz", coverUri = "",
+            url = "spotify:track:1", spotifyTrackId = "1", artistIds = emptyList(),
+        )
+        val genres = mapOf(LikedGenres.nameKey("Tame Impala") to setOf(LikedGenre.INDIE))
+        assertEquals(listOf(track), LikedGenres.filter(listOf(track), LikedGenre.INDIE, genres))
+        assertEquals(emptyList<SongsModel>(), LikedGenres.filter(listOf(track), LikedGenre.METAL, genres))
+    }
 }

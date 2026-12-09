@@ -637,7 +637,12 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     val saved by vm.savedUris
     val contextSaved by vm.contextSaved
 
-    var tintTarget by remember { mutableStateOf(Palette.cachedSecond(p.coverUri) ?: tone(0xFF3A3A3A)) }
+    var tintTarget by remember {
+        mutableStateOf(
+            if (p.type == "liked" || p.type == "liked-artist") Color(0xFF213676)
+            else Palette.cachedSecond(p.coverUri) ?: tone(0xFF3A3A3A)
+        )
+    }
     LaunchedEffect(p.coverUri) {
         if (p.coverUri.isNotBlank()) Palette.secondColor(context, p.coverUri)?.let { tintTarget = it }
     }
@@ -771,7 +776,13 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     }
     var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
     var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-    val genreState = com.music.spotui.ui.components.rememberLikedGenres(if (p.type == "liked" && p.complete) all else emptyList())
+    var filterBarOpen by remember(p.uri) { mutableStateOf(true) }
+    val genreState = com.music.spotui.ui.components.rememberLikedGenres(if (p.type == "liked") all else emptyList())
+    val availableGenres = remember(all, genreState.byArtist) {
+        if (p.type == "liked") com.music.spotui.ui.components.availableLikedGenres(all, genreState) else emptyList()
+    }
+    val floatingFiltersVisible = p.type == "liked" && all.isNotEmpty() &&
+        (filterBarOpen || selectedGenre != null) && (availableGenres.isNotEmpty() || genreState.loading)
     val playTracks = remember(all, selectedGenre, genreState.byArtist) {
         if (p.type == "liked") com.music.spotui.data.api.LikedGenres.filter(all, selectedGenre, genreState.byArtist) else all
     }
@@ -779,6 +790,24 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     fun playGenreSong(song: SongsModel) {
         vm.play(playPage, song, sort, forceOrder = selectedGenre != null)
         playedGenre = selectedGenre
+    }
+    fun selectGenre(genre: com.music.spotui.data.api.LikedGenre?) {
+        if (genre == selectedGenre) return
+        val next = com.music.spotui.data.api.LikedGenres.filter(all, genre, genreState.byArtist)
+        selectedGenre = genre
+        if (genre != null) {
+            filterBarOpen = true
+            SmartShuffle.on.value = null
+        }
+        if (isThisContext && playing && next.isNotEmpty()) {
+            vm.play(
+                if (genre == null) p else p.copy(tracks = next, complete = true),
+                next.firstOrNull { it.id == currentSongId } ?: if (shuffle) next.random() else sort.apply(next).first(),
+                sort,
+                forceOrder = genre != null,
+            )
+            playedGenre = genre
+        }
     }
     // An own playlist in its own order: its songs can be moved by hand, a handle on each while
     // "Move" is on (asked on Discord).
@@ -919,7 +948,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                     color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        } else if (p.ownerName.isNotBlank()) {
+                        } else if (p.ownerName.isNotBlank() && p.type != "liked") {
                             Spacer(Modifier.height(10.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -953,7 +982,11 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                     ExplicitBadge()
                                     Spacer(Modifier.width(6.dp))
                                 }
-                                Text(p.metaLine, color = AppText.copy(alpha = 0.7f), fontSize = 13.sp)
+                                val shownMeta = if (p.type == "liked" && selectedGenre != null) {
+                                    val filteredLabel = androidx.compose.ui.res.pluralStringResource(R.plurals.liked_songs_header_metadata_text, playTracks.size, playTracks.size)
+                                    "$filteredLabel • ${stringResource(selectedGenre!!.label)}"
+                                } else p.metaLine
+                                Text(shownMeta, color = AppText.copy(alpha = 0.7f), fontSize = 13.sp)
                             }
                         }
                     }
@@ -1098,6 +1131,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                             modifier = Modifier.align(Alignment.TopEnd).offset(x = (-5).dp, y = 5.dp).size(11.dp),
                         )
                         }
+                        val contextBuffering = isThisContext && SongPlayer.isBuffering && !SongPlayer.adPlaying
                         Spacer(Modifier.width(9.dp))
                         Box(
                             contentAlignment = Alignment.Center,
@@ -1106,7 +1140,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                 .pressable(pressedScale = 0.92f) {
                                     when {
                                         selectedGenre != null && playedGenre != selectedGenre && playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
-                                        isThisContext && playing -> SongPlayer.pause()
+                                        isThisContext && (playing || contextBuffering) -> SongPlayer.pause()
                                         isThisContext -> SongPlayer.play()
                                         playTracks.isNotEmpty() && SmartShuffle.on.value == p.uri -> vm.playSmart(p, null)
                                         playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
@@ -1117,6 +1151,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                         ) {
                             com.music.spotui.ui.components.PlayPauseIcon(
                                 playing = isThisContext && playing,
+                                loading = contextBuffering,
                                 contentDescription = if (isThisContext && playing) stringResource(R.string.content_description_pause_button) else stringResource(R.string.content_description_play_button),
                                 tint = Color.Black,
                                 modifier = Modifier.size(24.dp),
@@ -1126,10 +1161,30 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                 }
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val side = minOf(maxWidth * 0.66f, (window.heightDp * 0.4f).dp, 360.dp)
+                    val showHeaderCover = p.type != "liked"
                     // The action row needs about 380 dp: beside the cover only where that is left,
                     // under both otherwise (a foldable, a portrait tablet).
-                    val actionsBeside = maxWidth - side - 24.dp >= 380.dp
-                    if (window.large) {
+                    val actionsBeside = showHeaderCover && maxWidth - side - 24.dp >= 380.dp
+                    if (!showHeaderCover) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(4.dp))
+                            details()
+                            actions()
+                            if (all.isNotEmpty() && (availableGenres.isNotEmpty() || genreState.loading)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                                ) {
+                                    com.music.spotui.ui.components.LikedFilterHeaderButton(
+                                        active = filterBarOpen,
+                                        selected = selectedGenre,
+                                        loading = genreState.loading && availableGenres.isEmpty(),
+                                        onClick = { filterBarOpen = !filterBarOpen },
+                                    )
+                                }
+                            }
+                        }
+                    } else if (window.large) {
                         Column(Modifier.fillMaxWidth()) {
                             Row(
                                 verticalAlignment = Alignment.Bottom,
@@ -1152,23 +1207,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                 }
             }
         }
-        // Liked Songs: a track unliked anywhere leaves the list right away.
         // A Blend: its taste-match card and its members, as on the official Blend page.
-        if (p.type == "liked" && p.complete && all.isNotEmpty()) item(key = "liked-genres") {
-            com.music.spotui.ui.components.LikedGenreChips(all, genreState, selectedGenre, { genre ->
-                if (genre != selectedGenre) {
-                    val next = com.music.spotui.data.api.LikedGenres.filter(all, genre, genreState.byArtist)
-                    selectedGenre = genre
-                    if (genre != null) SmartShuffle.on.value = null
-                    if (isThisContext && playing && next.isNotEmpty()) {
-                        vm.play(if (genre == null) p else p.copy(tracks = next, complete = true),
-                            next.firstOrNull { it.id == currentSongId } ?: if (shuffle) next.random() else sort.apply(next).first(),
-                            sort, forceOrder = genre != null)
-                        playedGenre = genre
-                    }
-                }
-            }, Modifier.padding(vertical = 4.dp))
-        }
         if (vm.collabLocked.value && !vm.editableContext.value) item(key = "collab-locked") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1247,8 +1286,23 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
             }
         }
         if (p.type == "album") item(key = "similar") { SimilarAlbums(navController, p.tracks.firstOrNull()?.spotifyTrackId.orEmpty(), p.uri) }
-        item { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace())) }
+        item { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace() + if (floatingFiltersVisible) 64.dp else 0.dp)) }
     }
+    }
+    if (floatingFiltersVisible) {
+        com.music.spotui.ui.components.LikedGenreChips(
+            available = availableGenres,
+            loading = genreState.loading,
+            selected = selectedGenre,
+            onSelect = ::selectGenre,
+            onDismissBar = {
+                selectedGenre?.let { selectGenre(null) }
+                filterBarOpen = false
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = com.music.spotui.ui.components.bottomBarsSpace()),
+        )
     }
     com.music.spotui.ui.components.FastScrollbar(listState, Modifier.align(Alignment.CenterEnd))
     // As in the official app: once the header has mostly scrolled away, a bar in the page's colour

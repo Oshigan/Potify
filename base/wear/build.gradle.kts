@@ -21,12 +21,12 @@ android {
     namespace = "app.myspoti.wear"
     compileSdk = 37
 
-    val version = (findProperty("appVersionName") as String?) ?: "1.3.0"
+    val version = (findProperty("appVersionName") as String?) ?: "1.3.1"
     defaultConfig {
         applicationId = if (automixLab) "app.potify.automixlab" else "app.potify.dev"
         minSdk = 30
         targetSdk = 36
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 103000
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 103001
         versionName = version
     }
     signingConfigs {

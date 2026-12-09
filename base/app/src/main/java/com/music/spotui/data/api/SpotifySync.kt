@@ -62,7 +62,12 @@ object SpotifySync {
             val ok = runCatching {
                 for (chunk in uris.chunked(LIKE_CHUNK)) { api.library.add(chunk); sent += chunk.size }
             }.onFailure { Log.w(TAG, "like ${uris.size} songs failed after $sent: ${it.message}") }.isSuccess
-            uris.take(sent).forEach { com.music.spotui.di.SongPlayer.library[it] = true }
+            uris.take(sent).forEach {
+                com.music.spotui.di.SongPlayer.library[it] = true
+                if (it.startsWith("spotify:track:")) {
+                    com.music.spotui.di.SongPlayer.likedTaps.tryEmit(it.substringAfterLast(':') to true)
+                }
+            }
             if (sent > 0) com.music.spotui.di.SongPlayer.likedChanges.value++
             onDone(ok)
         }

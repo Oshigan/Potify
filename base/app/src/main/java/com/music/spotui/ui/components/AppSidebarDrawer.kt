@@ -127,6 +127,12 @@ fun AppSidebarDrawer(
         ProfileCache.seed(ctx)
         ProfileCache.ensure(ctx)
     }
+    LaunchedEffect(drawerState.isOpen) {
+        if (drawerState.isOpen) {
+            ProfileCache.seed(ctx)
+            ProfileCache.ensure(ctx)
+        }
+    }
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
@@ -185,15 +191,39 @@ private fun AppSidebarSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(top = 12.dp, bottom = 24.dp),
         ) {
+            val drawerCtx = LocalContext.current
+            val drawerScope = rememberCoroutineScope()
             // Profile row: avatar + display name + "View profile"
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = myId != null) {
-                        val id = myId ?: return@clickable
-                        controller.close {
-                            navController.navigateSingleTop(profileRoute(id, name))
+                    .clickable {
+                        val immediateId = myId?.takeIf { it.isNotBlank() }
+                        if (immediateId != null) {
+                            controller.close {
+                                navController.navigateSingleTop(profileRoute(immediateId, name))
+                            }
+                        } else {
+                            drawerScope.launch {
+                                val resolvedId = ProfileCache.awaitId(drawerCtx, 4_000L)
+                                    ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching {
+                                            MyspotiRuntime.api.users.me().username.substringAfterLast(':')
+                                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                                    }
+                                if (resolvedId != null) {
+                                    controller.close {
+                                        navController.navigateSingleTop(profileRoute(resolvedId, ProfileCache.name ?: name))
+                                    }
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        drawerCtx,
+                                        drawerCtx.getString(R.string.not_signed_in),
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
                         }
                     }
                     .padding(horizontal = 20.dp, vertical = 14.dp),

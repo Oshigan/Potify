@@ -747,16 +747,20 @@ private fun SinglePlaylistSpotlightCard(navController: NavController, item: Home
                         Icon(painterResource(R.drawable.ic_add), contentDescription = null, tint = AppText, modifier = Modifier.size(28.dp))
                     }
                 }
+                val spotlightBuffering = isThisPlaylist && SongPlayer.isBuffering && !SongPlayer.adPlaying
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(Color.White)
-                        .pressable(0.92f) { playOrToggle() },
+                        .pressable(0.92f) {
+                            if (isPlayingThis || spotlightBuffering) SongPlayer.pause() else playOrToggle()
+                        },
                 ) {
-                    Icon(
-                        painter = painterResource(if (isPlayingThis) R.drawable.ic_playing else R.drawable.play_svgrepo_com),
+                    com.music.spotui.ui.components.PlayPauseIcon(
+                        playing = isPlayingThis,
+                        loading = spotlightBuffering,
                         contentDescription = stringResource(if (isPlayingThis) R.string.content_description_pause_button else R.string.content_description_play_button),
                         tint = Color.Black,
                         modifier = Modifier.size(22.dp),

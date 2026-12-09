@@ -20,6 +20,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -134,14 +135,28 @@ fun PlayPauseIcon(
     contentDescription: String?,
     tint: Color,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
 ) {
-    GlyphSwap(playing) { isPlaying ->
-        Icon(
-            painter = painterResource(if (isPlaying) R.drawable.ic_playing else R.drawable.play_svgrepo_com),
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = modifier,
-        )
+    val visual = when {
+        loading -> 2
+        playing -> 1
+        else -> 0
+    }
+    GlyphSwap(visual) { state ->
+        if (state == 2) {
+            androidx.compose.material3.CircularProgressIndicator(
+                color = tint,
+                strokeWidth = 2.5.dp,
+                modifier = modifier.padding(2.dp),
+            )
+        } else {
+            Icon(
+                painter = painterResource(if (state == 1) R.drawable.ic_playing else R.drawable.play_svgrepo_com),
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = modifier,
+            )
+        }
     }
 }
 

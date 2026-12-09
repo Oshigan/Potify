@@ -284,7 +284,7 @@ class SpotifyUsers(private val gql: Gql, private val bridge: Bridge, private val
     }
 
     override suspend fun profile(userUri: Uri): UserProfile {
-        val id = URLEncoder.encode(idOf(userUri), "UTF-8")
+        val id = URLEncoder.encode(idOf(userUri), "UTF-8").replace("+", "%20")
         val p = http.getJson("https://spclient.wg.spotify.com/user-profile-view/v3/profile/$id?playlist_limit=50&artist_limit=10&episode_limit=10&market=from_token")
             ?: throw GqlException("user-profile-view", "not found")
         return UserProfile(

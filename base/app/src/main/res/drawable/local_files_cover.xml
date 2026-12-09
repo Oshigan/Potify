@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "Local Files" cover: a white folder with a note on green (Material "folder" / "music_note", Apache 2.0). -->
+<!-- Spotify-style "Local Files" cover: solid green rounded folder on deep royal blue. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="64dp" android:height="64dp"
-    android:viewportWidth="64" android:viewportHeight="64">
-    <path android:fillColor="#FF2E7D4F" android:pathData="M0,0h64v64h-64z" />
-    <group android:translateX="14" android:translateY="14" android:scaleX="1.5" android:scaleY="1.5">
-        <path android:fillColor="#FFFFFFFF" android:pathData="M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z" />
-        <path android:fillColor="#FF2E7D4F" android:pathData="M14,9.5v4.6c-0.3,-0.1 -0.6,-0.1 -1,-0.1 -1.1,0 -2,0.7 -2,1.5s0.9,1.5 2,1.5 2,-0.7 2,-1.5V11h2V9.5h-3z" />
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <path
+        android:fillColor="#FF202F72"
+        android:pathData="M0,0h64v64h-64z" />
+    <group
+        android:translateX="14.6"
+        android:translateY="14.6"
+        android:scaleX="1.45"
+        android:scaleY="1.45">
+        <path
+            android:fillColor="#FF1ED760"
+            android:pathData="M4.2,5.5C3.1,5.5 2.2,6.4 2.2,7.5V16.8C2.2,18.0 3.2,19.0 4.4,19.0H19.6C20.8,19.0 21.8,18.0 21.8,16.8V9.6C21.8,8.4 20.8,7.4 19.6,7.4H11.9L10.3,5.9C9.9,5.6 9.5,5.5 9.0,5.5H4.2Z" />
     </group>
 </vector>

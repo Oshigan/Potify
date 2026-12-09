@@ -1498,13 +1498,14 @@ fun PlayerFull(
             tint = Color.White,
             painter = painterResource(id = R.drawable.ic_player_back),
             contentDescription = stringResource(R.string.np_content_desc_prev))
+        val playBuffering = SongPlayer.isBuffering && !SongPlayer.adPlaying
         androidx.compose.foundation.layout.Box(
             modifier = Modifier
                 // requiredSize forces an exact 64×64 square even if the parent Column
                 // constrains height — .size() alone let it get squished into an ellipse.
                 .requiredSize(64.dp)  // never below 56dp
                 .pressable(pressedScale = 0.92f) {
-                    if (songPlayingState) {
+                    if (songPlayingState || playBuffering) {
                         SongPlayer.pause()
                         playerViewModel.updateSongState(
                             playerViewModel.currentSongCoverUri.value,
@@ -1537,6 +1538,7 @@ fun PlayerFull(
                 modifier = Modifier.size(36.dp),
                 tint = Color.Black,
                 playing = songPlayingState,
+                loading = playBuffering,
                 contentDescription = stringResource(if (songPlayingState) R.string.notif_action_pause else R.string.notif_action_play))
         }
 

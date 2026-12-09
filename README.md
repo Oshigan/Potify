@@ -57,7 +57,7 @@ Check for updates directly inside **Settings → About**, or track `https://gith
 - **Album cover animation** options in Appearance settings (**Off**, **Subtle motion**, and **Apple Animated Artwork** with automatic motion fallback), full-bleed Canvas toggle, custom themes, and wallpaper backdrop support.
 
 **Your playlists & Offline**
-- Create, edit (name, description, cover), sort, toggle public/private/collaborative playlists, find playlists quickly with search + scroll pagination in **Add to Playlist**, and **Add songs** from Spotify search.
+- Filter **Liked Songs** by music type, create and edit playlists (name, description, cover, public/private/collaborative), search & scroll-paginate editable playlists in **Add to Playlist**, and **Add songs** from Spotify search.
 - Optional **future-only two-way Liked Music sync (Spotify & YouTube Music)** in Library Settings (baseline snapshot on enable, tag-stripped `±10 s` official-audio matching, and permanent unlike suppression).
 - Share any item as a scannable **Spotify Code** or link.
 - Private encrypted downloads or visible files in `Download/Potify` (backwards-compatible with `Download/Revera`, `Download/Orpheon`, and `Music/Orpheon`), plus local device audio files.

@@ -30,4 +30,13 @@ class EditablePlaylistsTest {
         assertFalse(LibraryEdits.listedButNotSaved(p, setOf(p), listOf(entry(p))))
         assertFalse(LibraryEdits.listedButNotSaved(p, emptySet(), listOf(entry("spotify:playlist:q"))))
     }
+
+    @Test fun nonEditablePlaylistsAreFilteredOutEvenWhenCacheOrOwnerMissing() {
+        assertTrue(EditablePlaylists.canEditPlaylist("own", "spotify:user:someone", setOf("own", "collab"), editableLoaded = true, myOwnerUri = "spotify:user:me"))
+        assertFalse(EditablePlaylists.canEditPlaylist("followed", "spotify:user:spotify", setOf("own", "collab"), editableLoaded = true, myOwnerUri = "spotify:user:me"))
+        assertFalse(EditablePlaylists.canEditPlaylist("followed", "spotify:user:me", emptySet(), editableLoaded = true, myOwnerUri = "spotify:user:me"))
+        assertFalse(EditablePlaylists.canEditPlaylist("unknown", null, emptySet(), editableLoaded = false, myOwnerUri = null))
+        assertFalse(EditablePlaylists.canEditPlaylist("other", "spotify:user:spotify", emptySet(), editableLoaded = false, myOwnerUri = "spotify:user:me"))
+        assertTrue(EditablePlaylists.canEditPlaylist("mine", "spotify:user:me", emptySet(), editableLoaded = false, myOwnerUri = "spotify:user:me"))
+    }
 }

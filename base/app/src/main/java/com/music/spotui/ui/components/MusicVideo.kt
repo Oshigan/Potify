@@ -228,16 +228,18 @@ fun VideoFullscreenOverlay() {
                     modifier = Modifier.align(Alignment.Center),
                 ) {
                     RoundIcon(R.drawable.ic_player_skip, stringResource(R.string.np_content_desc_prev), 30, flip = true) { touch++; SongPlayer.previous() }
+                    val videoBuffering = SongPlayer.isBuffering && !SongPlayer.adPlaying
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(64.dp)
                             .clip(CircleShape)
                             .background(Color.White)
-                            .clickable { touch++; if (playing) SongPlayer.pause() else SongPlayer.play() },
+                            .clickable { touch++; if (playing || videoBuffering) SongPlayer.pause() else SongPlayer.play() },
                     ) {
                         PlayPauseIcon(
                             playing = playing,
+                            loading = videoBuffering,
                             contentDescription = if (playing) stringResource(R.string.content_description_pause_button) else stringResource(R.string.content_description_play_button),
                             tint = Color.Black,
                             modifier = Modifier.size(30.dp),

@@ -2321,6 +2321,7 @@ object SongPlayer {
         if (LocalPlayer.active.value) { LocalPlayer.pause(); return }
         intendPaused()
         positionMs = getCurrentPosition(); positionAt = SystemClock.elapsedRealtime(); playing = false
+        bufferingState.value = false
         if (send) {
             sendToggle {
                 transport(pullBack = false, supersedeRunning = true) { api.player.pause() }
@@ -4049,7 +4050,7 @@ object SongPlayer {
             playing = isPlaying; positionMs = pos; positionAt = SystemClock.elapsedRealtime(); durationMs = dur
             // Played on here (another device's resume through the Connect mirror): Spotify no longer waits for a play.
             if (isPlaying) spotifyDue = null
-            bufferingState.value = false
+            bufferingState.value = LocalPlayer.isBuffering() && !adState.value
             // A song an extension streams keeps its Spotify uri: its lyrics, Canvas and artists load as for Spotify.
             val uri = if (trackId.isNotBlank()) SPOTIFY_TRACK_PREFIX + trackId else "local:${t.id}"
             val songChanged = _nowPlaying.value.uri != uri
@@ -4187,12 +4188,14 @@ object SongPlayer {
         val uri = song.removePrefix(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)
         val request = handoffGeneration.get()
         val session = sessionGen.get()
+        bufferingState.value = true
         app.myspoti.host.android.MyspotiRuntime.scope.launch {
             val m = try { com.music.spotui.data.catalog.CatalogRuntime.spotifyMatchFor(uri) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 com.music.spotui.data.catalog.SpotifyMatch.Unavailable(e.message ?: e.javaClass.simpleName)
             }
             if (request != handoffGeneration.get() || session != sessionGen.get()) return@launch
             if (m !is com.music.spotui.data.catalog.SpotifyMatch.Found) {
+                bufferingState.value = false
                 AppLog.d("catalog: $uri not played on Spotify: $m")
                 com.music.spotui.data.catalog.SpotifyMatch.message(m)?.let { android.widget.Toast.makeText(Graph.app, it, android.widget.Toast.LENGTH_SHORT).show() }
                 return@launch

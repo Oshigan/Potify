@@ -114,7 +114,7 @@ fun LocalFilesScreen(navController: NavController) {
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     Column(
-                        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(headerTint(Color(0xFF2E5C46), 0f), com.music.spotui.ui.theme.PageFade)))
+                        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(headerTint(Color(0xFF202F72), 0f), com.music.spotui.ui.theme.PageFade)))
                             .statusBarsPadding().padding(horizontal = 16.dp),
                     ) {
                         Spacer(Modifier.height(56.dp))
@@ -136,12 +136,13 @@ fun LocalFilesScreen(navController: NavController) {
                             Icon(painterResource(R.drawable.ic_player_shuffle), stringResource(R.string.play_mode_item_shuffle_title), tint = AppText,
                                 modifier = Modifier.size(28.dp).pressable { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true) } })
                             Spacer(Modifier.width(20.dp))
+                            val localBuffering = playingLocal && SongPlayer.isBuffering && !SongPlayer.adPlaying
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.size(56.dp)
                                     .pressable(0.92f) {
                                         when {
-                                            playingLocal && SongPlayer.isPlaying() -> SongPlayer.pause()
+                                            playingLocal && (SongPlayer.isPlaying() || localBuffering) -> SongPlayer.pause()
                                             playingLocal -> SongPlayer.play()
                                             else -> tracks?.let { LocalPlayer.play(it, 0) }
                                         }
@@ -149,7 +150,7 @@ fun LocalFilesScreen(navController: NavController) {
                                     .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
                             ) {
                                 com.music.spotui.ui.components.PlayPauseIcon(playingLocal && SongPlayer.isPlaying(),
-                                    stringResource(R.string.content_description_play_button), tint = Color.Black, modifier = Modifier.size(26.dp))
+                                    stringResource(R.string.content_description_play_button), tint = Color.Black, modifier = Modifier.size(26.dp), loading = localBuffering)
                             }
                         }
                     }

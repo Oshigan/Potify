@@ -23,10 +23,14 @@ class YtMusicSignInActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val view = YtMusicSyncClient.host(this).signInView(
+        val pageHost = YtMusicSyncClient.host(this)
+        val view = pageHost.signInView(
             activity = this,
             signInUrl = YtMusicSyncClient.SIGN_IN_URL,
-            finished = YtMusicSyncClient::signInDone,
+            finished = { url ->
+                YtMusicSyncClient.signInDone(url) &&
+                    YtMusicSyncClient.signedIn(pageHost.cookies().getCookie(YtMusicSyncClient.ORIGIN))
+            },
             signedIn = YtMusicSyncClient::signedIn,
         ) { ok ->
             if (completed) return@signInView
