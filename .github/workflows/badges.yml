@@ -1,5 +1,5 @@
 # Updates downloads.json on the "badges" branch with historical + live release downloads
-# formatted in 100+ increments (500+, 600+, ...).
+# (exact count, refreshed automatically every 15 minutes and on every release).
 name: Update Downloads Badge
 
 on:
@@ -9,7 +9,7 @@ on:
   release:
     types: [published, edited, released]
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -33,13 +33,12 @@ jobs:
           live = int(sys.argv[1])
           offset = int(sys.argv[2])
           total = live + offset
-          milestone = (total // 100) * 100
-          message = f"{milestone}+" if milestone >= 100 else str(total)
           print(json.dumps({
               "schemaVersion": 1,
               "label": "Downloads",
-              "message": message,
+              "message": str(total),
               "color": "2ea44f",
+              "cacheSeconds": 300,
           }, indent=2))
           EOF
           cat /tmp/downloads.json
