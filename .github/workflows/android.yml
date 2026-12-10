@@ -150,11 +150,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          DELETED_DOWNLOADS=0
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            DELETED_DOWNLOADS=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[] | select(.name | endswith(".apk")) | .download_count] | add // 0')
             for asset in $(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name | select(endswith(".apk"))'); do
               gh release delete-asset "$GITHUB_REF_NAME" "$asset" --repo "$GITHUB_REPOSITORY" --yes
             done
           fi
+          echo "DELETED_DOWNLOADS=$DELETED_DOWNLOADS" >> "$GITHUB_ENV"
 
       - uses: softprops/action-gh-release@v3
         with:
@@ -163,5 +166,41 @@ jobs:
           generate_release_notes: true
           # "v2.0.0-beta.1": a pre-release, offered only to beta builds.
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+      - name: Update downloads badge
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin badges:badges || true
+          if git show-ref --verify --quiet refs/heads/badges; then
+            git checkout -f badges
+          else
+            git checkout --orphan badges
+            git rm -rf --quiet . || true
+          fi
+          OLD_OFFSET=$(cat offset.txt 2>/dev/null | tr -d '[:space:]' || true)
+          OLD_OFFSET="${OLD_OFFSET:-378}"
+          NEW_OFFSET=$((OLD_OFFSET + ${DELETED_DOWNLOADS:-0}))
+          echo "$NEW_OFFSET" > offset.txt
+          LIVE=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].assets[].download_count' | python3 -c 'import sys; print(sum(int(x) for x in sys.stdin if x.strip()))')
+          python3 - "$LIVE" "$NEW_OFFSET" > downloads.json <<'EOF'
+          import json, sys
+          total = int(sys.argv[1]) + int(sys.argv[2])
+          print(json.dumps({
+              "schemaVersion": 1,
+              "label": "Downloads",
+              "message": str(total),
+              "color": "2ea44f",
+              "cacheSeconds": 300,
+          }, indent=2))
+          EOF
+          git add downloads.json offset.txt
+          if [ -n "$(git status --porcelain)" ]; then
+            git commit -m "Preserve replaced APK downloads and update badge"
+            git push origin badges
+          fi
 
 

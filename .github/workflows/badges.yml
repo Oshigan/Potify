@@ -1,15 +1,14 @@
-# Updates downloads.json on the "badges" branch with historical + live release downloads
-# (exact count, refreshed automatically every 15 minutes and on every release).
+# Updates downloads.json on the "badges" branch with historical + live release downloads.
 name: Update Downloads Badge
 
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/badges.yml"]
   release:
     types: [published, edited, released]
   schedule:
-    - cron: "*/15 * * * *"
+    # Off-peak minutes (:11, :41) avoid top-of-quarter GitHub Actions cron drops.
+    - cron: "11,41 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -21,18 +20,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Compute downloads badge
+      - name: Update badges branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HISTORICAL_OFFSET: "378"
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin badges:badges || true
+          if git show-ref --verify --quiet refs/heads/badges; then
+            git checkout -f badges
+          else
+            git checkout --orphan badges
+            git rm -rf --quiet . || true
+          fi
+          OFFSET=$(cat offset.txt 2>/dev/null | tr -d '[:space:]' || true)
+          OFFSET="${OFFSET:-378}"
+          echo "$OFFSET" > offset.txt
           LIVE=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].assets[].download_count' | python3 -c 'import sys; print(sum(int(x) for x in sys.stdin if x.strip()))')
-          OFFSET="${HISTORICAL_OFFSET}"
-          python3 - "$LIVE" "$OFFSET" > /tmp/downloads.json <<'EOF'
+          python3 - "$LIVE" "$OFFSET" > downloads.json <<'EOF'
           import json, sys
-          live = int(sys.argv[1])
-          offset = int(sys.argv[2])
-          total = live + offset
+          total = int(sys.argv[1]) + int(sys.argv[2])
           print(json.dumps({
               "schemaVersion": 1,
               "label": "Downloads",
@@ -41,21 +48,8 @@ jobs:
               "cacheSeconds": 300,
           }, indent=2))
           EOF
-          cat /tmp/downloads.json
-
-      - name: Publish badges branch
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin badges:badges || true
-          if git show-ref --verify --quiet refs/heads/badges; then
-            git checkout badges
-          else
-            git checkout --orphan badges
-            git rm -rf . >/dev/null 2>&1 || true
-          fi
-          cp /tmp/downloads.json downloads.json
-          git add downloads.json
+          cat downloads.json
+          git add downloads.json offset.txt
           if [ -n "$(git status --porcelain)" ]; then
             git commit -m "Update downloads badge"
             git push origin badges
