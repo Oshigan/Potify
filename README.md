@@ -11,16 +11,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/amorish/Potify/releases/latest">
-    <img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" />
-  </a>
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Famorish%2FPotify">
-    <img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" />
-  </a>
+  <a href="https://github.com/amorish/Potify/releases/latest"><img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" /></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Famorish%2FPotify"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/amorish/Potify/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Famorish%2FPotify%2Fbadges%2Fdownloads.json&style=flat-square&cacheSeconds=1800" alt="Total Downloads" /></a>
+  <a href="https://github.com/amorish/Potify/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Famorish%2FPotify%2Fbadges%2Fdownloads.json&style=flat-square" alt="Total Downloads" /></a>
   <a href="https://github.com/amorish/Potify/releases/latest"><img src="https://img.shields.io/github/v/release/amorish/Potify?style=flat-square&color=1ED760&label=Release" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/amorish/Potify?style=flat-square" alt="License: GPL-3.0" /></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
