@@ -1,0 +1,63 @@
+# Updates downloads.json on the "badges" branch with historical + live release downloads
+# formatted in 100+ increments (500+, 600+, ...).
+name: Update Downloads Badge
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/badges.yml"]
+  release:
+    types: [published, edited, released]
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-badge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compute downloads badge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HISTORICAL_OFFSET: "378"
+        run: |
+          LIVE=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].assets[].download_count' | python3 -c 'import sys; print(sum(int(x) for x in sys.stdin if x.strip()))')
+          OFFSET="${HISTORICAL_OFFSET}"
+          python3 - "$LIVE" "$OFFSET" > /tmp/downloads.json <<'EOF'
+          import json, sys
+          live = int(sys.argv[1])
+          offset = int(sys.argv[2])
+          total = live + offset
+          milestone = (total // 100) * 100
+          message = f"{milestone}+" if milestone >= 100 else str(total)
+          print(json.dumps({
+              "schemaVersion": 1,
+              "label": "Downloads",
+              "message": message,
+              "color": "2ea44f",
+          }, indent=2))
+          EOF
+          cat /tmp/downloads.json
+
+      - name: Publish badges branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin badges:badges || true
+          if git show-ref --verify --quiet refs/heads/badges; then
+            git checkout badges
+          else
+            git checkout --orphan badges
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp /tmp/downloads.json downloads.json
+          git add downloads.json
+          if [ -n "$(git status --porcelain)" ]; then
+            git commit -m "Update downloads badge"
+            git push origin badges
+          fi
