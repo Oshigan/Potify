@@ -1,0 +1,53 @@
+package com.music.spotui.data.preferences
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AppIconPrefTest {
+    @Test
+    fun switchesAliasesAndTracksSelection() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        val pm = ctx.packageManager
+
+        // Every launcher alias referenced by AppIconPref must resolve in the merged manifest.
+        for (variant in AppIconPref.Variant.entries) {
+            val comp = ComponentName(ctx.packageName, "app.myspoti.engine" + variant.aliasSuffix)
+            val info = pm.getActivityInfo(comp, PackageManager.MATCH_DISABLED_COMPONENTS)
+            assertNotNull(info)
+        }
+
+        assertEquals(AppIconPref.Variant.DEFAULT, AppIconPref.current(ctx))
+
+        AppIconPref.apply(ctx, AppIconPref.Variant.SPOTIFY)
+        assertEquals(AppIconPref.Variant.SPOTIFY, AppIconPref.current(ctx))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherSpotify")),
+        )
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherGreen")),
+        )
+
+        AppIconPref.apply(ctx, AppIconPref.Variant.DEFAULT)
+        assertEquals(AppIconPref.Variant.DEFAULT, AppIconPref.current(ctx))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherGreen")),
+        )
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherSpotify")),
+        )
+    }
+}

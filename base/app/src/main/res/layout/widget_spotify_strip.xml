@@ -28,7 +28,7 @@
             android:layout_height="48dp"
             android:contentDescription="@null"
             android:scaleType="centerCrop"
-            android:src="@mipmap/ic_launcher" />
+            android:src="@drawable/widget_cover_default" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -66,8 +66,7 @@
             android:contentDescription="@string/widget_previous"
             android:padding="6dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/msp_ic_previous"
-            android:tint="#FFFFFFFF" />
+            android:src="@drawable/msp_ic_previous" />
 
         <ImageView
             android:id="@+id/widget_play"
@@ -88,8 +87,7 @@
             android:contentDescription="@string/widget_next"
             android:padding="6dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/msp_ic_next"
-            android:tint="#FFFFFFFF" />
+            android:src="@drawable/msp_ic_next" />
 
         <ImageView
             android:id="@+id/widget_logo"

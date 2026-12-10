@@ -306,7 +306,7 @@
         <!-- Home screen widget: now playing with controls. -->
         <receiver
             android:name="com.music.spotui.widget.NowPlayingWidget"
-            android:exported="false"
+            android:exported="true"
             android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

@@ -1624,11 +1624,23 @@ fun PlayerConnectRow(
                 modifier = Modifier.size(24.dp),
                 contentDescription = stringResource(R.string.mr_user_route_category_name),
             )
-            Column(modifier = Modifier.padding(start = 6.dp).widthIn(max = 220.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.padding(start = 8.dp).widthIn(max = 220.dp),
+            ) {
                 Text(
                     text = com.music.spotui.ui.components.activeDeviceLabel(),
                     color = com.music.spotui.ui.theme.AppAccent,
-                    fontSize = 12.sp,
+                    style = androidx.compose.material3.LocalTextStyle.current.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                        ),
+                    ),
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
@@ -1642,7 +1654,16 @@ fun PlayerConnectRow(
                 if (source.isNotBlank() && com.music.spotui.data.preferences.PlayerSourceLinePref.shown) Text(
                     text = source,
                     color = com.music.spotui.ui.theme.AppMuted,
-                    fontSize = 11.sp,
+                    style = androidx.compose.material3.LocalTextStyle.current.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                        ),
+                    ),
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     // A tap: what plays and its quality; a long press: the stats for nerds.

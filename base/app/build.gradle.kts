@@ -21,7 +21,7 @@ val automixLab = findProperty("automixLab") != null
 
 /** The ABIs a release has an APK for, and how they are named in it (UpdateChecker reads the same names). */
 val RELEASE_ABIS = listOf("arm64-v8a", "armeabi-v7a")
-val ABI_NAMES = mapOf("arm64-v8a" to "ARMv8", "armeabi-v7a" to "ARMv7")
+val ABI_NAMES = mapOf("arm64-v8a" to "arm64", "armeabi-v7a" to "arm32")
 /**
  * The first word of a release's APK names (UpdateChecker reads it from BuildConfig.APK_NAME). It
  * follows the app id: Myspoti's own releases (app.myspoti, app.myspoti.stable) are "Myspoti-...",
@@ -257,8 +257,8 @@ dependencies {
 }
 /**
  * `./gradlew :app:collectApks` after assembleRelease: the APKs under clear names in
- * build/release-apks/: Orpheon-2.4.0-ARMv8.apk (64-bit phones, almost all of them),
- * Orpheon-2.4.0-ARMv7.apk (32-bit), Orpheon-2.4.0-universal.apk (both) and Orpheon-2.4.0-TV.apk
+ * build/release-apks/: Orpheon-2.4.0-arm64.apk (64-bit phones, almost all of them),
+ * Orpheon-2.4.0-arm32.apk (32-bit), Orpheon-2.4.0-universal.apk (both) and Orpheon-2.4.0-TV.apk
  * (Android TV: the universal APK, since many TVs run 32-bit apps on a 64-bit chip). Betas are
  * Orpheon-Beta-..., the optimised dev builds Orpheon-dev-...
  */

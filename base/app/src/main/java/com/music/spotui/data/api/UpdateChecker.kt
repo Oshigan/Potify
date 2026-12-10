@@ -131,17 +131,19 @@ object UpdateChecker {
     }
 
     /** The ABIs a release carries one APK for, and their names in it (as app/build.gradle.kts `collectApks`). */
-    internal val RELEASE_ABIS = mapOf("arm64-v8a" to "ARMv8", "armeabi-v7a" to "ARMv7")
+    internal val RELEASE_ABIS = mapOf("arm64-v8a" to "arm64", "armeabi-v7a" to "arm32")
+    private val LEGACY_RELEASE_ABIS = mapOf("arm64-v8a" to "ARMv8", "armeabi-v7a" to "ARMv7")
 
     /** "v2.4.0", "2.5.0-beta.1": a version of the app, not some other tag ("automix2-build205"). */
     internal fun isVersionTag(tag: String): Boolean = Regex("v?\\d+(\\.\\d+)+(-[0-9A-Za-z.]+)?").matches(tag)
 
     /**
      * The release's APK download link for this app's channel and this phone. A release carries
-     * `<name>-<version>-ARMv8.apk`, `-ARMv7.apk`, `-universal.apk` and `-TV.apk` (betas:
+     * `<name>-<version>-arm64.apk`, `-arm32.apk`, `-universal.apk` and `-TV.apk` (betas:
      * `<name>-Beta-<version>-...`), [name] following the app id (see APK_NAME in
      * app/build.gradle.kts), and the first of [abis] (the phone's, most preferred first) that has
-     * one wins, so a 64-bit phone that also runs armeabi-v7a takes ARMv8. Only this app's and this
+     * one wins, so a 64-bit phone that also runs armeabi-v7a takes arm64. Legacy `-ARMv8`/`-ARMv7`
+     * asset names are accepted as fallbacks for older releases. Only this app's and this
      * channel's APK: another one (the other channel, or Myspoti's own `Myspoti-...` builds) is a
      * different package that Android cannot install over this one, so a name that matches none
      * (or no APK for this phone's ABIs) gives no link, and the release page opens instead.
@@ -151,8 +153,10 @@ object UpdateChecker {
         val version = release.optString("tag_name").removePrefix("v")
         val named = "${if (beta) "$name-Beta" else name}-$version"
         val byName = (0 until assets.length()).map { assets.getJSONObject(it) }.associateBy { it.optString("name") }
-        return abis.filter { it in RELEASE_ABIS }.map { "$named-${RELEASE_ABIS.getValue(it)}.apk" }
-            .firstNotNullOfOrNull { byName[it] }?.optString("browser_download_url").orEmpty()
+        return abis.filter { it in RELEASE_ABIS }.firstNotNullOfOrNull { abi ->
+            byName["$named-${RELEASE_ABIS.getValue(abi)}.apk"]
+                ?: LEGACY_RELEASE_ABIS[abi]?.let { legacy -> byName["$named-$legacy.apk"] }
+        }?.optString("browser_download_url").orEmpty()
     }
 
     /** This phone's ABIs, most preferred first. */

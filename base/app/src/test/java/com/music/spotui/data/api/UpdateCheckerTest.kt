@@ -15,6 +15,15 @@ class UpdateCheckerTest {
         assertEquals("https://x/v8.apk", UpdateChecker.apkAsset(r, beta = false, abis = arm64, name = "Potify"))
         assertEquals("https://x/v7.apk", UpdateChecker.apkAsset(r, beta = false, abis = listOf("armeabi-v7a", "armeabi"), name = "Potify"))
     }
+    @Test fun potifyPrefersArm64AndArm32AssetNames() {
+        val r = org.json.JSONObject("""{"tag_name":"v1.3.2","assets":[
+            {"name":"Potify-1.3.2-TV.apk","browser_download_url":"https://x/tv.apk"},
+            {"name":"Potify-1.3.2-universal.apk","browser_download_url":"https://x/universal.apk"},
+            {"name":"Potify-1.3.2-arm32.apk","browser_download_url":"https://x/arm32.apk"},
+            {"name":"Potify-1.3.2-arm64.apk","browser_download_url":"https://x/arm64.apk"}]}""")
+        assertEquals("https://x/arm64.apk", UpdateChecker.apkAsset(r, beta = false, abis = arm64, name = "Potify"))
+        assertEquals("https://x/arm32.apk", UpdateChecker.apkAsset(r, beta = false, abis = listOf("armeabi-v7a", "armeabi"), name = "Potify"))
+    }
     @Test fun numericHotfixIsNewerThanItsBase() {
         assertFalse(UpdateChecker.isNewer("1.0.4", "1.0.4-2"))
         assertTrue(UpdateChecker.isNewer("1.0.4-2", "1.0.4"))

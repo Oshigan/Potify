@@ -31,7 +31,7 @@
                 android:layout_height="84dp"
                 android:contentDescription="@null"
                 android:scaleType="centerCrop"
-                android:src="@mipmap/ic_launcher" />
+                android:src="@drawable/widget_cover_default" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -84,7 +84,7 @@
                         android:src="@drawable/ic_potify_widget_logo" />
                 </LinearLayout>
 
-                <Space
+                <FrameLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="1" />
@@ -102,10 +102,9 @@
                         android:contentDescription="@string/widget_previous"
                         android:padding="6dp"
                         android:scaleType="fitCenter"
-                        android:src="@drawable/msp_ic_previous"
-                        android:tint="#FFFFFFFF" />
+                        android:src="@drawable/msp_ic_previous" />
 
-                    <Space
+                    <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="1dp"
                         android:layout_weight="1" />
@@ -120,7 +119,7 @@
                         android:scaleType="fitCenter"
                         android:src="@drawable/msp_ic_play" />
 
-                    <Space
+                    <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="1dp"
                         android:layout_weight="1" />
@@ -132,8 +131,7 @@
                         android:contentDescription="@string/widget_next"
                         android:padding="6dp"
                         android:scaleType="fitCenter"
-                        android:src="@drawable/msp_ic_next"
-                        android:tint="#FFFFFFFF" />
+                        android:src="@drawable/msp_ic_next" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
@@ -156,11 +154,10 @@
                     android:layout_height="24dp"
                     android:layout_gravity="center"
                     android:contentDescription="@string/collection_liked_songs_title"
-                    android:src="@drawable/msp_ic_liked"
-                    android:tint="#FFFFFFFF" />
+                    android:src="@drawable/msp_ic_liked" />
             </FrameLayout>
 
-            <Space
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />
@@ -179,7 +176,7 @@
                     android:scaleType="fitCenter" />
             </FrameLayout>
 
-            <Space
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />
@@ -198,7 +195,7 @@
                     android:scaleType="fitCenter" />
             </FrameLayout>
 
-            <Space
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />

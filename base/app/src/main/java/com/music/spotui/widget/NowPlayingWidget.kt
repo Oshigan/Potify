@@ -103,7 +103,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             if (!coverUrl.isNullOrBlank() && coverUrl != this.coverUrl) {
                 io.launch {
                     val raw = fetchBitmap(coverUrl) ?: return@launch
-                    val rounded = roundSquareBitmap(raw, 256, 26f)
+                    val rounded = roundSquareBitmap(raw, 128, 14f)
                     val extracted = extractCardTint(raw)
                     if (raw !== rounded) raw.recycle()
                     if (shown.coverUrl != coverUrl) {
@@ -137,7 +137,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                 for (item in resolved) {
                     if (item.coverUrl.isNotBlank() && !tileBitmaps.containsKey(item.coverUrl)) {
                         fetchBitmap(item.coverUrl)?.let { raw ->
-                            tileBitmaps[item.coverUrl] = roundSquareBitmap(raw, 160, 20f)
+                            tileBitmaps[item.coverUrl] = roundSquareBitmap(raw, 96, 12f)
                             raw.recycle()
                         }
                     }
@@ -192,10 +192,10 @@ class NowPlayingWidget : AppWidgetProvider() {
             if (Build.VERSION.SDK_INT >= 31) {
                 val responsive = RemoteViews(
                     mapOf(
-                        SizeF(160f, 58f) to buildViews(context, R.layout.widget_spotify_small, tileSlots = 0),
-                        SizeF(255f, 58f) to buildViews(context, R.layout.widget_spotify_strip, tileSlots = 0),
-                        SizeF(175f, 165f) to buildViews(context, R.layout.widget_spotify_compact_card, tileSlots = 2),
-                        SizeF(265f, 165f) to buildViews(context, R.layout.widget_spotify_expanded, tileSlots = 3),
+                        SizeF(140f, 52f) to buildViews(context, R.layout.widget_spotify_small, tileSlots = 0),
+                        SizeF(240f, 52f) to buildViews(context, R.layout.widget_spotify_strip, tileSlots = 0),
+                        SizeF(165f, 125f) to buildViews(context, R.layout.widget_spotify_compact_card, tileSlots = 2),
+                        SizeF(240f, 125f) to buildViews(context, R.layout.widget_spotify_expanded, tileSlots = 3),
                     ),
                 )
                 manager.updateAppWidget(ids, responsive)
@@ -229,7 +229,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                 if (activeCover != null) {
                     setImageViewBitmap(R.id.widget_cover, activeCover)
                 } else {
-                    setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher)
+                    setImageViewResource(R.id.widget_cover, R.drawable.widget_cover_default)
                 }
 
                 setImageViewResource(
@@ -247,13 +247,12 @@ class NowPlayingWidget : AppWidgetProvider() {
                 }
 
                 val openApp = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                if (openApp != null) {
-                    val launchPi = PendingIntent.getActivity(
-                        context, 4, openApp, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                    )
-                    setOnClickPendingIntent(R.id.widget_root, launchPi)
-                    setOnClickPendingIntent(R.id.widget_logo, launchPi)
-                }
+                    ?: Intent(Intent.ACTION_MAIN).setClassName(context, "app.myspoti.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val launchPi = PendingIntent.getActivity(
+                    context, 4, openApp, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                setOnClickPendingIntent(R.id.widget_root, launchPi)
+                setOnClickPendingIntent(R.id.widget_logo, launchPi)
 
                 if (tileSlots > 0) {
                     setOnClickPendingIntent(R.id.widget_tile_1, routeIntent(context, LIKED_SONGS_URI, 10))

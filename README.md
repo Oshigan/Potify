@@ -1,7 +1,7 @@
 
 
 <p align="center">
-  <img src="docs/brand/app-icons_versions/app_logo_github.png" width="96" height="96" alt="Potify logo" />
+  <img src="docs/brand/app-icons_versions/app_logo_github.png" width="124" height="124" alt="Potify logo" />
 </p>
 
 <h1 align="center">Potify</h1>
@@ -12,17 +12,16 @@
 
 <p align="center">
   <a href="https://github.com/amorish/Potify/releases/latest">
-    <img src="https://img.shields.io/badge/GitHub-Get%20it%20on%20GitHub-181717?style=for-the-badge&logo=github&logoColor=white" alt="Get it on GitHub" />
+    <img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" />
   </a>
   <a href="https://apps.obtainium.im/redirect.html?r=obtainium://add/https://github.com/amorish/Potify">
-    <img src="https://img.shields.io/badge/Obtainium-Add%20to%20Obtainium-1ED760?style=for-the-badge&logo=android&logoColor=white" alt="Add to Obtainium" />
-  </a>
-  <a href="https://github.com/amorish/Potify/releases">
-    <img src="https://img.shields.io/github/downloads/amorish/Potify/total?style=for-the-badge&color=2ea44f&label=Downloads" alt="Total Downloads" />
+    <img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" />
   </a>
 </p>
 
 <p align="center">
+  <a href="https://hits.sh/github.com/amorish/Potify/"><img src="https://hits.sh/github.com/amorish/Potify.svg?style=flat-square&label=Views&color=1ED760&labelColor=555555" alt="Views" /></a>
+  <a href="https://github.com/amorish/Potify/releases"><img src="https://img.shields.io/github/downloads/amorish/Potify/total?style=flat-square&color=2ea44f&label=Downloads" alt="Total Downloads" /></a>
   <a href="https://github.com/amorish/Potify/releases/latest"><img src="https://img.shields.io/github/v/release/amorish/Potify?style=flat-square&color=1ED760&label=Release" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/amorish/Potify?style=flat-square" alt="License: GPL-3.0" /></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
@@ -45,7 +44,7 @@
 
 ## Download & Setup
 
-1. Grab the latest APK matching your device (`ARMv8`, `ARMv7`, `universal`, or `TV`) from [GitHub Releases](https://github.com/amorish/Potify/releases/latest), or track this repository in **Obtainium**.
+1. Grab the latest APK matching your device (`arm64`, `arm32`, `universal`, or `TV`) from [GitHub Releases](https://github.com/amorish/Potify/releases/latest), or track this repository in **Obtainium**.
 2. Install on **Android 10+** and sign in with your Spotify account (or choose **No account** for offline/extension playback).
 3. In-app updates can also be checked anytime inside **Settings -> About**.
 
