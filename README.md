@@ -24,7 +24,10 @@
 
 <p align="center">
   <img src="docs/brand/banner_github_potify.png" width="100%" alt="Potify Banner" />
+  <img src="docs/brand/banner_2.jpeg" width="100%" alt="Potify Banner 2" />
+  <img src="docs/brand/banner_3.jpeg" width="100%" alt="Potify Banner 3" />
 </p>
+
 
 ---
 
