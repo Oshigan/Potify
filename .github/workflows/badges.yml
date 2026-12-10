@@ -1,18 +1,27 @@
-# Updates downloads.json on the "badges" branch with historical + live release downloads.
+# Updates downloads.json monotonically on the "badges" branch with historical + live downloads.
 name: Update Downloads Badge
 
 on:
   push:
     branches: [main]
   release:
-    types: [published, edited, released]
+    types: [published, edited, deleted, released]
+  watch:
+    types: [started]
+  issues:
+    types: [opened, edited, closed]
+  fork:
   schedule:
-    # Off-peak minutes (:11, :41) avoid top-of-quarter GitHub Actions cron drops.
-    - cron: "11,41 * * * *"
+    # Single off-peak hourly minute (:23 UTC) avoids sub-hourly GitHub cron throttling.
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: update-badges-${{ github.repository }}
+  cancel-in-progress: false
 
 jobs:
   update-badge:
@@ -24,33 +33,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin badges:badges || true
-          if git show-ref --verify --quiet refs/heads/badges; then
-            git checkout -f badges
-          else
-            git checkout --orphan badges
-            git rm -rf --quiet . || true
-          fi
-          OFFSET=$(cat offset.txt 2>/dev/null | tr -d '[:space:]' || true)
-          OFFSET="${OFFSET:-378}"
-          echo "$OFFSET" > offset.txt
-          LIVE=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].assets[].download_count' | python3 -c 'import sys; print(sum(int(x) for x in sys.stdin if x.strip()))')
-          python3 - "$LIVE" "$OFFSET" > downloads.json <<'EOF'
-          import json, sys
-          total = int(sys.argv[1]) + int(sys.argv[2])
-          print(json.dumps({
-              "schemaVersion": 1,
-              "label": "Downloads",
-              "message": str(total),
-              "color": "2ea44f",
-              "cacheSeconds": 300,
-          }, indent=2))
-          EOF
-          cat downloads.json
-          git add downloads.json offset.txt
-          if [ -n "$(git status --porcelain)" ]; then
-            git commit -m "Update downloads badge"
-            git push origin badges
-          fi
+          cp .github/scripts/update_downloads_badge.py /tmp/update_downloads_badge.py
+          python3 /tmp/update_downloads_badge.py --publish --commit-message "Update downloads badge"
