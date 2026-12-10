@@ -14,7 +14,7 @@
   <a href="https://github.com/amorish/Potify/releases/latest">
     <img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" />
   </a>
-  <a href="https://apps.obtainium.im/redirect.html?r=obtainium://add/https://github.com/amorish/Potify">
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Famorish%2FPotify">
     <img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" />
   </a>
 </p>
