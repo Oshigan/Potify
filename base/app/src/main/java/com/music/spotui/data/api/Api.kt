@@ -44,6 +44,19 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.contentOrNull
 
+data class CategoryShelf(
+    val title: String,
+    val subtitle: String = "",
+    val items: List<MediaCard>,
+)
+
+data class CategoryBrowsePage(
+    val uri: String?,
+    val title: String,
+    val shelves: List<CategoryShelf>,
+    val fallbackEntries: List<LibraryEntry>,
+)
+
 /**
  * The UI's data source, over [MyspotiApi]. Keeps the `Flow<Response<...>>` contract the
  * ViewModels use; every call maps the API's models to the UI's ones.
@@ -104,6 +117,7 @@ class Api constructor(
             facets.clear()
             LikedCache.tracks = null
             ArtistCache.map.clear()
+            CanvasCache.map.clear()
             ScreenCache.clear()
         }
     }
@@ -163,6 +177,9 @@ class Api constructor(
 
     private suspend fun diskHome(): HomeFeedModel? =
         withContext(Dispatchers.IO) { ScreenCache.home.read() }?.also { HomeCache.home = it }
+
+    private suspend fun diskHomeFacet(facet: String): HomeFeedModel? =
+        withContext(Dispatchers.IO) { ScreenCache.homeFacet(facet).read() }?.also { HomeCache.facets[facet] = it }
 
     private fun notSignedIn() = context.getString(R.string.not_signed_in)
 
@@ -302,8 +319,30 @@ class Api constructor(
                 description = c.description.orEmpty(),
                 trackCount = c.trackCount ?: 0,
             )
-            MediaKind.SHOW, MediaKind.AUDIOBOOK -> HomeItem.Show(id = id, name = c.title, imageUrl = image, subtitle = c.subtitle.orEmpty(), isEpisode = false, uri = c.uri)
-            MediaKind.EPISODE, MediaKind.CHAPTER -> HomeItem.Show(id = id, name = c.title, imageUrl = image, subtitle = c.subtitle.orEmpty(), isEpisode = true, uri = c.uri)
+            MediaKind.SHOW, MediaKind.AUDIOBOOK -> HomeItem.Show(
+                id = id,
+                name = c.title,
+                imageUrl = image,
+                subtitle = c.subtitle.orEmpty(),
+                isEpisode = false,
+                uri = c.uri,
+                description = c.description.orEmpty(),
+                releaseDate = c.releaseDate.orEmpty(),
+                durationMs = c.durationMs,
+                previewUrl = c.previewUrl.orEmpty(),
+            )
+            MediaKind.EPISODE, MediaKind.CHAPTER -> HomeItem.Show(
+                id = id,
+                name = c.title,
+                imageUrl = image,
+                subtitle = c.subtitle.orEmpty(),
+                isEpisode = true,
+                uri = c.uri,
+                description = c.description.orEmpty(),
+                releaseDate = c.releaseDate.orEmpty(),
+                durationMs = c.durationMs,
+                previewUrl = c.previewUrl.orEmpty(),
+            )
             MediaKind.COLLECTION -> HomeItem.Playlist(name = c.title, imageUrl = image.ifBlank { LIKED_COVER }, subtitle = context.getString(R.string.assisted_curation_search_playlist), id = LIKED_SONGS_ID)
             else -> null
         }
@@ -427,8 +466,12 @@ class Api constructor(
 
     /** [facet]: "" (all), "music-chip", "podcasts-chip", "audiobooks-chip", or a sub-chip Spotify sent (HomeSubChips). */
     suspend fun getHomeFeed(facet: String = ""): Flow<Response<HomeFeedModel>> = flow {
-        val cached = if (facet.isEmpty()) HomeCache.home ?: diskHome() else HomeCache.facets[facet]
+        val cached = if (facet.isEmpty()) HomeCache.home ?: diskHome() else HomeCache.facets[facet] ?: diskHomeFacet(facet)
         cached?.let { emit(Response.Success(it)) } ?: emit(Response.Loading())
+        if (!com.music.spotui.data.offline.OfflineStore.isOnline(context)) {
+            if (cached == null) emit(Response.Error(context.getString(R.string.home_offline_title)))
+            return@flow
+        }
         if (!ready()) { if (cached == null) emit(Response.Error(notSignedIn())); return@flow }
         // Any facet Spotify offers: a top chip, or one opened beside it (Music > Following).
         runCatching { api.home.feed(facet, itemsPerShelf = 20) }.fold(
@@ -451,7 +494,14 @@ class Api constructor(
                     }
                 }
                 val model = HomeFeedModel(greeting = feed.greeting, sections = sections)
-                if (facet.isEmpty()) { HomeCache.home = model; ScreenCache.home.write(model); com.music.spotui.widget.NowPlayingWidget.refreshShortcuts(com.music.spotui.di.Graph.app) } else HomeCache.facets[facet] = model
+                if (facet.isEmpty()) {
+                    HomeCache.home = model
+                    ScreenCache.home.write(model)
+                    com.music.spotui.widget.NowPlayingWidget.refreshShortcuts(com.music.spotui.di.Graph.app)
+                } else {
+                    HomeCache.facets[facet] = model
+                    ScreenCache.homeFacet(facet).write(model)
+                }
                 emit(Response.Success(model))
             },
             onFailure = { Log.e("Api", "getHomeFeed failed", it); if (cached == null) emit(Response.Error(it.message ?: "error")) },
@@ -534,10 +584,12 @@ class Api constructor(
         val rawId = showId.substringAfterLast(':')
         val uri = if (showId.startsWith("spotify:")) showId else "spotify:show:$rawId"
         val bookUri = "spotify:audiobook:$rawId"
-        val head = if (uri.startsWith("spotify:show:")) runCatching { api.podcasts.show(uri) }.getOrNull() else null
+        val head = if (!uri.startsWith("spotify:audiobook:")) {
+            try { api.podcasts.show(uri) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        } else null
         val rows = ArrayList<SongsModel>()
         var failure: Throwable? = null
-        var audiobook = false
+        var audiobook = uri.startsWith("spotify:audiobook:")
         var book: app.myspoti.api.Audiobook? = null
 
         if (!uri.startsWith("spotify:audiobook:")) {
@@ -558,32 +610,121 @@ class Api constructor(
         }
 
         if (rows.isEmpty()) {
-            // A book: its chapters come from queryBookChapters, not from the episodes query.
-            audiobook = true
-            book = runCatching { api.podcasts.audiobook(bookUri) }.getOrNull()
-            try {
-                var offset = 0
-                loop@ for (page in 0 until MAX_EPISODE_PAGES) {
-                    val p = api.podcasts.chapters(bookUri, offset, 50)
-                    if (p.items.isEmpty()) break@loop
-                    rows += p.items.map(::episodeSong)
-                    emit(Response.Success(pageOf(rawId, head, book, rows, audiobook = true)))
-                    offset = p.nextOffset ?: break@loop
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (rows.isEmpty()) failure = e
+            // Home audiobooks often arrive with `spotify:show:<id>` URIs; probe both show and audiobook URIs.
+            val candidates = if (uri.startsWith("spotify:audiobook:")) {
+                listOf(bookUri, "spotify:show:$rawId").distinct()
+            } else {
+                listOf(uri, bookUri).distinct()
             }
+            for (cand in candidates) {
+                val found = try {
+                    api.podcasts.audiobook(cand)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (failure == null) failure = e
+                    null
+                }
+                if (found != null && (found.name.isNotBlank() || found.authors.isNotEmpty() || found.narrators.isNotEmpty() || !found.description.isNullOrBlank() || found.images.isNotEmpty())) {
+                    book = found
+                    break
+                }
+            }
+            var chaptersResponded = false
+            for (cand in candidates) {
+                try {
+                    var offset = 0
+                    loop@ for (page in 0 until MAX_EPISODE_PAGES) {
+                        val p = api.podcasts.chapters(cand, offset, 50)
+                        chaptersResponded = true
+                        if (p.items.isEmpty()) break@loop
+                        rows += p.items.map(::episodeSong)
+                        emit(Response.Success(pageOf(rawId, head, book, rows, audiobook = true)))
+                        offset = p.nextOffset ?: break@loop
+                    }
+                    if (rows.isNotEmpty()) {
+                        failure = null
+                        break
+                    }
+                    if (chaptersResponded) failure = null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (rows.isEmpty() && !chaptersResponded) failure = e
+                }
+            }
+            val homeFallback = homeAudiobookFallback(rawId, bookUri)
+            if (homeFallback != null) {
+                book = mergeAudiobook(book, homeFallback)
+            }
+            audiobook = uri.startsWith("spotify:audiobook:") ||
+                chaptersResponded ||
+                rows.isNotEmpty() ||
+                homeFallback != null ||
+                (book != null && (book.uri.startsWith("spotify:audiobook:") || book.authors.isNotEmpty() || book.narrators.isNotEmpty() || book.chapterCount > 0))
         }
 
-        if (rows.isEmpty() && failure != null) {
+        if (rows.isEmpty() && head == null && book == null && failure != null) {
             Log.e("Api", "getShowPage failed", failure)
             emit(Response.Error(failure.message ?: "error"))
             return@flow
         }
-        SongPlayer.registerContext(rows.map { it.url }, showContextUri(rawId, book?.uri, audiobook))
-        emit(Response.Success(pageOf(rawId, head, book, rows, audiobook)))
+        val page = pageOf(rawId, head, book, rows, audiobook)
+        SongPlayer.registerContext(rows.map { it.url }, page.contextUri)
+        emit(Response.Success(page))
+    }
+
+    private suspend fun homeAudiobookFallback(rawId: String, fallbackUri: String): app.myspoti.api.Audiobook? {
+        fun findIn(feed: HomeFeedModel?): HomeItem.Show? = feed?.sections?.asSequence()
+            ?.flatMap { it.items.asSequence() }
+            ?.filterIsInstance<HomeItem.Show>()
+            ?.firstOrNull { it.id == rawId || it.uri.substringAfterLast(':') == rawId }
+
+        var fromBooksFacet = false
+        var item = findIn(HomeCache.facets["audiobooks-chip"])?.also { fromBooksFacet = true }
+        if (item == null) {
+            item = (sequenceOf(HomeCache.home).filterNotNull() + HomeCache.facets.values.asSequence())
+                .mapNotNull(::findIn)
+                .firstOrNull()
+        }
+        if (item == null) {
+            item = withContext(Dispatchers.IO) { runCatching { findIn(ScreenCache.homeFacet("audiobooks-chip").read()) }.getOrNull() }
+                ?.also { fromBooksFacet = true }
+                ?: withContext(Dispatchers.IO) { runCatching { findIn(ScreenCache.home.read()) }.getOrNull() }
+        }
+        val match = item ?: return null
+        val authorsMatch = Regex("(?im)^Author\\(s\\):\\s*(.+)$").find(match.description)?.groupValues?.getOrNull(1)
+        val narratorsMatch = Regex("(?im)^Narrator\\(s\\):\\s*(.+)$").find(match.description)?.groupValues?.getOrNull(1)
+        val authors = (authorsMatch ?: match.subtitle.takeIf { fromBooksFacet })
+            ?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
+        val narrators = narratorsMatch?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
+        val isBook = fromBooksFacet || match.uri.startsWith("spotify:audiobook:") || authorsMatch != null || narratorsMatch != null
+        if (!isBook) return null
+        return app.myspoti.api.Audiobook(
+            uri = match.uri.ifBlank { fallbackUri },
+            name = match.name,
+            authors = authors,
+            narrators = narrators,
+            description = match.description.ifBlank { null },
+            images = listOfNotNull(match.imageUrl.takeIf { it.isNotBlank() }?.let { Image(it, null, null) }),
+            chapterCount = 0,
+        )
+    }
+
+    private fun mergeAudiobook(
+        primary: app.myspoti.api.Audiobook?,
+        fallback: app.myspoti.api.Audiobook,
+    ): app.myspoti.api.Audiobook {
+        if (primary == null) return fallback
+        return app.myspoti.api.Audiobook(
+            uri = primary.uri.ifBlank { fallback.uri },
+            name = primary.name.ifBlank { fallback.name },
+            authors = primary.authors.ifEmpty { fallback.authors },
+            narrators = primary.narrators.ifEmpty { fallback.narrators },
+            description = primary.description?.takeIf { it.isNotBlank() } ?: fallback.description,
+            images = primary.images.ifEmpty { fallback.images },
+            chapterCount = primary.chapterCount,
+        )
     }
 
     private fun pageOf(
@@ -598,11 +739,11 @@ class Api constructor(
             .ifBlank { rows.firstOrNull()?.coverUri.orEmpty() }
         val model = PodcastModel(
             id = showId,
-            name = head?.name ?: book?.name ?: rows.firstOrNull()?.album.orEmpty(),
+            name = head?.name?.takeIf { it.isNotBlank() } ?: book?.name?.takeIf { it.isNotBlank() } ?: rows.firstOrNull()?.album.orEmpty(),
             publisher = head?.publisher?.takeIf { it.isNotBlank() }
                 ?: book?.authors?.joinToString(", ").orEmpty(),
             coverUri = cover,
-            description = head?.description ?: book?.description?.let { app.myspoti.spotify.stripHtml(it) }.orEmpty(),
+            description = head?.description?.takeIf { it.isNotBlank() } ?: book?.description?.let { app.myspoti.spotify.stripHtml(it) }.orEmpty(),
             rating = head?.rating ?: 0.0,
             saved = head?.saved == true,
             authors = book?.authors.orEmpty(),
@@ -678,6 +819,11 @@ class Api constructor(
     suspend fun radioPlaylistId(seedUri: String): String? =
         if (!ready()) null else runCatching { api.extras.radio(seedUri) }.getOrNull()?.substringAfterLast(':')
 
+    private suspend fun categoryPageUri(genre: String): String? = when {
+        genre.startsWith("spotify:page:") || genre.startsWith("spotify:genre:") -> genre
+        else -> runCatching { api.home.categories() }.getOrNull()?.firstOrNull { it.title.equals(genre, ignoreCase = true) }?.uri
+    }
+
     /**
      * A browse category: Spotify's own category page when [genre] is a page/genre uri or id,
      * else playlists matching the name.
@@ -686,10 +832,7 @@ class Api constructor(
         emit(Response.Loading())
         if (genre.isBlank()) { emit(Response.Success(emptyList())); return@flow }
         if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
-        val pageUri = when {
-            genre.startsWith("spotify:page:") || genre.startsWith("spotify:genre:") -> genre
-            else -> runCatching { api.home.categories() }.getOrNull()?.firstOrNull { it.title.equals(genre, ignoreCase = true) }?.uri
-        }
+        val pageUri = categoryPageUri(genre)
         val entries = runCatching {
             if (pageUri != null) {
                 // Shows, episodes and books too: the Podcasts and Documentaries pages hold little else
@@ -706,8 +849,55 @@ class Api constructor(
         )
     }
 
+    /**
+     * Structured browse category page keeping Spotify's shelves (playlists, albums, artists,
+     * shows, sub-genres) intact; falls back to playlist search when no page uri resolves.
+     */
+    suspend fun getCategoryBrowse(genre: String): Flow<Response<CategoryBrowsePage>> = flow {
+        emit(Response.Loading())
+        if (genre.isBlank()) {
+            emit(Response.Success(CategoryBrowsePage(uri = null, title = "", shelves = emptyList(), fallbackEntries = emptyList())))
+            return@flow
+        }
+        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        val pageUri = categoryPageUri(genre)
+        val result = runCatching {
+            if (pageUri != null) {
+                val page = api.home.category(pageUri)
+                val shelves = page.shelves.mapNotNull { shelf ->
+                    val filtered = shelf.items.distinctBy { it.uri }.filter { it.kind in BROWSE_KINDS }
+                    if (filtered.isEmpty()) null
+                    else CategoryShelf(
+                        title = shelf.title.orEmpty(),
+                        subtitle = shelf.subtitle.orEmpty(),
+                        items = filtered,
+                    )
+                }
+                CategoryBrowsePage(
+                    uri = pageUri,
+                    title = page.title,
+                    shelves = shelves,
+                    fallbackEntries = emptyList(),
+                )
+            } else {
+                val entries = api.search.playlists(genre, limit = 24).items.map(::playlistEntry)
+                CategoryBrowsePage(
+                    uri = null,
+                    title = genre,
+                    shelves = emptyList(),
+                    fallbackEntries = entries,
+                )
+            }
+        }
+        result.fold(
+            onSuccess = { emit(Response.Success(it)) },
+            onFailure = { Log.e("Api", "getCategoryBrowse failed", it); emit(Response.Error(it.message ?: "error")) },
+        )
+    }
+
     /** What a browse category page lists: the cards a tap can open. */
     private val CATEGORY_KINDS = setOf(MediaKind.PLAYLIST, MediaKind.ALBUM, MediaKind.SHOW, MediaKind.EPISODE, MediaKind.AUDIOBOOK, MediaKind.CHAPTER)
+    private val BROWSE_KINDS = CATEGORY_KINDS + setOf(MediaKind.ARTIST, MediaKind.GENRE)
 
     // ── Artists ──
 
@@ -1187,12 +1377,26 @@ class Api constructor(
         )
     }
 
-    /** The looping Canvas video for a track, cached per track (also when there is none). */
+    /**
+     * The looping Canvas video for a track, cached per track (also when Spotify confirms there is none).
+     * Cancellations, pre-sign-in waits, and transient errors throw instead of poisoning [CanvasCache].
+     */
     suspend fun getCanvasUrl(trackId: String): String? {
         if (trackId.isBlank()) return null
         CanvasCache.map[trackId]?.let { return it.value }
-        if (!ready()) return null
-        val url = runCatching { api.extras.canvas("spotify:track:$trackId")?.videoUrl }.getOrNull()
+        if (!readyToRead()) throw IllegalStateException("Spotify not ready for Canvas lookup")
+        val canvas = try {
+            api.extras.canvas("spotify:track:$trackId")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("Api", "getCanvasUrl($trackId) failed: ${e.message}")
+            throw e
+        }
+        val url = canvas?.takeUnless { it.type.equals("IMAGE", ignoreCase = true) }
+            ?.videoUrl
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
         CanvasCache.map[trackId] = CanvasCache.Entry(url)
         return url
     }

@@ -390,7 +390,7 @@ internal fun ExtIcon(id: String, name: String, iconUrl: String?, bytes: ByteArra
         value = bytes?.let { b -> withContext(Dispatchers.Default) { runCatching { decodeSampled(b, targetPx) }.getOrNull() } }
     }
     val icon = bitmap
-    Box(Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(tint), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(RoundedCornerShape((size.value * 0.26f).dp)).background(tint), contentAlignment = Alignment.Center) {
         Text(name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.42f).sp)
         when {
             icon != null -> Image(icon, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -436,7 +436,21 @@ internal fun stateLine(e: com.music.spotui.extensions.InstalledExtension, error:
 internal val Problem = Color(0xFFE5534B)
 
 @Composable
-internal fun VersionPill(version: String) = ExtPill(if (version.startsWith("v")) version else "v$version", AppMuted, tone(0xFF2A2A2A))
+internal fun VersionPill(version: String) {
+    val label = if (version.startsWith("v")) version else "v$version"
+    Text(
+        label,
+        color = AppMuted,
+        fontSize = 11.sp,
+        maxLines = 1,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(tone(0xFF222222))
+            .border(1.dp, tone(0xFF323232), RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 1.dp),
+    )
+}
 
 @Composable
 internal fun ExtPill(text: String, color: Color, background: Color) =
@@ -458,20 +472,27 @@ internal fun ActionIcons(asks: List<Ask>, max: Int = 6) {
 /** The one state button of a store row: Install, Update (tonal), Installed (outlined), or a spinner. */
 @Composable
 internal fun StateButton(action: StoreAction, busy: Boolean, large: Boolean = false, onInstall: () -> Unit, onOpen: () -> Unit) {
-    val h = if (large) 44.dp else 32.dp
-    val pad = PaddingValues(horizontal = if (large) 24.dp else 14.dp)
-    val mod = Modifier.height(h).let { if (large) it.fillMaxWidth() else it.widthIn(min = 92.dp) }
-    val text = @Composable { id: Int -> Text(stringResource(id), fontSize = if (large) 15.sp else 13.sp, maxLines = 1) }
+    val h = if (large) 46.dp else 34.dp
+    val pad = PaddingValues(horizontal = if (large) 24.dp else 18.dp)
+    val mod = Modifier.height(h).let { if (large) it.fillMaxWidth() else it.widthIn(min = 84.dp) }
+    val text = @Composable { id: Int, bold: Boolean ->
+        Text(
+            stringResource(id),
+            fontSize = if (large) 15.sp else 13.sp,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
     when {
         busy -> Box(mod, contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), color = AppAccent, strokeWidth = 2.dp) }
-        action == StoreAction.INSTALL -> Button(onInstall, mod, contentPadding = pad,
-            colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = Color.Black)) { text(R.string.extensions_install) }
-        action == StoreAction.UPDATE -> FilledTonalButton(onInstall, mod, contentPadding = pad,
-            colors = ButtonDefaults.filledTonalButtonColors(containerColor = AppAccent.copy(alpha = 0.22f), contentColor = AppAccent)) { text(R.string.extensions_update) }
-        action == StoreAction.INSTALLED -> OutlinedButton(onOpen, mod, contentPadding = pad,
-            border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.6f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = AppText)) { text(R.string.extensions_up_to_date) }
-        else -> OutlinedButton({}, mod, enabled = false, contentPadding = pad,
-            border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.3f))) { text(R.string.extensions_install) }
+        action == StoreAction.INSTALL -> Button(onInstall, mod, shape = RoundedCornerShape(50), contentPadding = pad,
+            colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = Color.Black)) { text(R.string.extensions_install, true) }
+        action == StoreAction.UPDATE -> FilledTonalButton(onInstall, mod, shape = RoundedCornerShape(50), contentPadding = pad,
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = AppAccent.copy(alpha = 0.22f), contentColor = AppAccent)) { text(R.string.extensions_update, true) }
+        action == StoreAction.INSTALLED -> OutlinedButton(onOpen, mod, shape = RoundedCornerShape(50), contentPadding = pad,
+            border = BorderStroke(1.dp, tone(0xFF3A3A3A)), colors = ButtonDefaults.outlinedButtonColors(contentColor = AppText)) { text(R.string.extensions_up_to_date, false) }
+        else -> OutlinedButton({}, mod, enabled = false, shape = RoundedCornerShape(50), contentPadding = pad,
+            border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.3f))) { text(R.string.extensions_install, false) }
     }
 }
 
@@ -483,13 +504,50 @@ internal fun Dot(color: Color, size: Dp = 10.dp) =
 // ── Small pieces, as on the settings page ──
 
 @Composable
-internal fun Page(titleRes: Int?, navController: NavController, title: String? = null, top: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill).statusBarsPadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(4.dp)) {
-            IconButton(onClick = { navController.popBackStack() }) {
+internal fun Page(
+    titleRes: Int?,
+    navController: NavController,
+    title: String? = null,
+    onSearch: (() -> Unit)? = null,
+    top: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(56.dp)
+                .padding(horizontal = 4.dp),
+        ) {
+            IconButton(
+                onClick = { navController.popBackStack() },
+                modifier = Modifier.align(Alignment.CenterStart),
+            ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
             }
-            Text(title ?: stringResource(titleRes!!), color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = title ?: stringResource(titleRes!!),
+                color = AppText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
+            )
+            if (onSearch != null) {
+                IconButton(
+                    onClick = onSearch,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
+                    Icon(
+                        painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_search_big),
+                        contentDescription = stringResource(R.string.extensions_search),
+                        tint = AppText,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
         }
         top()
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) { content() }
@@ -501,8 +559,13 @@ internal fun ExtSection(title: Int) = ExtSection(stringResource(title))
 
 @Composable
 internal fun ExtSection(title: String) {
-    Text(title.uppercase(), color = AppAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-        letterSpacing = 1.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp))
+    Text(
+        text = title,
+        color = AppText,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+    )
 }
 
 @Composable

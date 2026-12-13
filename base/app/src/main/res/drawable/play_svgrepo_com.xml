@@ -4,5 +4,7 @@
     android:height="28dp"
     android:viewportWidth="28"
     android:viewportHeight="28">
-    <path android:pathData="M19.6176 14.6274C20.1275 14.3486 20.1275 13.6514 19.6176 13.3726L8.14706 7.09815C7.63726 6.81928 7 7.16786 7 7.72559V20.2744C7 20.8321 7.63725 21.1807 8.14706 20.9019L19.6176 14.6274Z" android:fillColor="#FFFFFFFF" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.75,6.81 Q8.75,5.70 9.85,6.26 L21.74,13.17 Q22.85,14.00 21.74,14.83 L9.85,21.47 Q8.75,22.02 8.75,20.91 Z" />
 </vector>

@@ -108,8 +108,8 @@ fun SpotuiTheme(
         typography = Typography,
     ) {
         // Bare Text() uses LocalTextStyle, which MaterialTheme does NOT derive
-        // from the typography — so provide Montserrat as the global default so
-        // every screen picks it up without touching each Text call.
+        // from the typography — so provide AppSans (Plus Jakarta Sans) as the global
+        // default with subtle negative tracking for Plus Jakarta Sans's wider metrics.
         // An extension's look may make the text a little smaller or larger (ui.styles.text.scale).
         val density = androidx.compose.ui.platform.LocalDensity.current
         val scale = com.music.spotui.extensions.ExtensionLook.textScale
@@ -119,8 +119,8 @@ fun SpotuiTheme(
         ) {
             androidx.compose.material3.ProvideTextStyle(
                 value = androidx.compose.material3.LocalTextStyle.current.copy(
-                    fontFamily = Montserrat,
-                    letterSpacing = (-0.2).sp,
+                    fontFamily = AppSans,
+                    letterSpacing = (-0.15).sp,
                 ),
                 content = content,
             )

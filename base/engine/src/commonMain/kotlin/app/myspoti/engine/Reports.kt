@@ -18,7 +18,7 @@ import kotlinx.serialization.json.putJsonObject
  * audio is playing.
  */
 internal class Playback(
-    val stateId: String,
+    @Volatile var stateId: String,
     val track: SmTrack,
     val file: ChosenFile,
     val media: PlayableMedia,

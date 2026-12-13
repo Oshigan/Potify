@@ -265,7 +265,7 @@ fun LibraryScreen(navController: NavController) {
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = AppText, fontSize = 15.sp),
+                    textStyle = androidx.compose.material3.LocalTextStyle.current.copy(color = AppText, fontSize = 15.sp),
                     modifier = Modifier
                         .weight(1f)
                         .padding(8.dp, 10.dp)

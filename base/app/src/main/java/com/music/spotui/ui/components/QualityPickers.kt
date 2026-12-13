@@ -41,7 +41,7 @@ import com.music.spotui.data.preferences.setStreamingQuality
 
 /** The streaming levels of the Web Player, one choice; saved and applied at once. */
 @Composable
-fun StreamingQualityPicker(modifier: Modifier = Modifier, cellular: Boolean = false, title: Int = R.string.quality_streaming_title) {
+fun StreamingQualityPicker(modifier: Modifier = Modifier, cellular: Boolean = false, title: Int = R.string.quality_streaming_title, cardContainer: Boolean = false) {
     val ctx = LocalContext.current
     var current by remember(cellular) { mutableStateOf(getStreamingQuality(ctx, cellular)) }
     // Very high (256 kbit/s) is the Web Player's level for Premium accounts: offered once the plan
@@ -61,13 +61,15 @@ fun StreamingQualityPicker(modifier: Modifier = Modifier, cellular: Boolean = fa
         ),
         selected = current,
         onSelect = { current = it; setStreamingQuality(ctx, it, cellular) },
+        cardContainer = cardContainer,
+        highlightSelectedDetail = false,
         modifier = modifier,
     )
 }
 
 /** Downloads: off, FLAC CD quality or FLAC hi-res; saved at once. */
 @Composable
-fun DownloadQualityPicker(modifier: Modifier = Modifier) {
+fun DownloadQualityPicker(modifier: Modifier = Modifier, cardContainer: Boolean = false) {
     val ctx = LocalContext.current
     var current by remember { mutableStateOf(getDownloadQuality(ctx)) }
     QualityGroup(
@@ -82,6 +84,8 @@ fun DownloadQualityPicker(modifier: Modifier = Modifier) {
         ),
         selected = current,
         onSelect = { current = it; setDownloadQuality(ctx, it) },
+        cardContainer = cardContainer,
+        highlightSelectedDetail = true,
         modifier = modifier,
     )
 }
@@ -90,27 +94,54 @@ private class Option<T>(val value: T, val label: Int, val detail: Int)
 
 @Composable
 private fun <T> QualityGroup(
-    title: String, detail: String, options: List<Option<T>>, selected: T,
-    onSelect: (T) -> Unit, modifier: Modifier = Modifier,
+    title: String,
+    detail: String,
+    options: List<Option<T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    cardContainer: Boolean = false,
+    highlightSelectedDetail: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth().selectableGroup()) {
-        Text(title, color = AppText, fontSize = 17.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-        Text(detail, color = AppMuted, fontSize = 13.sp,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp))
+        Text(
+            text = title,
+            color = AppText,
+            fontSize = if (cardContainer) 18.sp else 17.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (cardContainer) 20.dp else 4.dp, bottom = 2.dp),
+        )
+        Text(
+            text = detail,
+            color = AppMuted,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+        )
         for (o in options) {
             val on = o.value == selected
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
                     .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(o.value) })
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             ) {
-                RadioButton(selected = on, onClick = null, modifier = Modifier.padding(horizontal = 8.dp),
-                    colors = RadioButtonDefaults.colors(selectedColor = AppAccent, unselectedColor = AppMuted))
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(stringResource(o.label), color = if (on) AppAccent else AppText, fontSize = 16.sp)
-                    Text(stringResource(o.detail), color = AppMuted, fontSize = 12.sp)
+                RadioButton(
+                    selected = on,
+                    onClick = null,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    colors = RadioButtonDefaults.colors(selectedColor = AppAccent, unselectedColor = AppMuted),
+                )
+                Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                    Text(stringResource(o.label), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        stringResource(o.detail),
+                        color = if (highlightSelectedDetail && on) AppAccent else AppMuted,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                    )
                 }
             }
         }

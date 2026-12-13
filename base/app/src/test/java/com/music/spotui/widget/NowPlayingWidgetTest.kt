@@ -19,10 +19,13 @@ class NowPlayingWidgetTest {
         val ctx: Context = RuntimeEnvironment.getApplication()
         val host = FrameLayout(ctx)
         val layouts = listOf(
+            R.layout.widget_spotify_tiny,
             R.layout.widget_spotify_small,
             R.layout.widget_spotify_strip,
+            R.layout.widget_spotify_square,
             R.layout.widget_spotify_compact_card,
             R.layout.widget_spotify_expanded,
+            R.layout.widget_spotify_full,
         )
         for (layout in layouts) {
             val views = RemoteViews(ctx.packageName, layout)

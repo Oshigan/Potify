@@ -259,4 +259,16 @@ class SpotifyPlayerCharacterizationTest {
         assertTrue(list.first { it.id == "stale-own" }.local)
         assertFalse(list.first { it.id == "remote-pc" }.local)
     }
+
+    @Test fun `playNext and addToQueue invoke bridge queue commands and refresh queue state`() = time.test {
+        host.post("""{"type":"ready"}""")
+        waitFor("page ready") { bridge.ready.value }
+        player.playNext(listOf("spotify:track:Q1"))
+        player.addToQueue(listOf("spotify:track:Q2"))
+        assertEquals(1, sent("queue.playNext").size)
+        assertTrue("spotify:track:Q1" in sent("queue.playNext").single().second)
+        assertEquals(1, sent("queue.add").size)
+        assertTrue("spotify:track:Q2" in sent("queue.add").single().second)
+        assertTrue(sent("player.queue").size >= 2)
+    }
 }

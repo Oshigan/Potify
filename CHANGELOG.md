@@ -2,6 +2,15 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.0
+
+- **Spotify-Native UI Redesign & Plus Jakarta Sans**: Switched typography globally to **Plus Jakarta Sans** (`2x4` shortcut cards included), flattened Onboarding Steps `0–4`, categorized Settings and all category subpages cleanly without boxed clutter or green outlines, refreshed Extensions Store & Installed screens, and redesigned the Profile header with an atmospheric backdrop, side-by-side layout, and `See all` playlists.
+- **Song & Lyrics Share Sheet**: Tapping Share now opens an interactive swipeable share sheet featuring **Song** story cards (with cover blur, vibrant color, gradient, and custom gallery photo backgrounds) and **Lyrics** quote cards (with an inline lyric-line selector and high-resolution card image export).
+- **Structured Browse Categories**: Preserved Spotify category shelves (`Discover new music`, editor playlists, artist spotlights, single-playlist spotlights, and sub-category grids) while removing repetitive `"Spotify"` subtitles.
+- **Home Spotlight Previews & Audiobooks**: Fixed single-playlist previews to cycle real song snippets with live bar animation and replay states, added timed podcast and audiobook preview playback that stops when scrolled off-screen without touching recents/history, and fixed audiobook page/preview loading.
+- **Player, Queue, Icons & Sync**: Updated the player Play icon SVG and Share alignment, tinted the Connect device icon white locally and green with device-specific icons when casting/remote-playing, fixed Play Next & Add to Queue reliability, fixed **Add to playlist** filtering, fixed offline media cache view and Canvas defaults, and hardened two-way YouTube Music Liked Sync matching & external addition preservation.
+- **Spoty & OG Launcher Icons + Branding**: Added the new **Spoty** launcher icon, renamed the ripple wave icon to **OG**, updated the Local Files artwork, capped home-widget max size & alignment, refreshed `README.md` banners/logo and Star History, and removed Accent color clutter from Appearance.
+
 ## 1.3.2
 
 - **Two-Way Liked Music Sync (Audio-Only, Unlikes & Background)**: Enforced YouTube Music `Songs` search and music-video filtering so Spotify likes only match official audio versions, added two-way unlike removal so unliking a track on either platform removes the matched track from the other without re-liking, switched Spotify library writes to direct GraphQL mutations, and added a persistent `JobScheduler` background sync service so syncing continues even when the app is closed.

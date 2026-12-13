@@ -2,9 +2,15 @@ package com.music.spotui.data.offline
 import app.myspoti.host.android.AppLog
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.local.LocalTrack
@@ -155,6 +161,7 @@ object OfflineStore {
     val notAnswering: SnapshotStateMap<String, String> = mutableStateMapOf()
 
     fun init(context: Context) {
+        initNetworkWatch(context)
         if (::root.isInitialized) return
         refreshPublicMode(context)
         // Only the private store's files: a file in the Download folder must never be encrypted.
@@ -321,16 +328,49 @@ object OfflineStore {
 
     fun totalBytes(): Long = tracks.values.sumOf { it.bytes }
 
+    /** Live reactive network connectivity (true when an active network has internet capability). */
+    var networkOnline by mutableStateOf(true)
+        private set
+
+    /** True when the UI and feeds should behave as offline (no network or DataSaver active). */
+    val isOfflineNow: Boolean
+        get() = !networkOnline || com.music.spotui.data.DataSaver.active
+
+    @Volatile private var networkWatched = false
+
+    private fun initNetworkWatch(context: Context) {
+        if (networkWatched) return
+        networkWatched = true
+        val app = context.applicationContext
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        fun check(caps: NetworkCapabilities?): Boolean =
+            caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        networkOnline = cm.activeNetwork?.let { check(cm.getNetworkCapabilities(it)) } ?: false
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    networkOnline = check(cm.getNetworkCapabilities(network))
+                }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    networkOnline = check(caps)
+                }
+                override fun onLost(network: Network) {
+                    networkOnline = cm.activeNetwork?.let { check(cm.getNetworkCapabilities(it)) } ?: false
+                }
+            })
+        }
+    }
+
     /** A working internet connection (else downloaded songs play from the phone). */
     fun isOnline(context: Context): Boolean {
         // The data saver on mobile data: the app behaves as offline.
         if (com.music.spotui.data.DataSaver.active) return false
-        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
         val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return false
         // Not "validated" is not offline: some VPNs, private DNS and Wi-Fi networks never pass
         // Android's check, and treating them as offline played only the downloaded songs of a
         // list, skipping all the others (issue #10).
-        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     /** Downloaded songs, newest first. */

@@ -180,6 +180,19 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".ui.LauncherOg"
+            android:targetActivity="app.myspoti.MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_og"
+            android:roundIcon="@mipmap/ic_launcher_og">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".ui.LauncherSpotify"
             android:targetActivity="app.myspoti.MainActivity"
             android:exported="true"

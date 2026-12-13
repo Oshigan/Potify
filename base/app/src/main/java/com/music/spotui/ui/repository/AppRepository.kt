@@ -24,6 +24,8 @@ class AppRepository constructor(private val api: Api = Graph.api) {
 
     suspend fun provideCategoryPlaylists(genre: String) = api.getCategoryPlaylists(genre)
 
+    suspend fun provideCategoryBrowse(genre: String) = api.getCategoryBrowse(genre)
+
     suspend fun provideRecommendations(seedTrackIds: List<String>) = api.getRecommendations(seedTrackIds)
 
     suspend fun provideAccount() = api.getAccount()

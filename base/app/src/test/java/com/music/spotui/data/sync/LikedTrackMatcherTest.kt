@@ -94,4 +94,19 @@ class LikedTrackMatcherTest {
             LikedTrackMatcher.match("Hotel California (Live)", "Eagles", 391_000L, listOf(liveCand))?.id,
         )
     }
+
+    @Test fun matchHandlesAmpersandAndApostrophesAndMultiArtistQueries() {
+        val cand = LikedTrackMatcher.SyncTrackCandidate(
+            id = "ab111111111",
+            title = "Don’t Leave",
+            artist = "Above & Beyond",
+            durationMs = 240_000L,
+            isOfficialAudio = true,
+        )
+        val matched = LikedTrackMatcher.match("Don't Leave", "Above and Beyond", 240_000L, listOf(cand))
+        assertEquals("ab111111111", matched?.id)
+
+        val queries = LikedTrackMatcher.searchQueries("Life Is Good (feat. Drake)", "Future, Drake")
+        assertEquals(listOf("Life Is Good Future", "Life Is Good Future Drake", "Life Is Good"), queries)
+    }
 }

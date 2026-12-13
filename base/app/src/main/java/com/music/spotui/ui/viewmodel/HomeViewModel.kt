@@ -9,8 +9,9 @@ import com.music.spotui.ui.repository.AppRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import com.music.spotui.data.entity.appendPage
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 class HomeViewModel constructor(private val repository: AppRepository = Graph.repository)  : ViewModel() {
@@ -35,6 +36,15 @@ class HomeViewModel constructor(private val repository: AppRepository = Graph.re
                 facet.value = ""
                 _home.value = Response.Loading()
                 fetchHome()
+            }
+        }
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow {
+                !com.music.spotui.data.offline.OfflineStore.isOfflineNow
+            }.distinctUntilChanged().drop(1).filter { it }.collect {
+                if (_home.value is Response.Error || System.currentTimeMillis() - fetchedAt >= STALE_MS) {
+                    fetchHome(preserve = _home.value is Response.Success)
+                }
             }
         }
         // A Home that failed (player still signing in, network back) loads again by itself:

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -46,17 +45,12 @@ import com.music.spotui.ui.theme.tone
 /** The row in the Appearance tab: what is set, one line; the choices on their own page. */
 @Composable
 internal fun WallpaperLink(onOpen: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.wallpaper_title), color = AppText, fontSize = 16.sp)
-            Text(stringResource(R.string.wallpaper_detail), color = AppMuted, fontSize = 12.sp)
-        }
-        Text(wallpaperValue(), color = AppAccent, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(start = 12.dp).weight(0.6f, fill = false))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = AppMuted)
-    }
+    SettingsNavRow(
+        title = stringResource(R.string.wallpaper_title),
+        detail = stringResource(R.string.wallpaper_detail),
+        value = wallpaperValue(),
+        onClick = onOpen,
+    )
 }
 
 /** The page: where the wallpaper comes from, the dimming, and removing it. */
@@ -70,48 +64,60 @@ internal fun WallpaperPage() {
     if (hidden != null) Text(hidden, color = AppAccent, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
 
     Section(R.string.wallpaper_section_source)
-    Column(Modifier.fillMaxWidth().clickable(onClick = pick).padding(horizontal = 20.dp, vertical = 10.dp)) {
-        Text(stringResource(R.string.wallpaper_phone), color = AppText, fontSize = 16.sp)
-        Text(stringResource(R.string.wallpaper_phone_detail), color = AppMuted, fontSize = 12.sp)
-    }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-        Text(stringResource(R.string.wallpaper_link_title), color = AppText, fontSize = 16.sp)
-        Text(stringResource(R.string.wallpaper_link_detail), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
-        WallpaperLinkField(text = AppText, muted = AppMuted, accent = AppAccent, border = tone(0xFF3E3E3E)) { label, onClick ->
-            Text(
-                label, color = AppText, fontSize = 14.sp,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(tone(0xFF2A2A2A)).clickable(onClick = onClick)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            )
+    SettingsCard {
+        SettingsNavRow(
+            title = stringResource(R.string.wallpaper_phone),
+            detail = stringResource(R.string.wallpaper_phone_detail),
+            onClick = pick,
+        )
+        SettingsCardDivider()
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(stringResource(R.string.wallpaper_link_title), color = AppText, fontSize = 15.5.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text(stringResource(R.string.wallpaper_link_detail), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+            WallpaperLinkField(text = AppText, muted = AppMuted, accent = AppAccent, border = tone(0xFF3E3E3E)) { label, onClick ->
+                Text(
+                    label, color = AppText, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(tone(0xFF262626)).clickable(onClick = onClick)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 
     Section(R.string.wallpaper_section_packs)
-    if (packs.isEmpty()) {
-        Text(stringResource(R.string.wallpaper_packs_none), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-    }
-    for (w in packs) {
-        val selected = chosen != null && chosen.from == w.extensionId && chosen.source == w.url
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().clickable { WallpaperPref.setPack(ctx, w) }.padding(horizontal = 20.dp, vertical = 10.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(w.title, color = AppText, fontSize = 16.sp)
-                Text(stringResource(if (w.video) R.string.wallpaper_video_badge else R.string.wallpaper_picture_badge), color = AppMuted, fontSize = 12.sp)
+    SettingsCard {
+        if (packs.isEmpty()) {
+            Text(stringResource(R.string.wallpaper_packs_none), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
+        } else {
+            packs.forEachIndexed { idx, w ->
+                val selected = chosen != null && chosen.from == w.extensionId && chosen.source == w.url
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { WallpaperPref.setPack(ctx, w) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(w.title, color = AppText, fontSize = 15.5.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                        Text(stringResource(if (w.video) R.string.wallpaper_video_badge else R.string.wallpaper_picture_badge), color = AppMuted, fontSize = 12.5.sp)
+                    }
+                    if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = AppAccent)
+                }
+                if (idx < packs.lastIndex) SettingsCardDivider()
             }
-            if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = AppAccent)
         }
     }
 
     if (chosen != null) {
         Section(R.string.wallpaper_section_dim)
-        WallpaperDimSlider(AppAccent, AppText, AppMuted, Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-        Spacer(Modifier.height(8.dp))
-        Text(
-            stringResource(R.string.wallpaper_remove), color = AppDestructive, fontSize = 16.sp,
-            modifier = Modifier.fillMaxWidth().clickable { WallpaperPref.clear(ctx) }.padding(horizontal = 20.dp, vertical = 14.dp),
-        )
+        SettingsCard {
+            WallpaperDimSlider(AppAccent, AppText, AppMuted, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            SettingsCardDivider()
+            SettingsNavRow(
+                title = stringResource(R.string.wallpaper_remove),
+                detail = null,
+                destructive = true,
+                onClick = { WallpaperPref.clear(ctx) },
+            )
+        }
     }
     Text(stringResource(R.string.wallpaper_note), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
 }

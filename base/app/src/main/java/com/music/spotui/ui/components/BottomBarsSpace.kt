@@ -13,4 +13,7 @@ import androidx.compose.ui.unit.dp
  * staying under them.
  */
 @Composable
-fun bottomBarsSpace(): Dp = 160.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+fun bottomBarsSpace(): Dp {
+    val offlineExtra = if (com.music.spotui.data.offline.OfflineStore.isOfflineNow) 24.dp else 0.dp
+    return 160.dp + offlineExtra + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+}

@@ -85,7 +85,10 @@ object LikedTrackMatcher {
     }
 
     private fun fold(s: String): String =
-        Normalizer.normalize(s.replace('$', 's').replace('’', '\''), Normalizer.Form.NFD)
+        Normalizer.normalize(
+            s.replace('$', 's').replace('’', '\'').replace('‘', '\'').replace('ʼ', '\''),
+            Normalizer.Form.NFD,
+        )
             .replace(Regex("""\p{M}+"""), "")
             .lowercase(Locale.ROOT)
             .replace(Regex("""(?<=\p{L})'(?=\p{L})"""), "")
@@ -95,8 +98,8 @@ object LikedTrackMatcher {
 
     private fun artistParts(raw: String): List<String> =
         raw.replace(topicSuffix, "")
-            .split(',', '&', '•', ';', '/')
-            .map { it.trim() }
+            .split(Regex("""[,&•;/]|(?<=\s)and(?=\s)""", RegexOption.IGNORE_CASE))
+            .map { it.replace(Regex("""(?<=.)vevo$""", RegexOption.IGNORE_CASE), "").trim() }
             .filter { it.isNotEmpty() }
 
     private fun artistsMatch(sourceArtist: String, candArtist: String, candRawTitle: String): Boolean {
@@ -136,6 +139,7 @@ object LikedTrackMatcher {
     fun searchQueries(title: String, artist: String): List<String> {
         val cleaned = cleanTitle(title)
         val primaryArtist = cleanArtist(artist)
+        val twoArtists = artistParts(artist).take(2).joinToString(" ")
         val splitSong = cleaned.split(Regex("""\s+[-–—]\s+"""), limit = 2)
             .takeIf { it.size == 2 && it[1].trim().length >= 2 }
             ?.get(1)
@@ -143,6 +147,9 @@ object LikedTrackMatcher {
         return buildList {
             listOf(cleaned, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
                 .takeIf { it.isNotBlank() }?.let(::add)
+            if (twoArtists.isNotBlank() && twoArtists != primaryArtist && cleaned.isNotBlank()) {
+                add("$cleaned $twoArtists")
+            }
             if (cleaned.isNotBlank()) add(cleaned)
             if (!splitSong.isNullOrBlank()) {
                 listOf(splitSong, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
@@ -150,6 +157,44 @@ object LikedTrackMatcher {
                 add(splitSong)
             }
         }.distinct()
+    }
+
+    /** True if [cand] passes title, artist, audio-only, and variant checks before duration lookup. */
+    fun isCandidatePlausible(
+        sourceTitle: String,
+        sourceArtist: String,
+        cand: SyncTrackCandidate,
+        requireAudioOnly: Boolean = false,
+    ): Boolean {
+        val srcClean = cleanTitle(sourceTitle)
+        if (srcClean.isBlank()) return false
+        return matchesNonDuration(srcClean, sourceTitle.lowercase(Locale.ROOT), sourceArtist, cand, requireAudioOnly) != null
+    }
+
+    private fun matchesNonDuration(
+        srcClean: String,
+        srcLower: String,
+        sourceArtist: String,
+        cand: SyncTrackCandidate,
+        requireAudioOnly: Boolean,
+    ): Pair<String, Boolean>? {
+        if (cand.id.isBlank()) return null
+        val candLower = cand.title.lowercase(Locale.ROOT)
+        val isVideoLike = cand.isMusicVideo || videoMarkers.containsMatchIn(candLower)
+        if (requireAudioOnly && isVideoLike) return null
+
+        val candClean = cleanTitle(cand.title)
+        val titleMatched = titlesMatch(srcClean, candClean) ||
+            candClean.substringAfter(" - ", "").takeIf { it.length >= 2 }?.let { titlesMatch(srcClean, it) } == true ||
+            srcClean.substringAfter(" - ", "").takeIf { it.length >= 2 }?.let { titlesMatch(it, candClean) } == true
+        if (!titleMatched) return null
+        if (cand.artist.isNotBlank() && !artistsMatch(sourceArtist, cand.artist, cand.title)) return null
+
+        val unwantedVariant = cand.isCoverOrVariant || variantChecks.any { (_, pattern) ->
+            pattern.containsMatchIn(candLower) && !pattern.containsMatchIn(srcLower)
+        }
+        if (unwantedVariant) return null
+        return candClean to isVideoLike
     }
 
     fun match(
@@ -165,27 +210,12 @@ object LikedTrackMatcher {
         val srcTokens = tokens(srcClean)
 
         val scored = candidates.mapNotNull { cand ->
-            if (cand.id.isBlank()) return@mapNotNull null
+            val (candClean, isVideoLike) = matchesNonDuration(srcClean, srcLower, sourceArtist, cand, requireAudioOnly)
+                ?: return@mapNotNull null
             if (sourceDurationMs > 0L) {
                 if (cand.durationMs <= 0L) return@mapNotNull null
                 if (abs(cand.durationMs - sourceDurationMs) > DURATION_TOLERANCE_MS) return@mapNotNull null
             }
-
-            val candLower = cand.title.lowercase(Locale.ROOT)
-            val isVideoLike = cand.isMusicVideo || videoMarkers.containsMatchIn(candLower)
-            if (requireAudioOnly && isVideoLike) return@mapNotNull null
-
-            val candClean = cleanTitle(cand.title)
-            val titleMatched = titlesMatch(srcClean, candClean) ||
-                candClean.substringAfter(" - ", "").takeIf { it.length >= 2 }?.let { titlesMatch(srcClean, it) } == true ||
-                srcClean.substringAfter(" - ", "").takeIf { it.length >= 2 }?.let { titlesMatch(it, candClean) } == true
-            if (!titleMatched) return@mapNotNull null
-            if (cand.artist.isNotBlank() && !artistsMatch(sourceArtist, cand.artist, cand.title)) return@mapNotNull null
-
-            val unwantedVariant = cand.isCoverOrVariant || variantChecks.any { (_, pattern) ->
-                pattern.containsMatchIn(candLower) && !pattern.containsMatchIn(srcLower)
-            }
-            if (unwantedVariant) return@mapNotNull null
 
             val candTokens = tokens(candClean)
             val exactTitle = candTokens == srcTokens

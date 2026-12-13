@@ -207,13 +207,18 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                     modifier = Modifier.padding(16.dp),
                 )
             }
-            if (tab == 0 && page != null && items.isEmpty() && pageState !is Response.Loading) item {
-                Text(
-                    stringResource(R.string.show_empty),
-                    color = AppText.copy(alpha = 0.6f),
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(16.dp),
-                )
+            if (tab == 0 && page != null && items.isEmpty() && pageState !is Response.Loading) {
+                item {
+                    Text(
+                        stringResource(if (audiobook) R.string.show_chapters_empty else R.string.show_empty),
+                        color = AppText.copy(alpha = 0.6f),
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+                if (audiobook && show != null && (show.description.isNotBlank() || show.authors.isNotEmpty() || show.narrators.isNotEmpty())) {
+                    item { About(show) }
+                }
             }
             if (tab == 0) items(rows, key = { it.url }) { ep ->
                 EpisodeRow(

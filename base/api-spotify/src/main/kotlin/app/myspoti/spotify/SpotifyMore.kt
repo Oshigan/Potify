@@ -214,23 +214,52 @@ class SpotifyPodcasts(private val gql: Gql, private val bridge: Bridge, private 
             .entity("data.episodeUnionV2", "getEpisodeOrChapter")) ?: throw GqlException("getEpisodeOrChapter", "bad episode")
 
     override suspend fun audiobook(uri: Uri): Audiobook {
-        val d = showUnion(uri)
-        return Audiobook(
-            uri = d.str("uri") ?: uri,
-            name = d.str("name") ?: "",
-            authors = d.list("authorsV2").mapNotNull { it.str("name") }.ifEmpty { d.list("authors").mapNotNull { it.str("name") } },
-            narrators = d.list("narrators.items").mapNotNull { it.str("name") },
-            description = d.str("description"),
-            images = images(d.list("coverArt.sources")),
-            chapterCount = d.int("chaptersV2.totalCount") ?: d.int("episodesV2.totalCount") ?: 0,
-        )
+        val d = try {
+            showUnion(uri)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (d != null && (d.str("name")?.isNotBlank() == true || d.list("authorsV2").isNotEmpty() || d.list("authors").isNotEmpty())) {
+            return parseAudiobook(d, uri)
+        }
+        val meta = try {
+            val r = gql.query("getAudiobooksMetadata", vars("uris" to listOf(uri)))
+            val raw = r.list("data.audiobooksV2").firstOrNull()
+                ?: r.list("data.audiobooks").firstOrNull()
+                ?: r.list("data.entities").firstOrNull()
+            raw?.obj("data") ?: raw
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        val chosen = meta ?: d ?: showUnion(uri)
+        return parseAudiobook(chosen, uri)
     }
+
+    private fun parseAudiobook(d: JsonElement, fallbackUri: Uri): Audiobook = Audiobook(
+        uri = d.str("uri") ?: fallbackUri,
+        name = d.str("name") ?: d.str("identityTrait.name") ?: "",
+        authors = d.list("authorsV2").mapNotNull { it.str("name") }
+            .ifEmpty { d.list("authors").mapNotNull { it.str("name") } }
+            .ifEmpty { d.list("identityTrait.contributors.items").mapNotNull { it.str("name") } },
+        narrators = d.list("narrators.items").mapNotNull { it.str("name") }
+            .ifEmpty { d.list("narrators").mapNotNull { it.str("name") } },
+        description = d.str("description") ?: d.str("htmlDescription") ?: d.str("identityTrait.description"),
+        images = images(
+            d.list("coverArt.sources")
+                .ifEmpty { d.list("visualIdentityTrait.squareCoverImage.image.data.sources") },
+        ),
+        chapterCount = d.int("chaptersV2.totalCount") ?: d.int("episodesV2.totalCount") ?: d.int("chapters.totalCount") ?: 0,
+    )
 
     override suspend fun chapters(uri: Uri, offset: Int, limit: Int): Page<Episode> {
         val d = gql.query("queryBookChapters", vars("uri" to uri, "offset" to offset, "limit" to limit))
             .entity("data.podcastUnionV2", "queryBookChapters")
         val list = d.at("chaptersV2") ?: d.at("episodesV2")
-        return page(list, offset) { episode(it.at("entity.data") ?: it.at("data")) }
+        return page(list, offset) { episode(it.at("entity.data") ?: it.at("data") ?: it) }
     }
 
     /** "Your Episodes" is the `listenlater` collection set; details are loaded in parallel. */
@@ -460,9 +489,52 @@ class SpotifyTrackExtras(private val gql: Gql, private val bridge: Bridge, priva
     }
 
     override suspend fun canvas(trackUri: Uri): Canvas? {
-        val c = gql.query("canvas", vars("trackUri" to trackUri)).obj("data.trackUnion.canvas") ?: return null
-        val url = c.str("url") ?: return null
-        return Canvas(c.str("uri") ?: "", url, c.str("type") ?: "")
+        var gqlOk = false
+        var failure: Exception? = null
+        try {
+            val c = gql.query("canvas", vars("trackUri" to trackUri)).obj("data.trackUnion.canvas")
+            gqlOk = true
+            val url = c.str("url")?.takeIf { it.isNotBlank() }
+            if (url != null) return Canvas(c.str("uri") ?: "", url, c.str("type") ?: "")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = e
+        }
+        try {
+            val (code, body) = http.sendProto(
+                "POST",
+                "https://spclient.wg.spotify.com/canvaz-cache/v0/canvases",
+                proto { message(1) { string(1, trackUri); string(2, "") } },
+            )
+            if (code == 200) {
+                val canvases = parseProto(body).messages(1)
+                val pick = canvases.firstOrNull {
+                    val u = it.string(2)
+                    val t = it.long(4)
+                    !u.isNullOrBlank() && t != 0L && (t != null || u.contains(".mp4", ignoreCase = true))
+                }
+                if (pick != null) {
+                    val url = pick.string(2)!!
+                    val type = when (pick.long(4)) {
+                        0L -> "IMAGE"
+                        1L -> "VIDEO"
+                        2L -> "VIDEO_LOOPING"
+                        3L -> "VIDEO_LOOPING_RANDOM"
+                        4L -> "GIF"
+                        else -> ""
+                    }
+                    return Canvas(pick.string(11) ?: pick.string(5) ?: "", url, type)
+                }
+                return null
+            }
+            if (!gqlOk) throw failure ?: app.myspoti.spotify.gql.HttpException(code, "canvaz")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!gqlOk) throw failure ?: e
+        }
+        return null
     }
 
     override suspend fun credits(trackUri: Uri): Credits {

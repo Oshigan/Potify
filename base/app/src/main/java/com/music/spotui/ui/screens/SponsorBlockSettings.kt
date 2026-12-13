@@ -11,19 +11,26 @@ import com.music.spotui.data.preferences.SponsorBlockPref
 internal fun SponsorBlockSettings() {
     val ctx = LocalContext.current
     Section(R.string.settings_section_podcasts)
-    OptionRow(
-        label = stringResource(R.string.sponsorblock_title),
-        detail = stringResource(R.string.sponsorblock_detail),
-        checked = SponsorBlockPref.on,
-        onChecked = { SponsorBlockPref.set(ctx, it) },
-    )
-    if (!SponsorBlockPref.on) return
-    OptionRow(stringResource(R.string.sponsorblock_cat_sponsor), stringResource(R.string.sponsorblock_cat_sponsor_detail),
-        SponsorBlockPref.sponsor, onChecked = { SponsorBlockPref.setSponsor(ctx, it) })
-    OptionRow(stringResource(R.string.sponsorblock_cat_selfpromo), stringResource(R.string.sponsorblock_cat_selfpromo_detail),
-        SponsorBlockPref.selfPromo, onChecked = { SponsorBlockPref.setSelfPromo(ctx, it) })
-    OptionRow(stringResource(R.string.sponsorblock_cat_intro_outro), stringResource(R.string.sponsorblock_cat_intro_outro_detail),
-        SponsorBlockPref.introOutro, onChecked = { SponsorBlockPref.setIntroOutro(ctx, it) })
-    OptionRow(stringResource(R.string.sponsorblock_cat_interaction), stringResource(R.string.sponsorblock_cat_interaction_detail),
-        SponsorBlockPref.interaction, onChecked = { SponsorBlockPref.setInteraction(ctx, it) })
+    SettingsCard {
+        OptionRow(
+            label = stringResource(R.string.sponsorblock_title),
+            detail = stringResource(R.string.sponsorblock_detail),
+            checked = SponsorBlockPref.on,
+            onChecked = { SponsorBlockPref.set(ctx, it) },
+        )
+        if (SponsorBlockPref.on) {
+            SettingsCardDivider()
+            OptionRow(stringResource(R.string.sponsorblock_cat_sponsor), stringResource(R.string.sponsorblock_cat_sponsor_detail),
+                SponsorBlockPref.sponsor, onChecked = { SponsorBlockPref.setSponsor(ctx, it) })
+            SettingsCardDivider()
+            OptionRow(stringResource(R.string.sponsorblock_cat_selfpromo), stringResource(R.string.sponsorblock_cat_selfpromo_detail),
+                SponsorBlockPref.selfPromo, onChecked = { SponsorBlockPref.setSelfPromo(ctx, it) })
+            SettingsCardDivider()
+            OptionRow(stringResource(R.string.sponsorblock_cat_intro_outro), stringResource(R.string.sponsorblock_cat_intro_outro_detail),
+                SponsorBlockPref.introOutro, onChecked = { SponsorBlockPref.setIntroOutro(ctx, it) })
+            SettingsCardDivider()
+            OptionRow(stringResource(R.string.sponsorblock_cat_interaction), stringResource(R.string.sponsorblock_cat_interaction_detail),
+                SponsorBlockPref.interaction, onChecked = { SponsorBlockPref.setInteraction(ctx, it) })
+        }
+    }
 }

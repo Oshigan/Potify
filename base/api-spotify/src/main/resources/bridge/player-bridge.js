@@ -343,6 +343,26 @@
     return services;
   };
 
+  // Fallback for "play next" when insertIntoQueue rejects: queue at end, wait for its uid(s), reorder before first queued.
+  const appendAndMoveNext = async (p, items, prevQueued, before) => {
+    const res = await p.addToQueue(items);
+    const oldUids = new Set(prevQueued.map(t => t.uid).filter(Boolean));
+    let added = [];
+    for (let i = 0; i < 6; i++) {
+      const q = p.getQueue ? p.getQueue() : null;
+      const queued = (q && Array.isArray(q.queued)) ? q.queued : [];
+      added = oldUids.size
+        ? queued.filter(t => t.uid && !oldUids.has(t.uid) && items.some(x => x.uri === t.uri))
+        : queued.slice(prevQueued.length);
+      if (added.length >= items.length) break;
+      await new Promise(r => setTimeout(r, 80));
+    }
+    if (added.length && typeof p.reorderQueue === 'function') {
+      await p.reorderQueue(added.map(t => (t.uid ? { uri: t.uri, uid: t.uid } : { uri: t.uri })), { before });
+    }
+    return res;
+  };
+
   const commands = {
     'bridge.version': () => VERSION,
 
@@ -419,15 +439,70 @@
       if (!lp || typeof lp._preloadUpcomingTrack !== 'function') return null;
       return String(await lp._preloadUpcomingTrack());
     },
-    'queue.add': a => need().player.addToQueue(a.uris.map(uri => ({ uri }))),
-    'queue.remove': a => need().player.removeFromQueue(a.items),
-    'queue.clear': () => need().player.clearQueue(),
+    'queue.add': async a => {
+      const p = need().player;
+      const items = (a.uris || []).map(uri => ({ uri }));
+      if (!items.length) return null;
+      const res = await p.addToQueue(items);
+      pushQueue();
+      return res;
+    },
+    'queue.remove': async a => {
+      const res = await need().player.removeFromQueue(a.items);
+      pushQueue();
+      return res;
+    },
+    'queue.clear': async () => {
+      const res = await need().player.clearQueue();
+      pushQueue();
+      return res;
+    },
     // Jumps to a queued or upcoming item.
     'queue.skipTo': a => need().player.skipToNext({ uri: a.uri, uid: a.uid }),
+    // {uris} : reads live page queue right here so "play next" never targets a stale/missing row.
+    'queue.playNext': async a => {
+      const p = need().player;
+      const items = (a.uris || []).map(uri => ({ uri }));
+      if (!items.length) return null;
+      const isPlayable = t => t && t.uri && kind(t) !== 'ad' && /^spotify:(track|episode|chapter):/.test(t.uri);
+      const q = p.getQueue ? p.getQueue() : null;
+      const queued = (q && Array.isArray(q.queued) ? q.queued : []).filter(isPlayable);
+      let res = null;
+      if (queued.length) {
+        const first = queued[0];
+        const refOf = t => (t.uid ? { uri: t.uri, uid: t.uid } : { uri: t.uri });
+        const before = refOf(first);
+        try {
+          res = await p.insertIntoQueue(items, { before });
+        } catch (e1) {
+          if (first.uid) {
+            try {
+              res = await p.insertIntoQueue(items, { before: { uri: first.uri } });
+            } catch (e2) {
+              res = await appendAndMoveNext(p, items, queued, before);
+            }
+          } else {
+            res = await appendAndMoveNext(p, items, queued, before);
+          }
+        }
+      } else {
+        res = await p.addToQueue(items);
+      }
+      pushQueue();
+      return res;
+    },
     // {uris, before: {uri, uid}} : "play next" puts the tracks before the first queued item.
-    'queue.insert': a => need().player.insertIntoQueue(a.uris.map(uri => ({ uri })), { before: a.before }),
+    'queue.insert': async a => {
+      const res = await need().player.insertIntoQueue(a.uris.map(uri => ({ uri })), { before: a.before });
+      pushQueue();
+      return res;
+    },
     // {items: [{uri, uid}], before | after: {uri, uid}}
-    'queue.reorder': a => need().player.reorderQueue(a.items, a.after ? { after: a.after } : { before: a.before }),
+    'queue.reorder': async a => {
+      const res = await need().player.reorderQueue(a.items, a.after ? { after: a.after } : { before: a.before });
+      pushQueue();
+      return res;
+    },
 
     // The page plays unheard: another player is heard (the listen sync's mirror of a song the
     // local player plays). The song keeps playing here (Spotify's own play of it), only at the
@@ -731,6 +806,7 @@
     if (drm) post(drm);
     lastState = '';
     pushState();
+    pushQueue();
   };
 
   window.Myspoti = { version: VERSION, call, announce, methods: Object.keys(commands) };
@@ -760,6 +836,7 @@
       park();
       post({ type: 'ready', version: VERSION });
       pushState();
+      pushQueue();
       return;
     }
     if (Date.now() - started > READY_TIMEOUT_MS) {

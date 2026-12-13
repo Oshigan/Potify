@@ -17,7 +17,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -33,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,25 +43,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,7 +84,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -137,11 +149,17 @@ fun SetupScreen(onDone: () -> Unit) {
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     // Back goes to the previous step.
     androidx.activity.compose.BackHandler(enabled = index > 0) { index-- }
-    Box(Modifier.fillMaxSize().background(AppBackground)) {
-        Glow(Modifier.fillMaxSize(), alpha = 0.16f)
+    Box(Modifier.fillMaxSize().background(Color(0xFF0A0D0A))) {
+        Glow(Modifier.fillMaxSize(), alpha = 0.18f)
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            // Several steps to go through: dots say where the user is.
-            if (steps > 1) StepDots(count = steps, current = index, Modifier.padding(start = 20.dp, top = 16.dp))
+            if (steps > 1) {
+                StepHeader(
+                    showBack = index > 0,
+                    onBack = { index-- },
+                    count = steps,
+                    current = index,
+                )
+            }
             // One step slides away to the left as the next comes in from the right.
             AnimatedContent(
                 targetState = index,
@@ -183,92 +201,136 @@ internal const val STEP_ACCOUNT = 5
 
 /**
  * The first launch, before any sign-in: the music account, on the setup's backdrop. [onDone] once
- * chosen (YouTube Music signed in on its own page first); back returns to the welcome screen.
+ * chosen; back returns to the welcome screen.
  */
 @Composable
 fun AccountChoiceScreen(onBack: () -> Unit, onDone: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onBack)
-    Box(Modifier.fillMaxSize().background(AppBackground)) {
-        Glow(Modifier.fillMaxSize(), alpha = 0.16f)
-        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            AccountStep(onNext = onDone, beforeSignIn = true)
+    Box(Modifier.fillMaxSize().background(Color(0xFF0A0D0A))) {
+        Glow(Modifier.fillMaxSize(), alpha = 0.18f)
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            StepHeader(showBack = true, onBack = onBack, count = 0, current = 0)
+            AccountStep(onNext = onDone, beforeSignIn = true, modifier = Modifier.weight(1f))
         }
     }
 }
 
 /**
- * The music account: Spotify or none. The same choice as Settings > Music account.
- * [beforeSignIn]: the first launch's, before any sign-in (Spotify's comes next); else Spotify
- * is the account the user signed in with, for someone who had not seen this step yet.
+ * Onboarding step 0 ("Your music account"): Spotify with extension-play mirroring (the "None"
+ * option is omitted during onboarding so users configure Spotify directly).
  */
 @Composable
-private fun AccountStep(onNext: () -> Unit, beforeSignIn: Boolean = false) {
+private fun AccountStep(onNext: () -> Unit, beforeSignIn: Boolean = false, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val pref = com.music.spotui.data.preferences.AccountProviderPref
     val accent = AppAccent
+    val spotifyId = app.myspoti.api.account.AccountProviders.SPOTIFY
+    LaunchedEffect(Unit) {
+        if (pref.id != spotifyId) pref.set(context, spotifyId)
+    }
+    val detail = stringResource(if (beforeSignIn) R.string.setup_account_spotify_next else R.string.setup_account_spotify_detail)
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         var row = 0
-        SetupTitle(stringResource(R.string.setup_account_title), Modifier.riseIn(row++))
-        SetupSubtitle(stringResource(R.string.setup_account_subtitle), Modifier.riseIn(row++))
-        Spacer(Modifier.height(8.dp))
-        for (id in app.myspoti.api.account.AccountProviders.OFFERED) {
-            val selected = pref.id == id
-            val detail = when (id) {
-                app.myspoti.api.account.AccountProviders.SPOTIFY ->
-                    stringResource(if (beforeSignIn) R.string.setup_account_spotify_next else R.string.setup_account_spotify_detail)
-                else -> stringResource(R.string.setup_account_none_detail)
-            }
-            Column(
-                Modifier.riseIn(row++).setupCard()
-                    .then(if (selected) Modifier.border(2.dp, accent, RoundedCornerShape(12.dp)) else Modifier)
-                    .clickable { pref.set(context, id) }
-                    .padding(16.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        CardTitle(com.music.spotui.ui.components.accountProviderLabel(id))
-                        CardDetail(detail)
-                    }
-                    if (selected) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.padding(start = 12.dp).size(26.dp))
-                }
-                // The listen mirror, offered with the provider it counts on (off unless ticked).
-                if (selected && id != app.myspoti.api.account.AccountProviders.NONE) {
-                    val mirror = com.music.spotui.data.preferences.ConnectMirrorPref
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(top = 10.dp).fillMaxWidth().clickable { mirror.set(context, !mirror.on) },
-                    ) {
-                        androidx.compose.material3.Checkbox(
-                            checked = mirror.on,
-                            onCheckedChange = { mirror.set(context, it) },
-                            colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = accent),
-                        )
-                        Column(Modifier.weight(1f)) {
-                            CardTitle(stringResource(R.string.settings_connect_mirror_title))
-                            CardDetail(stringResource(R.string.settings_connect_mirror_detail))
-                        }
-                    }
-                }
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SetupTitle(stringResource(R.string.setup_account_title), Modifier.riseIn(row++))
+            SetupSubtitle(stringResource(R.string.setup_account_subtitle), Modifier.riseIn(row++))
         }
-        Spacer(Modifier.height(12.dp))
-        SetupButton(stringResource(R.string.setup_continue), onNext, Modifier.fillMaxWidth().height(50.dp).riseIn(row))
+        Spacer(Modifier.height(6.dp))
+        Column(
+            Modifier
+                .riseIn(row++)
+                .fillMaxWidth()
+                .clickable { pref.set(context, spotifyId) }
+                .padding(vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(30.dp).clip(CircleShape).background(accent),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_potify_widget_logo),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(Color.Black),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    com.music.spotui.ui.components.accountProviderLabel(spotifyId),
+                    color = AppText,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.height(10.dp))
+            CardDetail(detail, lineHeight = 19.sp)
+        }
+        HorizontalDivider(color = tone(0xFF252525), modifier = Modifier.riseIn(row))
+        val mirror = com.music.spotui.data.preferences.ConnectMirrorPref
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .riseIn(row++)
+                .fillMaxWidth()
+                .clickable { mirror.set(context, !mirror.on) }
+                .padding(vertical = 8.dp),
+        ) {
+            Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                CardTitle(stringResource(R.string.settings_connect_mirror_title))
+                Spacer(Modifier.height(4.dp))
+                CardDetail(stringResource(R.string.settings_connect_mirror_detail), lineHeight = 18.sp)
+            }
+            Switch(
+                checked = mirror.on,
+                onCheckedChange = { mirror.set(context, it) },
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        SetupButton(
+            stringResource(R.string.setup_continue),
+            onClick = { pref.set(context, spotifyId); onNext() },
+            modifier = Modifier.fillMaxWidth().height(52.dp).riseIn(row),
+        )
     }
 }
 
-/** Where the user is in the steps: the current one a longer green dash. */
+@Composable
+private fun StepHeader(showBack: Boolean, onBack: () -> Unit, count: Int, current: Int) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .padding(horizontal = 8.dp),
+    ) {
+        if (showBack) {
+            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.accessibility_navigate_back),
+                    tint = AppText,
+                )
+            }
+        }
+        if (count > 1) {
+            StepDots(count = count, current = current, modifier = Modifier.align(Alignment.Center))
+        }
+    }
+}
+
+/** Segmented step pills matching onboarding progress bars: current and prior steps are bright green. */
 @Composable
 private fun StepDots(count: Int, current: Int, modifier: Modifier = Modifier) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier) {
         for (i in 0 until count) {
             val reduce = com.music.spotui.ui.look.rememberReduceMotion()
-            val w by animateDpAsState(if (i == current) 22.dp else 8.dp, if (reduce) snap() else tween(350), label = "dot")
-            val on = AppAccent
-            val c by animateColorAsState(if (i == current) on else AppText.copy(alpha = 0.25f), if (reduce) snap() else tween(350), label = "dotColor")
-            Box(Modifier.height(6.dp).width(w).clip(RoundedCornerShape(50)).background(c))
+            val c by animateColorAsState(if (i <= current) AppAccent else tone(0xFF2B2F2B), if (reduce) snap() else tween(350), label = "dotColor")
+            Box(Modifier.height(5.dp).width(28.dp).clip(RoundedCornerShape(50)).background(c))
         }
     }
 }
@@ -290,73 +352,101 @@ private fun PermissionsStep(onNext: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(800); tick++ } }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         var row = 0
         SetupTitle(stringResource(R.string.setup_title), Modifier.riseIn(row++))
         SetupSubtitle(stringResource(R.string.setup_subtitle), Modifier.riseIn(row++))
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         @Suppress("UNUSED_EXPRESSION") tick
-        if (Build.VERSION.SDK_INT >= 33) SetupRow(
-            stringResource(R.string.setup_notifications_title), stringResource(R.string.setup_notifications_detail),
-            granted(context, Manifest.permission.POST_NOTIFICATIONS), Modifier.riseIn(row++),
-        ) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-        SetupRow(
-            stringResource(R.string.setup_local_title), stringResource(R.string.setup_local_detail),
-            LocalMusic.hasPermission(context), Modifier.riseIn(row++),
-        ) { launcher.launch(LocalMusic.permission) }
-        if (Build.VERSION.SDK_INT >= 31) SetupRow(
-            stringResource(R.string.setup_bluetooth_title), stringResource(R.string.setup_bluetooth_detail),
-            granted(context, Manifest.permission.BLUETOOTH_CONNECT), Modifier.riseIn(row++),
-        ) { launcher.launch(Manifest.permission.BLUETOOTH_CONNECT) }
-        SetupRow(
-            stringResource(R.string.setup_battery_title), stringResource(R.string.setup_battery_detail),
-            BatteryExemption.isExempt(context), Modifier.riseIn(row++),
-        ) { BatteryExemption.request(context) }
-        Spacer(Modifier.height(12.dp))
+        Column(
+            modifier = Modifier.riseIn(row++),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                SetupRow(
+                    icon = Icons.Rounded.Notifications,
+                    title = stringResource(R.string.setup_notifications_title),
+                    detail = stringResource(R.string.setup_notifications_detail),
+                    on = granted(context, Manifest.permission.POST_NOTIFICATIONS),
+                    primaryHighlight = true,
+                ) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+            SetupRow(
+                icon = Icons.Rounded.Folder,
+                title = stringResource(R.string.setup_local_title),
+                detail = stringResource(R.string.setup_local_detail),
+                on = LocalMusic.hasPermission(context),
+            ) { launcher.launch(LocalMusic.permission) }
+            if (Build.VERSION.SDK_INT >= 31) {
+                SetupRow(
+                    icon = Icons.Rounded.Headphones,
+                    title = stringResource(R.string.setup_bluetooth_title),
+                    detail = stringResource(R.string.setup_bluetooth_detail),
+                    on = granted(context, Manifest.permission.BLUETOOTH_CONNECT),
+                ) { launcher.launch(Manifest.permission.BLUETOOTH_CONNECT) }
+            }
+            SetupRow(
+                icon = Icons.Rounded.BatteryChargingFull,
+                title = stringResource(R.string.setup_battery_title),
+                detail = stringResource(R.string.setup_battery_detail),
+                on = BatteryExemption.isExempt(context),
+            ) { BatteryExemption.request(context) }
+        }
+        Spacer(Modifier.height(14.dp))
         Box(Modifier.riseIn(row)) {
             SetupButton(stringResource(R.string.setup_continue), onNext)
         }
     }
 }
 
-/** Onboarding, step one: how Myspoti streams and saves music (changed later in Settings). */
+/** Onboarding, step two: how Potify streams and saves music (changed later in Settings). */
 @Composable
 private fun QualityStep(onNext: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SetupTitle(stringResource(R.string.setup_quality_title), Modifier.padding(horizontal = 20.dp).riseIn(0))
-        SetupSubtitle(stringResource(R.string.setup_quality_subtitle), Modifier.padding(horizontal = 20.dp).riseIn(1))
-        Box(Modifier.riseIn(2)) { com.music.spotui.ui.components.StreamingQualityPicker(Modifier.padding(top = 8.dp)) }
-        Box(Modifier.riseIn(3)) { com.music.spotui.ui.components.DownloadQualityPicker() }
-        SetupButton(stringResource(R.string.setup_continue), onNext, Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(50.dp).riseIn(4))
+        SetupTitle(stringResource(R.string.setup_quality_title), Modifier.padding(horizontal = 16.dp).riseIn(0))
+        SetupSubtitle(stringResource(R.string.setup_quality_subtitle), Modifier.padding(horizontal = 16.dp).riseIn(1))
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.riseIn(2)) { com.music.spotui.ui.components.StreamingQualityPicker(Modifier.padding(top = 2.dp), cardContainer = false) }
+        HorizontalDivider(color = tone(0xFF252525), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Box(Modifier.riseIn(3)) { com.music.spotui.ui.components.DownloadQualityPicker(cardContainer = false) }
+        SetupButton(stringResource(R.string.setup_continue), onNext, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(52.dp).riseIn(4))
     }
 }
 
-/** First setup, step one: what Myspoti is made of, in three cards. */
+/** First setup, step one: what Potify is made of, in three bordered cards. */
 @Composable
 private fun IntroStep(onNext: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         var row = 0
-        SetupTitle(stringResource(R.string.setup_intro_title), Modifier.riseIn(row++))
-        SetupSubtitle(stringResource(R.string.setup_intro_subtitle), Modifier.riseIn(row++))
-        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SetupTitle(stringResource(R.string.setup_intro_title), Modifier.riseIn(row++))
+            SetupSubtitle(stringResource(R.string.setup_intro_subtitle), Modifier.riseIn(row++))
+        }
+        Spacer(Modifier.height(4.dp))
         InfoRow(Icons.Rounded.GraphicEq, stringResource(R.string.setup_intro_spotify_title), stringResource(R.string.setup_intro_spotify_detail), Modifier.riseIn(row++))
         InfoRow(Icons.Rounded.AutoAwesome, stringResource(R.string.setup_intro_more_title), stringResource(R.string.setup_intro_more_detail), Modifier.riseIn(row++))
         InfoRow(Icons.Rounded.Extension, stringResource(R.string.setup_intro_ext_title), stringResource(R.string.setup_intro_ext_detail), Modifier.riseIn(row++))
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         // Or the whole setup of another device of the user's, by its QR code (same Wi-Fi): the app
         // starts again with it, and only what is this device's own (its permissions) is asked.
         var passing by remember { mutableStateOf(false) }
         Column(Modifier.riseIn(row), horizontalAlignment = Alignment.CenterHorizontally) {
-            SetupButton(stringResource(R.string.setup_continue), onNext, Modifier.fillMaxWidth().height(50.dp))
-            SetupLinkButton(stringResource(R.string.pass_receive), { passing = true }, Modifier.fillMaxWidth().height(48.dp))
+            SetupButton(stringResource(R.string.setup_continue), onNext, Modifier.fillMaxWidth().height(52.dp))
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = { passing = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = AppText, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.pass_receive), color = AppText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
         if (passing) com.music.spotui.pass.PassReceiveDialog(onDismiss = { passing = false })
     }
@@ -365,28 +455,29 @@ private fun IntroStep(onNext: () -> Unit) {
 /**
  * What extensions are, shown once to everyone (new installs and updates) as the last step: optional,
  * written by the community, permission-checked, and where downloads come from (community
- * extensions, installed from the store). "See the extensions" ends the setup on their page (the
- * Store, in the chosen look); "Skip to Home" ends it on Home.
+ * extensions, installed from the store). "See the extensions" ends the setup on their page;
+ * "Skip to Home" ends it on Home.
  */
 @Composable
 private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         var row = 0
-        SetupTitle(stringResource(R.string.setup_ext_title), Modifier.riseIn(row++))
-        SetupSubtitle(stringResource(R.string.setup_ext_subtitle), Modifier.riseIn(row++))
-        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SetupTitle(stringResource(R.string.setup_ext_title), Modifier.riseIn(row++))
+            SetupSubtitle(stringResource(R.string.setup_ext_subtitle), Modifier.riseIn(row++))
+        }
+        Spacer(Modifier.height(4.dp))
         InfoRow(Icons.Rounded.Download, stringResource(R.string.setup_ext_download_title), stringResource(R.string.setup_ext_download_detail), Modifier.riseIn(row++))
         InfoRow(Icons.Rounded.Headphones, stringResource(R.string.setup_ext_audio_title), stringResource(R.string.setup_ext_audio_detail), Modifier.riseIn(row++))
         InfoRow(Icons.Rounded.Widgets, stringResource(R.string.setup_ext_more_title), stringResource(R.string.setup_ext_more_detail), Modifier.riseIn(row++))
         InfoRow(Icons.Rounded.VerifiedUser, stringResource(R.string.setup_ext_safe_title), stringResource(R.string.setup_ext_safe_detail), Modifier.riseIn(row++))
-        SetupSubtitle(stringResource(R.string.setup_ext_where), Modifier.padding(horizontal = 4.dp).riseIn(row++), size = 13.sp)
-        Spacer(Modifier.height(4.dp))
+        SetupSubtitle(stringResource(R.string.setup_ext_where), Modifier.padding(top = 4.dp).riseIn(row++), size = 13.sp)
         Column(Modifier.riseIn(row), horizontalAlignment = Alignment.CenterHorizontally) {
-            SetupButton(stringResource(R.string.setup_ext_browse), onBrowse, Modifier.fillMaxWidth().height(50.dp))
-            SetupLinkButton(stringResource(R.string.setup_ext_home), onLater, Modifier.fillMaxWidth().height(48.dp))
+            SetupButton(stringResource(R.string.setup_ext_browse), onBrowse, Modifier.fillMaxWidth().height(52.dp))
+            SetupLinkButton(stringResource(R.string.setup_ext_home), onLater, Modifier.fillMaxWidth().height(46.dp))
         }
     }
 }
@@ -394,20 +485,20 @@ private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
 /** The setup's title. */
 @Composable
 private fun SetupTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = AppText, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = modifier)
+    Text(text, color = AppText, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = modifier)
 }
 
 @Composable
 private fun SetupSubtitle(text: String, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.TextUnit = 14.sp) {
-    Text(text, color = AppMuted, fontSize = size, modifier = modifier)
+    Text(text, color = AppMuted, fontSize = size, lineHeight = 20.sp, modifier = modifier)
 }
 
 /** The step's main button. */
 @Composable
-private fun SetupButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth().height(50.dp)) {
+private fun SetupButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth().height(52.dp)) {
     Button(
         onClick = onClick,
-        shape = ButtonDefaults.shape,
+        shape = RoundedCornerShape(50),
         colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = Color.Black),
         modifier = modifier,
     ) {
@@ -422,49 +513,71 @@ private fun SetupLinkButton(text: String, onClick: () -> Unit, modifier: Modifie
     }
 }
 
-/** A card of the setup. */
-@Composable
-private fun Modifier.setupCard(): Modifier =
-    this.fillMaxWidth().background(tone(0xFF1E1E1E), RoundedCornerShape(12.dp))
-
-/** A card of the intro and extensions steps: an accent icon, a title and a line of detail. */
+/** A flat feature row of the intro and extensions steps: bare accent icon on left, title and detail text. */
 @Composable
 private fun InfoRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, modifier: Modifier = Modifier) {
     val accent = AppAccent
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.setupCard().padding(16.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(40.dp).background(accent.copy(alpha = 0.15f), RoundedCornerShape(10.dp)),
-        ) { Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp)) }
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+        Column(Modifier.weight(1f).padding(start = 18.dp)) {
             CardTitle(title)
+            Spacer(Modifier.height(2.dp))
             CardDetail(detail)
         }
     }
 }
 
 @Composable
-private fun SetupRow(title: String, detail: String, on: Boolean, modifier: Modifier = Modifier, onEnable: () -> Unit) {
+private fun SetupRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    detail: String,
+    on: Boolean,
+    primaryHighlight: Boolean = false,
+    modifier: Modifier = Modifier,
+    onEnable: () -> Unit,
+) {
     val accent = AppAccent
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.setupCard().padding(16.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp),
     ) {
-        Column(Modifier.weight(1f)) {
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+        Column(Modifier.weight(1f).padding(start = 18.dp, end = 14.dp)) {
             CardTitle(title)
+            Spacer(Modifier.height(2.dp))
             CardDetail(detail, lineHeight = 17.sp)
         }
-        // Allowed: the button gives way to a green check that pops in.
+        // Allowed: the pill gives way to a green check that pops in.
         AnimatedContent(
             targetState = on,
             transitionSpec = { (scaleIn(spring(dampingRatio = 0.5f)) + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
             label = "allowed",
         ) { allowed ->
-            if (allowed) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.padding(start = 12.dp).size(28.dp))
-            else TextButton(onClick = onEnable) { Text(stringResource(R.string.setup_enable), color = accent, fontWeight = FontWeight.Bold) }
+            if (allowed) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.size(28.dp))
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (primaryHighlight) accent else tone(0xFF141714))
+                        .then(if (primaryHighlight) Modifier else Modifier.border(1.dp, tone(0xFF3E423E), RoundedCornerShape(50)))
+                        .clickable(onClick = onEnable)
+                        .padding(horizontal = 18.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.setup_enable),
+                        color = if (primaryHighlight) Color.Black else AppText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
 }

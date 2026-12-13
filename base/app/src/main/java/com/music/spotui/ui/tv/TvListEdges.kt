@@ -113,13 +113,13 @@ internal object TvPanels {
     val CoverMedium: Shape = RoundedCornerShape(10.dp)
     val ButtonShape: Shape = RoundedCornerShape(14.dp)
 
-    val Title = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = Text)
-    val Headline = TextStyle(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = Text)
-    val Body = TextStyle(fontSize = 16.sp, lineHeight = 21.sp, color = Text)
-    val BodyStrong = Body.copy(fontWeight = FontWeight.SemiBold)
-    val Subhead = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, color = TextSecondary)
-    val Caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, color = TextSecondary)
-    val Lyric = TextStyle(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = Text)
+    val Title: TextStyle get() = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 22.sp, lineHeight = 26.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.Bold, color = Text)
+    val Headline: TextStyle get() = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 20.sp, lineHeight = 24.sp, letterSpacing = (-0.3).sp, fontWeight = FontWeight.SemiBold, color = Text)
+    val Body: TextStyle get() = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 16.sp, lineHeight = 21.sp, color = Text)
+    val BodyStrong: TextStyle get() = Body.copy(fontWeight = FontWeight.SemiBold)
+    val Subhead: TextStyle get() = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 14.sp, lineHeight = 19.sp, color = TextSecondary)
+    val Caption: TextStyle get() = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 12.sp, lineHeight = 16.sp, color = TextSecondary)
+    val Lyric: TextStyle get() = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = Text)
 
     val Gutter = 20.dp
     val RowHeight = 60.dp

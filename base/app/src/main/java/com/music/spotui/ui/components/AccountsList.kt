@@ -30,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,7 +57,7 @@ private fun accountsLook(): AccountsLook =
  * at a time, and says so: adding signs this one out.
  */
 @Composable
-fun AccountsList(onLeave: () -> Unit = {}) {
+fun AccountsList(onLeave: () -> Unit = {}, horizontalPadding: Dp = 20.dp) {
     val look = accountsLook()
     val ctx = LocalContext.current
     val spotifySignedIn = ctx.getSharedPreferences("myspoti_prefs", android.content.Context.MODE_PRIVATE).getBoolean("LoggedIn", false)
@@ -82,9 +83,9 @@ fun AccountsList(onLeave: () -> Unit = {}) {
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
                     .clickable(enabled = !active, role = Role.Button) { switchTo = account }
-                    .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = horizontalPadding, end = 8.dp, top = 10.dp, bottom = 10.dp),
             ) {
-                ProfileAvatar(url = image, name = name, size = 40.dp)
+                ProfileAvatar(url = image, name = name, size = 44.dp)
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Text(
                         name?.takeIf { it.isNotBlank() } ?: stringResource(if (account.known || (active && spotifySignedIn)) R.string.spotify_account else R.string.accounts_not_signed_in),
@@ -97,7 +98,7 @@ fun AccountsList(onLeave: () -> Unit = {}) {
                         null -> null
                     }
                     val detail = listOfNotNull(plan, if (active && (spotifySignedIn || account.known)) stringResource(R.string.accounts_in_use) else null).joinToString(" · ")
-                    if (detail.isNotEmpty()) Text(detail, color = if (active) look.accent else look.muted, fontSize = 12.sp)
+                    if (detail.isNotEmpty()) Text(detail, color = look.muted, fontSize = 12.5.sp)
                 }
                 if (active) Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.accounts_in_use), tint = look.accent,
                     modifier = Modifier.padding(horizontal = 12.dp).size(22.dp))
@@ -117,17 +118,18 @@ fun AccountsList(onLeave: () -> Unit = {}) {
                         addSingle = true
                     }
                 }
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = horizontalPadding, vertical = 10.dp),
         ) {
-            Icon(Icons.Filled.Add, contentDescription = null, tint = look.text, modifier = Modifier.size(40.dp).padding(8.dp))
+            Icon(Icons.Filled.Add, contentDescription = null, tint = look.muted, modifier = Modifier.size(44.dp).padding(9.dp))
             Column(Modifier.padding(start = 14.dp)) {
-                Text(stringResource(R.string.accounts_add), color = look.text, fontSize = 16.sp)
-                Text(stringResource(if (host.multiProfile) R.string.accounts_add_detail else R.string.accounts_add_single_detail), color = look.muted, fontSize = 12.sp)
+                Text(stringResource(R.string.accounts_add), color = look.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(if (host.multiProfile) R.string.accounts_add_detail else R.string.accounts_add_single_detail), color = look.muted, fontSize = 12.5.sp)
             }
         }
         Text(
             stringResource(if (host.multiProfile) R.string.accounts_footer else R.string.accounts_single_footer),
-            color = look.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            color = look.muted, fontSize = 12.5.sp, lineHeight = 18.sp,
+            modifier = Modifier.padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp, bottom = 12.dp),
         )
     }
     switchTo?.let { account ->

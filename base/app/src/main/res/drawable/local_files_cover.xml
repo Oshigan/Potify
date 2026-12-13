@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Spotify-style "Local Files" cover: solid green rounded folder on deep royal blue. -->
+<!-- Spotify-style "Local Files" cover: solid green rounded folder from local_files_icon.svg on deep royal blue. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="64dp"
     android:height="64dp"
@@ -9,12 +9,12 @@
         android:fillColor="#FF202F72"
         android:pathData="M0,0h64v64h-64z" />
     <group
-        android:translateX="14.6"
-        android:translateY="14.6"
-        android:scaleX="1.45"
-        android:scaleY="1.45">
+        android:translateX="9.6"
+        android:translateY="8.725"
+        android:scaleX="0.35"
+        android:scaleY="0.35">
         <path
             android:fillColor="#FF1ED760"
-            android:pathData="M4.2,5.5C3.1,5.5 2.2,6.4 2.2,7.5V16.8C2.2,18.0 3.2,19.0 4.4,19.0H19.6C20.8,19.0 21.8,18.0 21.8,16.8V9.6C21.8,8.4 20.8,7.4 19.6,7.4H11.9L10.3,5.9C9.9,5.6 9.5,5.5 9.0,5.5H4.2Z" />
+            android:pathData="M12,30 C12,24 16,20 22,20 H44 C50,20 55,23 58,29 L63,37 H106 C112,37 116,41 116,47 V103 C116,109 112,113 106,113 H22 C16,113 12,109 12,103 Z" />
     </group>
 </vector>

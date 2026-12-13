@@ -31,6 +31,7 @@ object ScreenCache {
     private val dir: File by lazy { File(Graph.app.filesDir, DIR).also { it.mkdirs() } }
 
     val home = Entry("home", HomeFeedModel.serializer())
+    fun homeFacet(facet: String) = Entry("home_facet_${facet.replace(Regex("[^a-zA-Z0-9_-]"), "_")}", HomeFeedModel.serializer())
     val libraryRoot = Entry("library_root", ListSerializer(LibraryEntry.serializer()))
     val liked = Entry("liked", ListSerializer(SongsModel.serializer()))
 

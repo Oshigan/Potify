@@ -100,24 +100,26 @@ object LikedSyncStore {
             )
         }
 
-        fun markSpotifyProcessed(spotifyId: String, targetYtmId: String? = null): Snapshot = update { s ->
+        fun markSpotifyProcessed(spotifyId: String, targetYtmId: String? = null, targetObserved: Boolean = false): Snapshot = update { s ->
             if (!s.enabled || spotifyId.isBlank()) return@update s
             s.copy(
                 knownSpotifyIds = s.knownSpotifyIds + spotifyId,
                 processedSpotifyIds = s.processedSpotifyIds + spotifyId,
-                knownYtmIds = if (targetYtmId != null) s.knownYtmIds + targetYtmId else s.knownYtmIds,
+                // Keep newly synced target IDs out of knownYtmIds until YTM VLLM actually observes them;
+                // otherwise eventual-consistency lag on VLLM triggers false un-likes on Spotify.
+                knownYtmIds = if (targetYtmId != null && (targetObserved || targetYtmId in s.knownYtmIds)) s.knownYtmIds + targetYtmId else s.knownYtmIds,
                 processedYtmIds = if (targetYtmId != null) s.processedYtmIds + targetYtmId else s.processedYtmIds,
                 spotifyToYtm = if (targetYtmId != null) s.spotifyToYtm + (spotifyId to targetYtmId) else s.spotifyToYtm,
                 ytmToSpotify = if (targetYtmId != null) s.ytmToSpotify + (targetYtmId to spotifyId) else s.ytmToSpotify,
             )
         }
 
-        fun markYtmProcessed(ytmId: String, targetSpotifyId: String? = null): Snapshot = update { s ->
+        fun markYtmProcessed(ytmId: String, targetSpotifyId: String? = null, targetObserved: Boolean = false): Snapshot = update { s ->
             if (!s.enabled || ytmId.isBlank()) return@update s
             s.copy(
                 knownYtmIds = s.knownYtmIds + ytmId,
                 processedYtmIds = s.processedYtmIds + ytmId,
-                knownSpotifyIds = if (targetSpotifyId != null) s.knownSpotifyIds + targetSpotifyId else s.knownSpotifyIds,
+                knownSpotifyIds = if (targetSpotifyId != null && (targetObserved || targetSpotifyId in s.knownSpotifyIds)) s.knownSpotifyIds + targetSpotifyId else s.knownSpotifyIds,
                 processedSpotifyIds = if (targetSpotifyId != null) s.processedSpotifyIds + targetSpotifyId else s.processedSpotifyIds,
                 ytmToSpotify = if (targetSpotifyId != null) s.ytmToSpotify + (ytmId to targetSpotifyId) else s.ytmToSpotify,
                 spotifyToYtm = if (targetSpotifyId != null) s.spotifyToYtm + (targetSpotifyId to ytmId) else s.spotifyToYtm,

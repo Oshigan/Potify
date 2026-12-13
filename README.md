@@ -24,8 +24,8 @@
 
 <p align="center">
   <img src="docs/brand/banner_github_potify.png" width="100%" alt="Potify Banner" />
-  <img src="docs/brand/banner_2.jpeg" width="100%" alt="Potify Banner 2" />
-  <img src="docs/brand/banner_3.jpeg" width="100%" alt="Potify Banner 3" />
+  <img src="docs/brand/banner_2.jpg" width="100%" alt="Potify Banner 2" />
+  <img src="docs/brand/banner_3.jpg" width="100%" alt="Potify Banner 3" />
 </p>
 
 
@@ -39,6 +39,16 @@
 - **Custom Icons & Adaptive Widget** — Switch launcher icon styles in Appearance settings and resize the Now Playing home-screen widget across 4 layouts.
 - **Extensible & Offline-Ready** — Install user extensions for downloads, additional audio sources, and lyrics, or use **No account** mode for local files.
 - **Every Form Factor** — Built for phones, tablets, Android Auto, Android TV, and Wear OS.
+
+## Star History
+
+<a href="https://star-history.com/#amorish/Potify&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=amorish/Potify&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=amorish/Potify&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=amorish/Potify&type=Date" />
+  </picture>
+</a>
 
 ## Download & Setup
 

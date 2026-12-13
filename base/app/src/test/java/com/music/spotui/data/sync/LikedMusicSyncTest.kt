@@ -20,6 +20,7 @@ class LikedMusicSyncTest {
         override var isOnline: Boolean = true
         override var isSpotifyReady: Boolean = true
         var ytmSignedIn: Boolean = true
+        var simulateYtmVllmLag: Boolean = false
 
         val spotifyLiked = mutableListOf<SpotifySyncTrack>()
         val ytmLiked = mutableListOf<YtMusicSyncClient.LikedTrack>()
@@ -71,6 +72,7 @@ class LikedMusicSyncTest {
 
         override suspend fun ytmLikeTrack(videoId: String) {
             ytmLikedAdditions += videoId
+            if (simulateYtmVllmLag) return
             val cand = (ytmCatalog.values + ytmAllCatalog.values).flatten().firstOrNull { it.id == videoId }
             if (ytmLiked.none { it.id == videoId }) {
                 ytmLiked.add(0, YtMusicSyncClient.LikedTrack(videoId, cand?.title ?: videoId, cand?.artist ?: "Artist", cand?.durationMs ?: 200_000L))
@@ -243,5 +245,66 @@ class LikedMusicSyncTest {
         val retryRun = engine.syncNow()
         assertEquals(1, retryRun?.addedToYtm)
         assertEquals(listOf("rareVid1234"), gw.ytmLikedAdditions)
+    }
+
+    @Test fun newlySyncedSpotifyToYtmWithYtmVllmLagNeverRemovesFromSpotify() = runBlocking {
+        val store = LikedSyncStore.Store(FakeBackend())
+        val gw = FakeGateway().apply {
+            simulateYtmVllmLag = true
+            spotifyLiked += SpotifySyncTrack("sp_base1", "Old Hit", "Artist", 200_000L)
+            ytmLiked += YtMusicSyncClient.LikedTrack("ytm_base1", "Old Hit", "Artist", 200_000L)
+            ytmCatalog["Insta Track Pop Star"] = listOf(
+                LikedTrackMatcher.SyncTrackCandidate("ytm_insta11", "Insta Track", "Pop Star", 195_000L, isOfficialAudio = true),
+            )
+        }
+        val engine = LikedSyncEngine(store, gw, nowMs = { 5_000L })
+        engine.enableWithBaseline()
+
+        // User saves song externally (e.g. Instagram -> Spotify). Cycle 1 likes it on YTM.
+        gw.spotifyLiked += SpotifySyncTrack("sp_insta", "Insta Track", "Pop Star", 195_000L, addedAtMs = 9_000L)
+        val first = engine.syncNow()
+        assertEquals(1, first?.addedToYtm)
+        assertEquals(listOf("ytm_insta11"), gw.ytmLikedAdditions)
+
+        // Cycles 2 & 3: YTM VLLM still omits ytm_insta11 due to indexing lag -> MUST NOT unlike Spotify!
+        val second = engine.syncNow()
+        val third = engine.syncNow()
+        assertEquals(0, second?.removedFromSpotify)
+        assertEquals(0, third?.removedFromSpotify)
+        assertTrue(gw.spotifyLikedRemovals.isEmpty())
+        assertTrue(gw.spotifyLiked.any { it.id == "sp_insta" })
+
+        // Once YTM VLLM finally observes ytm_insta11, subsequent removal from YTM DOES unlike Spotify cleanly.
+        gw.ytmLiked += YtMusicSyncClient.LikedTrack("ytm_insta11", "Insta Track", "Pop Star", 195_000L)
+        engine.syncNow()
+        assertTrue(gw.spotifyLikedRemovals.isEmpty())
+
+        gw.ytmLiked.removeAll { it.id == "ytm_insta11" }
+        val realUnlike = engine.syncNow()
+        assertEquals(1, realUnlike?.removedFromSpotify)
+        assertEquals(listOf("sp_insta"), gw.spotifyLikedRemovals)
+    }
+
+    @Test fun emptyYtmSnapshotDoesNotWipeObservedTracks() = runBlocking {
+        val store = LikedSyncStore.Store(FakeBackend())
+        val gw = FakeGateway().apply {
+            spotifyLiked += listOf(
+                SpotifySyncTrack("sp_obs1", "Observed Song 1", "Singer", 210_000L),
+                SpotifySyncTrack("sp_obs2", "Observed Song 2", "Singer", 211_000L),
+                SpotifySyncTrack("sp_obs3", "Observed Song 3", "Singer", 212_000L),
+            )
+            ytmLiked += listOf(
+                YtMusicSyncClient.LikedTrack("ytm_obs_111", "Observed Song 1", "Singer", 210_000L),
+                YtMusicSyncClient.LikedTrack("ytm_obs_222", "Observed Song 2", "Singer", 211_000L),
+                YtMusicSyncClient.LikedTrack("ytm_obs_333", "Observed Song 3", "Singer", 212_000L),
+            )
+        }
+        val engine = LikedSyncEngine(store, gw, nowMs = { 5_000L })
+        engine.enableWithBaseline()
+
+        gw.ytmLiked.clear()
+        val glitch = engine.syncNow()
+        assertEquals(0, glitch?.removedFromSpotify)
+        assertTrue(gw.spotifyLikedRemovals.isEmpty())
     }
 }

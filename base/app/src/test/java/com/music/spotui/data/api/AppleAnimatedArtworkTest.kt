@@ -57,4 +57,50 @@ class AppleAnimatedArtworkTest {
             AppleAnimatedArtwork.extractAppleJwt(js),
         )
     }
+
+    @Test
+    fun parsesAmpSearchResultsSkippingBlacklistedPlaylistsAndPickingBestEditorialVideo() {
+        val searchJson = """
+            {
+              "results": {
+                "songs": {
+                  "data": [
+                    {
+                      "id": "111",
+                      "type": "songs",
+                      "attributes": {
+                        "name": "Starboy",
+                        "artistName": "The Weeknd",
+                        "albumName": "Today's Hits Playlist",
+                        "editorialVideo": {
+                          "motionDetailSquare": {"hlsUrl": "https://bad.example.com/playlist.m3u8"}
+                        }
+                      }
+                    },
+                    {
+                      "id": "222",
+                      "type": "songs",
+                      "attributes": {
+                        "name": "Starboy",
+                        "artistName": "The Weeknd & Daft Punk",
+                        "albumName": "Starboy",
+                        "editorialVideo": {
+                          "motionDetailSquare": {"video": "https://mvod.itunes.apple.com/starboy.m3u8"}
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val url = AppleAnimatedArtwork.searchAmpMotionFromResponse(
+            searchBody = searchJson,
+            term = "Starboy",
+            artist = "The Weeknd",
+            album = "Starboy",
+            type = "songs",
+        )
+        assertEquals("https://mvod.itunes.apple.com/starboy.m3u8", url)
+    }
 }

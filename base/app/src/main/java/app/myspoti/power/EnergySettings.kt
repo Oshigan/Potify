@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** Application-owned preferences (the app's saver is independent of Android's); no polling or playback commands. */
 object EnergySettings {
-    private val mutableState = MutableStateFlow(EnergyState())
+    private val mutableState = MutableStateFlow(EnergyState(canvasEnabled = false))
     val state = mutableState.asStateFlow()
     var oledBlack by mutableStateOf(false)
         private set
@@ -86,7 +86,7 @@ object EnergySettings {
         val next = EnergyState(
             manualSaver = preferences?.getBoolean("manual_saver", false) == true,
             blackPreference = preferences?.getBoolean("black_background", false) == true,
-            canvasEnabled = preferences?.getBoolean("canvas", true) != false,
+            canvasEnabled = preferences?.getBoolean("canvas", false) == true,
             smoothDisplay = preferences?.getBoolean("smooth_display", true) != false,
             thermalGuard = preferences?.getBoolean("thermal_guard", true) != false,
             thermalHot = hot,

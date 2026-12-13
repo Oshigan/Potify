@@ -28,6 +28,13 @@ class AppIconPrefTest {
 
         assertEquals(AppIconPref.Variant.DEFAULT, AppIconPref.current(ctx))
 
+        AppIconPref.apply(ctx, AppIconPref.Variant.OG)
+        assertEquals(AppIconPref.Variant.OG, AppIconPref.current(ctx))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine.ui.LauncherOg")),
+        )
+
         AppIconPref.apply(ctx, AppIconPref.Variant.SPOTIFY)
         assertEquals(AppIconPref.Variant.SPOTIFY, AppIconPref.current(ctx))
         assertEquals(

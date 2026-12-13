@@ -168,15 +168,18 @@ object YtMusicSyncClient {
         val seenTokens = HashSet<String>()
         var response = post(context, "browse", { put("browseId", "VLLM") })
         var pages = 1
+        var sawContainer = false
         while (true) {
-            val (items, continuation) = parsePlaylistSlice(response)
-            for (t in items) {
+            val slice = parsePlaylistPage(response)
+            if (slice.hasContainer) sawContainer = true
+            for (t in slice.tracks) {
                 if (VIDEO_ID.matches(t.id) && seenIds.add(t.id)) {
                     out += t
                 }
             }
+            val continuation = slice.continuation
             if (continuation == null || !seenTokens.add(continuation) || pages >= maxPages) {
-                return out to (continuation == null)
+                return out to (continuation == null && sawContainer)
             }
             val nextResp = runCatching {
                 post(
@@ -243,7 +246,16 @@ object YtMusicSyncClient {
         })
     }
 
-    internal fun parsePlaylistSlice(root: JSONObject): Pair<List<LikedTrack>, String?> {
+    internal data class PlaylistPage(
+        val tracks: List<LikedTrack>,
+        val continuation: String?,
+        val hasContainer: Boolean,
+    )
+
+    internal fun parsePlaylistSlice(root: JSONObject): Pair<List<LikedTrack>, String?> =
+        parsePlaylistPage(root).let { it.tracks to it.continuation }
+
+    internal fun parsePlaylistPage(root: JSONObject): PlaylistPage {
         val shelves = deepObjects(root, "musicPlaylistShelfRenderer") +
             deepObjects(root, "musicPlaylistShelfContinuation") +
             deepObjects(root, "musicShelfRenderer") +
@@ -281,7 +293,7 @@ object YtMusicSyncClient {
                 }
             }
         }
-        return tracks to next
+        return PlaylistPage(tracks, next, hasContainer = shelves.isNotEmpty() || lists.isNotEmpty())
     }
 
     internal fun parseSearchCandidates(

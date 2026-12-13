@@ -9,41 +9,66 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.Normalizer
+import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Resolves looping animated album artwork URLs from Apple Music's catalog (`editorialVideo`),
- * following the editorial motion artwork model (`providing-animated-artwork-for-media-items`).
- *
- * Lookup pipeline:
- * 1. Search iTunes (`itunes.apple.com/search`) by album or track to get Apple's catalog album ID and storefront.
- * 2. Reuse a short-lived anonymous MusicKit developer JWT extracted from Apple's public web client bundle.
- * 3. Query `amp-api.music.apple.com/v1/catalog/{storefront}/albums/{id}?extend=editorialVideo` and select the square motion stream.
+ * following the VIVIMUSIC_XTEN `apple-canvas.js` pipeline:
+ * 1. Obtain a public MusicKit JWT by scraping Apple Music's web bundle (with exp validation + fallback JWT).
+ * 2. Search `amp-api.music.apple.com/v1/catalog/{storefront}/search` directly with `extend=editorialVideo&include=albums`,
+ *    scoring song/album matches cleanly and filtering playlists / DJ mixes / sets.
+ * 3. Extract the square/tall `editorialVideo` stream from the hit or its album endpoint, falling back to iTunes search.
  */
 object AppleAnimatedArtwork {
     private const val TAG = "AppleAnimatedArt"
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val AMP_BASE_URL = "https://amp-api.music.apple.com"
+    private const val DEFAULT_STOREFRONT = "us"
     private const val HIT_TTL_MS = 6 * 3_600_000L
-    private const val MISS_TTL_MS = 30 * 60_000L
+    private const val MISS_TTL_MS = 5 * 60_000L
     private const val TOKEN_TTL_MS = 12 * 3_600_000L
     private const val MAX_CACHE = 128
+    private const val MIN_SEARCH_SCORE = 12
+
+    // Public read-only MusicKit WebPlay JWT used if scraping music.apple.com fails.
+    private const val APPLE_MUSIC_TOKEN_FALLBACK =
+        "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6IldlYlBsYXlLaWQifQ" +
+            ".eyJpc3MiOiJBTVBXZWJQbGF5IiwiaWF0IjoxNzgxMDMyODU1LCJleHAiOjE3ODQw" +
+            "NTY4NTUsInJvb3RfaHR0cHNfb3JpZ2luIjpbImFwcGxlLmNvbSJdfQ" +
+            ".fiMFcJWkfSlxKP9NVA0UW9CbItD1Rge0SISuepz203XcpU762OqdCpU9M-YkmtKkjRmaIWtjsfGgqZPrlMonpA"
 
     private data class Entry(val url: String?, val atMs: Long)
 
     private val cache = ConcurrentHashMap<String, Entry>()
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<String?>>()
     private val storefrontPattern = Regex("""https?://music\.apple\.com/([a-z]{2})/album/""", RegexOption.IGNORE_CASE)
-    private val assetPattern = Regex("""(assets/index[^"'\\s<>]+\.js)""")
-    private val jwtPattern = Regex("""(eyJh[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})""")
+    private val assetPattern = Regex("""((?:https://music\.apple\.com)?/?assets/index(?:-legacy)?[~-][^"'\s<>]+\.js|assets/index[^"'\s<>]+\.js)""")
+    private val jwtPattern = Regex("""(ey[A-Za-z0-9_-]{10,}\.ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})""")
+    private val artistDelimRegex = Regex("""(?:\s*,\s*|\s*&\s*|\s+×\s+|\s+x\s+|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)""", RegexOption.IGNORE_CASE)
+    private val diacriticsRegex = Regex("""\p{M}+""")
+    private val nonAlnumRegex = Regex("""[^a-z0-9]+""")
+    private val trailingDigitsRegex = Regex("""^\d+$""")
+    private val blacklistWords = listOf(
+        "playlist", "set list", "essentials", "dj mix", "mixed", "apple music", "today's hits", "session",
+    )
+    private val editionWords = listOf(
+        "deluxe", "expanded", "remastered", "remix", "version", "edit", "mix", "bonus",
+    )
     private val EDITORIAL_KEYS = listOf(
-        "motionSquareVideo1x1",
         "motionDetailSquare",
+        "motionSquareVideo1x1",
+        "motionDetailRaw",
         "motionSquareVideo",
         "motionDetailTall",
+        "motionDetailStatic",
     )
+    private val VIDEO_URL_FIELDS = listOf("video", "videoUrl", "hlsUrl", "url")
 
     @Volatile private var cachedJwt: String? = null
-    @Volatile private var cachedJwtAt: Long = 0L
+    @Volatile private var cachedJwtExpMs: Long = 0L
     private val tokenLock = Any()
 
     suspend fun resolve(title: String, artist: String, album: String): String? = withContext(Dispatchers.IO) {
@@ -84,20 +109,182 @@ object AppleAnimatedArtwork {
     }
 
     private fun fetchInternal(title: String, artist: String, album: String): String? {
+        val localStore = Locale.getDefault().country.lowercase(Locale.ROOT)
+            .takeIf { it.length == 2 && it.all { c -> c in 'a'..'z' } }
+        val storefronts = listOfNotNull(DEFAULT_STOREFRONT, localStore).distinct()
+        for (sf in storefronts) {
+            if (title.isNotBlank() && artist.isNotBlank()) {
+                searchAmpMotion(title, artist, album, sf, type = "songs")?.let { return it }
+            }
+            if (album.isNotBlank() && artist.isNotBlank()) {
+                searchAmpMotion(album, artist, album, sf, type = "albums")?.let { return it }
+            }
+        }
         val hit = searchAlbumOrTrack(title, artist, album) ?: return null
-        val jwt = obtainJwt() ?: return null
-        val (albumId, storefront) = hit
-        val endpoint = "https://amp-api.music.apple.com/v1/catalog/$storefront/albums/$albumId?extend=editorialVideo"
-        val json = httpGet(
-            endpoint,
+        return fetchMotionArtwork(hit.first, hit.second)
+    }
+
+    internal fun searchAmpMotionFromResponse(
+        searchBody: String,
+        term: String,
+        artist: String,
+        album: String,
+        type: String,
+        fetchAlbum: (String) -> String? = { null },
+    ): String? {
+        val results = runCatching { JSONObject(searchBody) }
+            .getOrNull()
+            ?.optJSONObject("results")
+            ?.optJSONObject(type)
+            ?.optJSONArray("data")
+            ?: return null
+        if (results.length() == 0) return null
+
+        val normTerm = normalizeForComparison(term)
+        val normAlbum = normalizeForComparison(album)
+        val scored = ArrayList<Pair<Int, JSONObject>>(results.length())
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val attrs = item.optJSONObject("attributes") ?: continue
+            val resultArtist = attrs.optString("artistName")
+            val resultName = attrs.optString("name")
+            val resultCollection = attrs.optString("albumName").ifBlank { attrs.optString("collectionName") }
+            if (isBlacklistedAlbumName(resultName) || isBlacklistedAlbumName(resultCollection)) continue
+            if (artist.isNotBlank() && !artistMatches(artist, resultArtist)) continue
+
+            var score = 10
+            val normResultName = normalizeForComparison(resultName)
+            score += when {
+                normResultName == normTerm -> 15
+                normTerm.isNotEmpty() && (normResultName.contains(normTerm) || normTerm.contains(normResultName)) -> 7
+                else -> -10
+            }
+            val termLower = term.lowercase(Locale.ROOT)
+            val resultLower = resultName.lowercase(Locale.ROOT)
+            for (word in editionWords) {
+                val inTerm = word in termLower
+                val inResult = word in resultLower
+                if (inTerm && inResult) score += 5 else if (inTerm != inResult && inResult) score -= 3
+            }
+            if (normAlbum.isNotEmpty() && resultCollection.isNotEmpty()) {
+                val normCol = normalizeForComparison(resultCollection)
+                if (normCol == normAlbum) score += 20
+                else if (normCol.contains(normAlbum) || normAlbum.contains(normCol)) score += 10
+            }
+            if (score >= MIN_SEARCH_SCORE) scored += (score to item)
+        }
+        scored.sortByDescending { it.first }
+
+        for ((_, item) in scored) {
+            val attrs = item.optJSONObject("attributes") ?: continue
+            attrs.optJSONObject("editorialVideo")?.let { ev ->
+                extractEditorialVideoUrl(ev)?.let { return it }
+            }
+            val targetAlbumId = resolveTargetAlbumId(item, type) ?: continue
+            if (targetAlbumId.startsWith("pl.")) continue
+            fetchAlbum(targetAlbumId)?.let { return it }
+        }
+        return null
+    }
+
+    private fun resolveTargetAlbumId(item: JSONObject, type: String): String? {
+        if (type == "albums") return item.optString("id").takeIf { it.isNotBlank() }
+        val relId = item.optJSONObject("relationships")
+            ?.optJSONObject("albums")
+            ?.optJSONArray("data")
+            ?.optJSONObject(0)
+            ?.optString("id")
+            ?.takeIf { it.isNotBlank() }
+        if (relId != null) return relId
+        val attrs = item.optJSONObject("attributes")
+        attrs?.optString("collectionId")?.takeIf { it.isNotBlank() && it != "0" }?.let { return it }
+        val url = attrs?.optString("url").orEmpty()
+        val albumSeg = url.substringAfter("/album/", "").substringBefore('?').split('/').lastOrNull { it.isNotBlank() }
+        if (albumSeg != null && trailingDigitsRegex.matches(albumSeg)) return albumSeg
+        return null
+    }
+
+    private fun searchAmpMotion(
+        term: String,
+        artist: String,
+        album: String,
+        storefront: String,
+        type: String,
+    ): String? {
+        val base = if (artist.isNotBlank() && !term.lowercase(Locale.ROOT).contains(artist.lowercase(Locale.ROOT))) {
+            "$artist $term"
+        } else {
+            term
+        }
+        val query = if (album.isNotBlank() && !base.lowercase(Locale.ROOT).contains(album.lowercase(Locale.ROOT))) {
+            "$base $album"
+        } else {
+            base
+        }
+        val path = "/v1/catalog/$storefront/search?term=${enc(query)}&types=$type&limit=10&extend=editorialVideo&include=albums"
+        val body = ampGet(path) ?: return null
+        return searchAmpMotionFromResponse(body, term, artist, album, type) { albumId ->
+            fetchMotionArtwork(albumId, storefront)
+        }
+    }
+
+    private fun fetchMotionArtwork(albumId: String, storefront: String): String? {
+        if (albumId.isBlank() || albumId.startsWith("pl.")) return null
+        val json = ampGet("/v1/catalog/$storefront/albums/$albumId?extend=editorialVideo&include=tracks")
+            ?: return null
+        val albumObj = runCatching { JSONObject(json).optJSONArray("data")?.optJSONObject(0) }.getOrNull()
+            ?: return null
+        val attrs = albumObj.optJSONObject("attributes") ?: return null
+        if (isBlacklistedAlbumName(attrs.optString("name"))) return null
+        val ev = attrs.optJSONObject("editorialVideo") ?: return null
+        return extractEditorialVideoUrl(ev)
+    }
+
+    private fun ampGet(pathAndQuery: String): String? {
+        val token = obtainJwt(forceRefresh = false)
+        val url = "$AMP_BASE_URL$pathAndQuery"
+        val first = httpGetWithStatus(
+            url,
             timeoutMs = 5_000,
             headers = mapOf(
-                "Authorization" to "Bearer $jwt",
+                "Authorization" to "Bearer $token",
                 "Origin" to "https://music.apple.com",
                 "Referer" to "https://music.apple.com/",
             ),
-        ) ?: return null
-        return parseEditorialVideoUrl(json)
+        )
+        if (first.first == 401) {
+            val refreshed = obtainJwt(forceRefresh = true)
+            if (refreshed != token) {
+                return httpGetWithStatus(
+                    url,
+                    timeoutMs = 5_000,
+                    headers = mapOf(
+                        "Authorization" to "Bearer $refreshed",
+                        "Origin" to "https://music.apple.com",
+                        "Referer" to "https://music.apple.com/",
+                    ),
+                ).second
+            }
+        }
+        return first.second
+    }
+
+    internal fun normalizeForComparison(s: String): String =
+        Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFKD)
+            .replace(diacriticsRegex, "")
+            .replace(nonAlnumRegex, " ")
+            .trim()
+
+    internal fun artistMatches(requested: String, returned: String): Boolean {
+        val req = requested.split(artistDelimRegex).map(::normalizeForComparison).filter { it.isNotEmpty() }
+        val ret = returned.split(artistDelimRegex).map(::normalizeForComparison).filter { it.isNotEmpty() }
+        if (req.isEmpty() || ret.isEmpty()) return false
+        return req.all { r -> ret.any { it == r } }
+    }
+
+    internal fun isBlacklistedAlbumName(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return blacklistWords.any { it in lower }
     }
 
     private fun searchAlbumOrTrack(title: String, artist: String, album: String): Pair<String, String>? {
@@ -113,27 +300,70 @@ object AppleAnimatedArtwork {
         return parseItunesAlbumHit(songBody, title, artist, album)
     }
 
-    private fun obtainJwt(): String? {
+    private fun obtainJwt(forceRefresh: Boolean = false): String {
         val now = System.currentTimeMillis()
-        cachedJwt?.let { if (now - cachedJwtAt < TOKEN_TTL_MS) return it }
+        if (!forceRefresh) {
+            cachedJwt?.let { tok ->
+                if (now < cachedJwtExpMs - 60_000L) return tok
+            }
+        }
         synchronized(tokenLock) {
-            cachedJwt?.let { if (System.currentTimeMillis() - cachedJwtAt < TOKEN_TTL_MS) return it }
-            val html = httpGet("https://music.apple.com/us/browse", timeoutMs = 5_000) ?: return null
-            val asset = extractAppleAssetPath(html) ?: return null
-            val assetUrl = if (asset.startsWith("http")) asset else "https://music.apple.com/${asset.trimStart('/')}"
-            val js = httpGet(assetUrl, timeoutMs = 6_000) ?: return null
-            val token = extractAppleJwt(js) ?: return null
-            cachedJwt = token
-            cachedJwtAt = System.currentTimeMillis()
-            return token
+            val curNow = System.currentTimeMillis()
+            if (!forceRefresh) {
+                cachedJwt?.let { tok ->
+                    if (curNow < cachedJwtExpMs - 60_000L) return tok
+                }
+            }
+            val html = httpGet("https://music.apple.com/us/browse", timeoutMs = 5_000)
+            if (html != null) {
+                val scripts = assetPattern.findAll(html).map { it.groupValues[1] }.distinct().toList()
+                for (asset in scripts) {
+                    val assetUrl = when {
+                        asset.startsWith("http") -> asset
+                        else -> "https://music.apple.com/${asset.trimStart('/')}"
+                    }
+                    val js = httpGet(assetUrl, timeoutMs = 6_000) ?: continue
+                    val candidate = selectFreshJwt(js, curNow)
+                    if (candidate != null) {
+                        val exp = parseJwtExpiryMs(candidate) ?: (curNow + TOKEN_TTL_MS)
+                        cachedJwt = candidate
+                        cachedJwtExpMs = exp
+                        return candidate
+                    }
+                }
+            }
+            val fallbackExp = parseJwtExpiryMs(APPLE_MUSIC_TOKEN_FALLBACK) ?: (curNow + TOKEN_TTL_MS)
+            cachedJwt = APPLE_MUSIC_TOKEN_FALLBACK
+            cachedJwtExpMs = fallbackExp
+            return APPLE_MUSIC_TOKEN_FALLBACK
         }
     }
 
+    internal fun selectFreshJwt(js: String, nowMs: Long = System.currentTimeMillis()): String? {
+        for (match in jwtPattern.findAll(js)) {
+            val tok = match.groupValues[1]
+            val expMs = parseJwtExpiryMs(tok)
+            if (expMs != null && expMs > nowMs) return tok
+        }
+        return null
+    }
+
+    internal fun parseJwtExpiryMs(jwt: String): Long? {
+        val parts = jwt.split('.')
+        if (parts.size < 2) return null
+        return runCatching {
+            val decoded = String(Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
+            val payload = JSONObject(decoded)
+            if (!payload.has("iss") || !payload.has("exp")) return@runCatching null
+            payload.optLong("exp", 0L).takeIf { it > 0L }?.times(1000L)
+        }.getOrNull()
+    }
+
     internal fun extractStorefront(viewUrl: String?): String =
-        viewUrl?.let { storefrontPattern.find(it)?.groupValues?.getOrNull(1)?.lowercase() } ?: "us"
+        viewUrl?.let { storefrontPattern.find(it)?.groupValues?.getOrNull(1)?.lowercase() } ?: DEFAULT_STOREFRONT
 
     internal fun extractAppleAssetPath(html: String): String? =
-        assetPattern.find(html)?.groupValues?.getOrNull(1)
+        assetPattern.find(html)?.groupValues?.getOrNull(1)?.trimStart('/')
 
     internal fun extractAppleJwt(js: String): String? =
         jwtPattern.find(js)?.groupValues?.getOrNull(1)
@@ -161,20 +391,34 @@ object AppleAnimatedArtwork {
         return null
     }
 
-    internal fun parseEditorialVideoUrl(body: String): String? {
-        val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: return null
-        val editorial = data.optJSONObject(0)?.optJSONObject("attributes")?.optJSONObject("editorialVideo")
-            ?: return null
+    internal fun extractEditorialVideoUrl(editorial: JSONObject): String? {
         for (key in EDITORIAL_KEYS) {
-            val video = editorial.optJSONObject(key)?.optString("video")?.trim().orEmpty()
-            if (video.startsWith("https://") || video.startsWith("http://")) return video
+            val asset = editorial.optJSONObject(key) ?: continue
+            for (field in VIDEO_URL_FIELDS) {
+                val url = asset.optString(field).trim()
+                if (url.startsWith("https://") || url.startsWith("http://")) return url
+            }
         }
         return null
     }
 
+    internal fun parseEditorialVideoUrl(body: String): String? {
+        val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: return null
+        val editorial = data.optJSONObject(0)?.optJSONObject("attributes")?.optJSONObject("editorialVideo")
+            ?: return null
+        return extractEditorialVideoUrl(editorial)
+    }
+
     private fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
 
-    private fun httpGet(spec: String, timeoutMs: Int, headers: Map<String, String> = emptyMap()): String? = runCatching {
+    private fun httpGet(spec: String, timeoutMs: Int, headers: Map<String, String> = emptyMap()): String? =
+        httpGetWithStatus(spec, timeoutMs, headers).second
+
+    private fun httpGetWithStatus(
+        spec: String,
+        timeoutMs: Int,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, String?> = runCatching {
         DataSaver.check()
         val conn = (URL(spec).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -185,10 +429,11 @@ object AppleAnimatedArtwork {
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
         try {
-            if (conn.responseCode !in 200..299) return@runCatching null
-            conn.inputStream.bufferedReader().use { it.readText() }
+            val code = conn.responseCode
+            if (code !in 200..299) return@runCatching code to null
+            code to conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
         }
-    }.getOrNull()
+    }.getOrDefault(0 to null)
 }

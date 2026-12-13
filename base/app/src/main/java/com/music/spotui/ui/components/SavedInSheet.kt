@@ -84,7 +84,6 @@ fun SavedInSheet(
     onLikedChanged: (Boolean) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val liked = com.music.spotui.di.rememberTrackSaved(song.spotifyTrackId)
     // playlistId → does it contain this track (filled lazily per row).
     val membership = remember { mutableStateMapOf<String, Boolean>() }
     var creating by remember { mutableStateOf(false) }
@@ -198,36 +197,13 @@ fun SavedInSheet(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
 
-            // ── Liked Songs ──
-            val likedName = stringResource(R.string.collection_liked_songs_title)
-            if (folder == null && matchesFind(query, likedName)) SavedInRow(
-                name = likedName,
-                subtitle = "",
-                saved = liked,
-                cover = {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(
-                                Brush.linearGradient(listOf(Color(0xFF4A39EA), Color(0xFF868AE1)))
-                            ),
-                    ) {
-                        Icon(Icons.Default.Favorite, contentDescription = null, tint = AppText, modifier = Modifier.size(20.dp))
-                    }
-                },
-            ) {
-                com.music.spotui.di.SongPlayer.setTrackSaved(song.spotifyTrackId, !liked)
-                onLikedChanged(!liked)
-            }
-
             when {
                 playlists == null -> Text(stringResource(R.string.loading_playlists), color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp))
-                // Said, rather than Liked Songs alone looking like all there is (reported in the Immersive look).
-                playlists.isEmpty() -> if (folder == null && !matchesFind(query, likedName)) Text(stringResource(R.string.add_to_playlist_empty),
-                    color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp))
-                shown.isEmpty() && !pager.hasMore && (folder != null || !matchesFind(query, likedName)) -> Text(
+                playlists.isEmpty() -> Text(
+                    stringResource(R.string.add_to_playlist_empty),
+                    color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
+                )
+                shown.isEmpty() && !pager.hasMore -> Text(
                     stringResource(R.string.add_to_playlist_no_match, query.trim()),
                     color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
                 )

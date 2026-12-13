@@ -161,14 +161,18 @@ class MainActivity : AppCompatActivity() {
                         // error with Try again, never a page that stays blank): over whatever is under it.
                         if (showingLogin) {
                             val load by MyspotiRuntime.host.loginLoad.collectAsState()
-                            when {
-                                load == LoginLoad.FAILED || loginProblem -> LoginProblemScreen(onRetry = {
-                                    if (load == LoginLoad.FAILED) MyspotiRuntime.host.retryLogin()
-                                    else { loginProblem = false; MyspotiRuntime.host.openLogin() }
-                                })
-                                load == LoginLoad.LOADING -> ConnectingScreen()
-                                // On Spotify's page itself: a way to a diagnostic report (the settings are out of reach).
-                                else -> com.music.spotui.ui.components.LoginHelpButton()
+                            // Opaque login-matched surface covers system-bar margins around the WebView so the
+                            // previous Welcome/Account screen never shows behind the status bar.
+                            Box(Modifier.fillMaxSize().background(Color(0xFF121212))) {
+                                when {
+                                    load == LoginLoad.FAILED || loginProblem -> LoginProblemScreen(onRetry = {
+                                        if (load == LoginLoad.FAILED) MyspotiRuntime.host.retryLogin()
+                                        else { loginProblem = false; MyspotiRuntime.host.openLogin() }
+                                    })
+                                    load == LoginLoad.LOADING -> ConnectingScreen()
+                                    // On Spotify's page itself: a way to a diagnostic report (the settings are out of reach).
+                                    else -> com.music.spotui.ui.components.LoginHelpButton()
+                                }
                             }
                         }
                         // A pass QR code scanned with the camera: the yes before sending this phone's setup.
@@ -369,6 +373,7 @@ class MainActivity : AppCompatActivity() {
             com.music.spotui.video.MusicVideoController.onBackground()
             com.music.spotui.ui.components.CanvasPlayer.onBackground()
             com.music.spotui.ui.components.AnimatedCoverPlayer.onBackground()
+            com.music.spotui.ui.components.HomePlaylistPreview.stop()
         }
     }
 

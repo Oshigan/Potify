@@ -1832,14 +1832,7 @@ object LocalPlayer {
      * "Play next" / "Add to queue": [t] joins the queued songs, first ([next]) or after those
      * queued before it, ahead of the list's own next songs (as in Spotify's queue).
      */
-    fun enqueue(t: LocalTrack, next: Boolean) {
-        val p = exo ?: return
-        val at = LocalQueueOrder.insertIndex(tracks, p.currentMediaItemIndex, next, isQueued)
-        queued += t
-        p.addMediaItem(at, item(t))
-        tracks.add(at, t)
-        publish()
-    }
+    fun enqueue(t: LocalTrack, next: Boolean) = enqueueAll(listOf(t), next)
 
     /**
      * [enqueue] for a whole list, in the list's order: one insertion and one report (a long list

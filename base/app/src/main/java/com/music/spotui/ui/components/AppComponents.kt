@@ -220,16 +220,6 @@ fun MiniPlayer() {
     val liked = com.music.spotui.radio.RadioPlayer.likedOr(vm.likeState.value)
     val np by SongPlayer.nowPlaying
     val context = LocalContext.current
-    // A29: where the sound goes when it is not this phone's speaker. rememberAudioRoute
-    // follows devices coming and going, so plugging a headset or getting in the car
-    // updates the label without the screen reopening.
-    val route = rememberAudioRoute()
-    val routeLabel = when (route.kind) {
-        AudioRoute.Kind.SPEAKER -> null
-        AudioRoute.Kind.BLUETOOTH -> route.name.ifBlank { stringResource(R.string.label_bluetooth) }
-        AudioRoute.Kind.WIRED -> stringResource(R.string.headphones)
-        AudioRoute.Kind.USB_DAC -> route.name.ifBlank { stringResource(R.string.nerd_output_usb) }
-    }
 
     // Card tint from the cover — extracted once per cover, cancelable on rapid skips.
     var tint by remember { mutableStateOf(Palette.cachedFirst(songCoverUri) ?: Color(0xFF2A2A2A)) }
@@ -259,11 +249,19 @@ fun MiniPlayer() {
     // The Canvas of the song playing is looked up and loaded now, so the full player
     // opens on it directly instead of showing the cover first.
     val energy by app.myspoti.power.EnergySettings.state.collectAsStateWithLifecycle()
-    LaunchedEffect(np.uri, energy.policy.allowCanvas, com.music.spotui.data.DataSaver.active) {
+    val canvasWifiBlocked = com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context)
+    val canvasAllowed = energy.policy.allowCanvas && !com.music.spotui.data.DataSaver.active && !canvasWifiBlocked
+    LaunchedEffect(np.uri, canvasAllowed) {
         val id = np.uri.removePrefix("spotify:track:").takeIf { np.uri.startsWith("spotify:track:") } ?: return@LaunchedEffect
-        if (!energy.policy.allowCanvas || com.music.spotui.data.DataSaver.active) return@LaunchedEffect
+        if (!canvasAllowed) return@LaunchedEffect
         val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { com.music.spotui.di.Graph.api.getCanvasUrl(id) }.getOrNull()
+            try {
+                com.music.spotui.di.Graph.api.getCanvasUrl(id)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
         } ?: return@LaunchedEffect
         CanvasPlayer.preload(context, url)
     }
@@ -280,7 +278,13 @@ fun MiniPlayer() {
         }
         if (next.spotifyTrackId.isBlank() || !energy.policy.allowCanvas || com.music.spotui.data.DataSaver.active) return@LaunchedEffect
         val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { com.music.spotui.di.Graph.api.getCanvasUrl(next.spotifyTrackId) }.getOrNull()
+            try {
+                com.music.spotui.di.Graph.api.getCanvasUrl(next.spotifyTrackId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
         } ?: return@LaunchedEffect
         if (!com.music.spotui.data.DataSaver.metered) CanvasPlayer.warm(context, url)
     }
@@ -361,35 +365,15 @@ fun MiniPlayer() {
                                 // Once per song then rests: the mini player is always on screen.
                                 modifier = Modifier.titleMarquee(iterations = 1),
                             )
-                            if (!adPlaying) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                // The artist yields the width: the output's name stays whole.
-                                Text(
-                                    text = m.singer, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 15.sp,
-                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false).titleMarquee(iterations = 1),
-                                )
-                                // The extension the sound comes from, discreet, as the output's name.
-                                playingExtensionName()?.let { name ->
-                                    Text(
-                                        text = " · $name", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp,
-                                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 110.dp),
-                                    )
-                                }
-                                if (routeLabel != null) {
-                                    Icon(
-                                        imageVector = if (route.kind == AudioRoute.Kind.BLUETOOTH) Icons.Filled.BluetoothAudio else Icons.Filled.Headphones,
-                                        contentDescription = stringResource(R.string.playing_on),
-                                        tint = Color.White.copy(alpha = 0.55f),
-                                        modifier = Modifier.padding(start = 6.dp).size(12.dp),
-                                    )
-                                    Text(
-                                        text = routeLabel, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp,
-                                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(start = 3.dp).widthIn(max = 110.dp),
-                                    )
-                                }
-                            }
+                            if (!adPlaying) Text(
+                                text = m.singer,
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 13.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.titleMarquee(iterations = 1),
+                            )
                         } else {
                             // Playing on another device: "Title • Artist", then the device in green.
                             Text(
@@ -415,9 +399,10 @@ fun MiniPlayer() {
                 }
                 }
             }
+            val miniRemoteConnected = SongPlayer.activeDevice.value != null || com.music.spotui.cast.CastPlayback.device.value != null
             Icon(
-                painter = painterResource(id = if (SongPlayer.activeDevice.value != null) R.drawable.ic_devices else R.drawable.ic_devices),
-                tint = if (SongPlayer.activeDevice.value != null) com.music.spotui.ui.theme.AppAccent else Color.White.copy(alpha = 0.8f),
+                imageVector = com.music.spotui.ui.components.activeDeviceIcon(),
+                tint = if (miniRemoteConnected) com.music.spotui.ui.theme.AppAccent else Color.White,
                 // Devices, the + and play / pause answer in 44 dp squares around their glyphs (22, 24
                 // and 26 dp were the whole target); 48 dp does not fit between their centres, 43-45 dp
                 // apart. The gaps and the end padding give back the difference: the glyphs stay put.

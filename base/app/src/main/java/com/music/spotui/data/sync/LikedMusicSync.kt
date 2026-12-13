@@ -11,13 +11,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
@@ -80,7 +85,9 @@ internal class LikedSyncEngine(
     companion object {
         private const val MAX_AUTO_MISS_RETRIES = 3
         private const val MISS_COOLDOWN_MS = 15 * 60_000L
-        private const val YTM_DURATION_HYDRATE_LIMIT = 10
+        private const val YTM_DURATION_HYDRATE_LIMIT = 8
+        private const val SYNC_CONCURRENCY = 4
+        private const val MIN_BULK_EMPTY_GUARD = 3
     }
 
     suspend fun enableWithBaseline(): Result<Unit> = syncMutex.withLock {
@@ -88,8 +95,13 @@ internal class LikedSyncEngine(
             return@withLock Result.failure(IllegalStateException("Both Spotify and YouTube Music must be connected online"))
         }
         return@withLock runCatching {
-            val (spTracks, _) = gateway.spotifyLikedTracks()
-            val (ytmTracks, _) = gateway.ytmLikedTracks()
+            val (spPair, ytmPair) = coroutineScope {
+                val sp = async { gateway.spotifyLikedTracks() }
+                val ytm = async { gateway.ytmLikedTracks() }
+                sp.await() to ytm.await()
+            }
+            val spTracks = spPair.first
+            val ytmTracks = ytmPair.first
             spotifyMissCounts.clear()
             ytmMissCounts.clear()
             val meta = buildTrackMeta(spTracks, ytmTracks)
@@ -157,10 +169,18 @@ internal class LikedSyncEngine(
             spotifyMissCounts.clear()
             ytmMissCounts.clear()
         }
-        val (spTracks, spComplete) = runCatching { gateway.spotifyLikedTracks() }
+        val (spResult, ytmResult) = coroutineScope {
+            val sp = async { runCatching { gateway.spotifyLikedTracks() } }
+            val ytm = async { runCatching { gateway.ytmLikedTracks() } }
+            sp.await() to ytm.await()
+        }
+        val (spTracks, rawSpComplete) = spResult
             .getOrElse { e -> return@withLock SyncRunReport(error = "Spotify read failed: ${e.message}") }
-        val (ytmTracks, ytmComplete) = runCatching { gateway.ytmLikedTracks() }
+        val (ytmTracks, rawYtmComplete) = ytmResult
             .getOrElse { e -> return@withLock SyncRunReport(error = "YouTube Music read failed: ${e.message}") }
+        // Guard against an unexpected empty snapshot wiping a multi-track library while allowing explicit unlikes of small test/1-2 track sets.
+        val spComplete = rawSpComplete && !(initial.knownSpotifyIds.size >= MIN_BULK_EMPTY_GUARD && spTracks.isEmpty())
+        val ytmComplete = rawYtmComplete && !(initial.knownYtmIds.size >= MIN_BULK_EMPTY_GUARD && ytmTracks.isEmpty())
 
         val currentSpotifyIds = spTracks.mapTo(LinkedHashSet()) { it.id }
         val currentYtmIds = ytmTracks.mapTo(LinkedHashSet()) { it.id }
@@ -221,21 +241,45 @@ internal class LikedSyncEngine(
         var addedToSpotify = 0
         var unmatchedYtm = 0
 
-        // Step 2: Spotify -> YouTube Music forward additions (official audio only).
-        for (spTrack in spTracks) {
-            if (spTrack.id in removedFromSpotifySet) continue
+        // Step 2 & Step 3: Resolve candidate matches concurrently across platforms, then apply deterministically.
+        val pendingSp = spTracks.filter { spTrack ->
             val snap = store.snapshot
-            if (spTrack.id in snap.knownSpotifyIds ||
-                spTrack.id in snap.baselineSpotifyIds ||
-                spTrack.id in snap.processedSpotifyIds ||
-                spTrack.id in snap.unlikedSpotifyIds
-            ) {
-                continue
+            spTrack.id !in removedFromSpotifySet &&
+                spTrack.id !in snap.knownSpotifyIds &&
+                spTrack.id !in snap.baselineSpotifyIds &&
+                spTrack.id !in snap.processedSpotifyIds &&
+                spTrack.id !in snap.unlikedSpotifyIds &&
+                (retryUnmatched || !shouldSkipMiss(spotifyMissCounts, spTrack.id))
+        }
+        val pendingYtm = ytmTracks.filter { ytmTrack ->
+            val snap = store.snapshot
+            ytmTrack.id !in removedFromYtmSet &&
+                ytmTrack.id !in snap.knownYtmIds &&
+                ytmTrack.id !in snap.baselineYtmIds &&
+                ytmTrack.id !in snap.processedYtmIds &&
+                ytmTrack.id !in snap.unlikedYtmIds &&
+                (retryUnmatched || !shouldSkipMiss(ytmMissCounts, ytmTrack.id))
+        }
+
+        val (resolvedSp, resolvedYtm) = coroutineScope {
+            val gate = Semaphore(SYNC_CONCURRENCY)
+            val spJob = async {
+                pendingSp.map { track ->
+                    async { gate.withPermit { track to findBestYtmAudioMatch(track) } }
+                }.awaitAll()
             }
-            if (!retryUnmatched && shouldSkipMiss(spotifyMissCounts, spTrack.id)) {
-                continue
+            val ytmJob = async {
+                pendingYtm.map { track ->
+                    async { gate.withPermit { track to findBestSpotifyMatch(track) } }
+                }.awaitAll()
             }
-            if (syncSpotifyTrackToYtm(spTrack, existingYtmIds = activeYtmIds + store.snapshot.knownYtmIds)) {
+            spJob.await() to ytmJob.await()
+        }
+
+        val observedOrClaimedYtm = LinkedHashSet<String>(activeYtmIds + store.snapshot.knownYtmIds)
+        for ((spTrack, matched) in resolvedSp) {
+            if (commitSpotifyToYtm(spTrack, matched, existingYtmIds = observedOrClaimedYtm, observedYtmIds = activeYtmIds)) {
+                matched?.id?.let { observedOrClaimedYtm += it }
                 spotifyMissCounts.remove(spTrack.id)
                 addedToYtm++
             } else if (spTrack.id !in store.snapshot.processedSpotifyIds) {
@@ -244,21 +288,11 @@ internal class LikedSyncEngine(
             }
         }
 
-        // Step 3: YouTube Music -> Spotify forward additions.
-        for (ytmTrack in ytmTracks) {
-            if (ytmTrack.id in removedFromYtmSet) continue
-            val snap = store.snapshot
-            if (ytmTrack.id in snap.knownYtmIds ||
-                ytmTrack.id in snap.baselineYtmIds ||
-                ytmTrack.id in snap.processedYtmIds ||
-                ytmTrack.id in snap.unlikedYtmIds
-            ) {
-                continue
-            }
-            if (!retryUnmatched && shouldSkipMiss(ytmMissCounts, ytmTrack.id)) {
-                continue
-            }
-            if (syncYtmTrackToSpotify(ytmTrack, existingSpotifyIds = activeSpotifyIds + store.snapshot.knownSpotifyIds)) {
+        val observedOrClaimedSpotify = LinkedHashSet<String>(activeSpotifyIds + store.snapshot.knownSpotifyIds)
+        for ((ytmTrack, resolved) in resolvedYtm) {
+            val (matched, durMs) = resolved
+            if (commitYtmToSpotify(ytmTrack, matched, durMs, existingSpotifyIds = observedOrClaimedSpotify, observedSpotifyIds = activeSpotifyIds)) {
+                matched?.id?.let { observedOrClaimedSpotify += it }
                 ytmMissCounts.remove(ytmTrack.id)
                 addedToSpotify++
             } else if (ytmTrack.id !in store.snapshot.processedYtmIds) {
@@ -279,8 +313,8 @@ internal class LikedSyncEngine(
             val ytmTracked = activeYtmIds.filterTo(LinkedHashSet()) { id ->
                 id in s.baselineYtmIds || id in s.processedYtmIds || id in s.unlikedYtmIds || id in s.ytmToSpotify || id in s.spotifyToYtm.values
             }
-            val spFinal = (if (spComplete) spTracked + s.ytmToSpotify.values.filter { it !in s.unlikedSpotifyIds } else s.knownSpotifyIds + spTracked) - removedFromSpotifySet
-            val ytmFinal = (if (ytmComplete) ytmTracked + s.spotifyToYtm.values.filter { it !in s.unlikedYtmIds } else s.knownYtmIds + ytmTracked) - removedFromYtmSet
+            val spFinal = (if (spComplete) spTracked else s.knownSpotifyIds + spTracked) - removedFromSpotifySet
+            val ytmFinal = (if (ytmComplete) ytmTracked else s.knownYtmIds + ytmTracked) - removedFromYtmSet
             val mergedMeta = LinkedHashMap<String, LikedSyncStore.TrackMeta>(s.trackMeta.size + liveMeta.size)
             for ((k, v) in s.trackMeta) {
                 val keep = if (k.startsWith("sp:")) k.removePrefix("sp:") in spFinal else k.removePrefix("ytm:") in ytmFinal
@@ -370,17 +404,35 @@ internal class LikedSyncEngine(
         for (query in queries) {
             val rawCandidates = runCatching { gateway.ytmSearch(query, songsOnly = songsOnly) }.getOrDefault(emptyList())
             if (rawCandidates.isEmpty()) continue
-            val audioCandidates = rawCandidates.filterNot { it.isMusicVideo || it.isCoverOrVariant }
-            if (audioCandidates.isEmpty()) continue
-            var hydratedCount = 0
-            val hydrated = audioCandidates.map { cand ->
-                if (track.durationMs > 0L && cand.durationMs <= 0L && hydratedCount < YTM_DURATION_HYDRATE_LIMIT) {
-                    hydratedCount++
-                    val resolved = runCatching { gateway.ytmResolveDurationMs(cand.id) }.getOrDefault(0L)
-                    if (resolved > 0L) cand.copy(durationMs = resolved) else cand
-                } else {
-                    cand
+            val plausible = rawCandidates.filter { cand ->
+                !cand.isMusicVideo && !cand.isCoverOrVariant &&
+                    LikedTrackMatcher.isCandidatePlausible(track.title, track.artist, cand, requireAudioOnly = true)
+            }
+            if (plausible.isEmpty()) continue
+            if (track.durationMs > 0L) {
+                val directMatch = LikedTrackMatcher.match(
+                    track.title,
+                    track.artist,
+                    track.durationMs,
+                    plausible.filter { it.durationMs > 0L },
+                    requireAudioOnly = true,
+                )
+                val needsTopHydration = plausible.any { it.durationMs <= 0L && it.isOfficialAudio }
+                if (directMatch != null && !needsTopHydration) return directMatch
+            }
+            val toHydrate = if (track.durationMs > 0L) {
+                plausible.filter { it.durationMs <= 0L }.take(YTM_DURATION_HYDRATE_LIMIT)
+            } else emptyList()
+            val resolvedDurations = if (toHydrate.isNotEmpty()) {
+                coroutineScope {
+                    toHydrate.map { cand ->
+                        async { cand.id to runCatching { gateway.ytmResolveDurationMs(cand.id) }.getOrDefault(0L) }
+                    }.awaitAll().toMap()
                 }
+            } else emptyMap()
+            val hydrated = plausible.map { cand ->
+                val d = resolvedDurations[cand.id] ?: 0L
+                if (d > 0L) cand.copy(durationMs = d) else cand
             }
             val matched = LikedTrackMatcher.match(
                 track.title,
@@ -394,26 +446,39 @@ internal class LikedSyncEngine(
         return null
     }
 
-    private suspend fun syncSpotifyTrackToYtm(track: SpotifySyncTrack, existingYtmIds: Set<String>): Boolean {
-        // Strictly search YTM Songs filter first, then unfiltered fallback still rejecting music videos (`requireAudioOnly = true`).
-        val matched = searchAndMatchYtmAudio(track, songsOnly = true)
+    private suspend fun findBestYtmAudioMatch(track: SpotifySyncTrack): LikedTrackMatcher.SyncTrackCandidate? =
+        searchAndMatchYtmAudio(track, songsOnly = true)
             ?: searchAndMatchYtmAudio(track, songsOnly = false)
-            ?: return false
 
+    private suspend fun syncSpotifyTrackToYtm(track: SpotifySyncTrack, existingYtmIds: Set<String>): Boolean =
+        commitSpotifyToYtm(
+            track = track,
+            matched = findBestYtmAudioMatch(track),
+            existingYtmIds = existingYtmIds,
+            observedYtmIds = existingYtmIds,
+        )
+
+    private suspend fun commitSpotifyToYtm(
+        track: SpotifySyncTrack,
+        matched: LikedTrackMatcher.SyncTrackCandidate?,
+        existingYtmIds: Set<String>,
+        observedYtmIds: Set<String>,
+    ): Boolean {
+        if (matched == null) return false
         val snap = store.snapshot
         if (matched.id in snap.unlikedYtmIds) {
             store.markSpotifyProcessed(track.id, null)
             return false
         }
         if (matched.id in snap.baselineYtmIds || matched.id in existingYtmIds || matched.id in snap.processedYtmIds) {
-            store.markSpotifyProcessed(track.id, matched.id)
+            store.markSpotifyProcessed(track.id, matched.id, targetObserved = matched.id in observedYtmIds)
             return false
         }
         val likedOk = runCatching { gateway.ytmLikeTrack(matched.id) }
             .onFailure { AppLog.d("liked sync ytmLike failed for ${matched.id}: ${it.message}") }
             .isSuccess
         if (likedOk) {
-            store.markSpotifyProcessed(track.id, matched.id)
+            store.markSpotifyProcessed(track.id, matched.id, targetObserved = false)
             store.update { s ->
                 s.copy(trackMeta = s.trackMeta + ("sp:${track.id}" to LikedSyncStore.TrackMeta(track.title, track.artist, track.durationMs)))
             }
@@ -421,27 +486,37 @@ internal class LikedSyncEngine(
         return likedOk
     }
 
-    private suspend fun syncYtmTrackToSpotify(track: YtMusicSyncClient.LikedTrack, existingSpotifyIds: Set<String>): Boolean {
+    private suspend fun findBestSpotifyMatch(
+        track: YtMusicSyncClient.LikedTrack,
+    ): Pair<LikedTrackMatcher.SyncTrackCandidate?, Long> {
         val durationMs = if (track.durationMs > 0L) track.durationMs else {
             runCatching { gateway.ytmResolveDurationMs(track.id) }.getOrDefault(0L)
         }
         val queries = LikedTrackMatcher.searchQueries(track.title, track.artist)
-        var matched: LikedTrackMatcher.SyncTrackCandidate? = null
         for (query in queries) {
             val candidates = runCatching { gateway.spotifySearch(query) }.getOrDefault(emptyList())
             if (candidates.isEmpty()) continue
-            matched = LikedTrackMatcher.match(track.title, track.artist, durationMs, candidates)
-            if (matched != null) break
+            val matched = LikedTrackMatcher.match(track.title, track.artist, durationMs, candidates)
+            if (matched != null) return matched to durationMs
         }
-        if (matched == null) return false
+        return null to durationMs
+    }
 
+    private suspend fun commitYtmToSpotify(
+        track: YtMusicSyncClient.LikedTrack,
+        matched: LikedTrackMatcher.SyncTrackCandidate?,
+        durationMs: Long,
+        existingSpotifyIds: Set<String>,
+        observedSpotifyIds: Set<String>,
+    ): Boolean {
+        if (matched == null) return false
         val snap = store.snapshot
         if (matched.id in snap.unlikedSpotifyIds) {
             store.markYtmProcessed(track.id, null)
             return false
         }
         if (matched.id in snap.baselineSpotifyIds || matched.id in existingSpotifyIds || matched.id in snap.processedSpotifyIds) {
-            store.markYtmProcessed(track.id, matched.id)
+            store.markYtmProcessed(track.id, matched.id, targetObserved = matched.id in observedSpotifyIds)
             return false
         }
         val addedOk = runCatching { gateway.spotifyLikeTrack(matched.id) }
@@ -449,7 +524,7 @@ internal class LikedSyncEngine(
             .isSuccess
         if (addedOk) {
             gateway.onSpotifyTrackSavedLocally(matched.id)
-            store.markYtmProcessed(track.id, matched.id)
+            store.markYtmProcessed(track.id, matched.id, targetObserved = false)
             store.update { s ->
                 s.copy(trackMeta = s.trackMeta + ("ytm:${track.id}" to LikedSyncStore.TrackMeta(track.title, track.artist, durationMs)))
             }
@@ -464,7 +539,7 @@ object LikedMusicSync {
     private const val MAX_SPOTIFY_PAGES = 100
     private const val MAX_YTM_PAGES = 60
     private const val MIN_SYNC_GAP_MS = 3_000L
-    private const val FOREGROUND_POLL_MS = 120_000L
+    private const val FOREGROUND_POLL_MS = 45_000L
     private const val BG_TOKEN_WAIT_MS = 25_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -599,7 +674,7 @@ object LikedMusicSync {
                 if (!store.snapshot.enabled || trackId.isBlank()) return@collect
                 pendingTapJobs.remove(trackId)?.cancel()
                 pendingTapJobs[trackId] = launch {
-                    delay(800L)
+                    delay(350L)
                     val currentlyLiked = SongPlayer.library["spotify:track:$trackId"]
                     if (liked && currentlyLiked == false) return@launch
                     if (!liked && currentlyLiked == true) return@launch

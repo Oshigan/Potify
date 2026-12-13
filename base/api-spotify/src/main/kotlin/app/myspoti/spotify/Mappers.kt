@@ -237,6 +237,8 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
         "Podcast" -> d.str("publisher.name")
         "Audiobook" -> d.list("authorsV2").mapNotNull { it.str("name") }.joinToString(", ").ifBlank { null }
         "Episode", "Chapter" -> d.str("podcastV2.data.name")
+            ?: d.str("audiobookV2.data.name")
+            ?: d.list("authorsV2").mapNotNull { it.str("name") }.joinToString(", ").ifBlank { null }
         "PseudoPlaylist" -> d.int("count")?.toString()
         else -> d.list("identityTrait.contributors.items")
             .mapNotNull { it.str("name") }
@@ -245,6 +247,15 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
             ?: d.str("ownerV2.data.name")
             ?: desc
     }
+    val durationMs = d.long("duration.totalMilliseconds")
+        ?: d.long("consumptionExperienceTrait.duration.seconds")?.times(1000L)
+        ?: 0L
+    val releaseDate = d.str("releaseDate.isoString")
+        ?: d.str("publishDate.isoString")
+        ?: d.str("publicationDate.isoString")
+        ?: d.str("date.isoString")
+    val previewUrl = d.str("previewPlayback.audioPreview.cdnUrl")
+        ?: d.str("audioPreview.url")
     val images = images(
         d.list("coverArt.sources").ifEmpty { d.list("visuals.avatarImage.sources") }
             .ifEmpty { d.list("images.items").flatMap { it.list("sources") } }
@@ -254,19 +265,32 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
             .ifEmpty { d.list("visualIdentityTrait.squareCoverImage.originalInstances").mapNotNull { it.obj("flatFile") } }
             .ifEmpty { browseCard?.list("artwork.sources").orEmpty() }
     )
-    return app.myspoti.api.MediaCard(uri, kind, title, subtitle, images, description = desc, trackCount = count)
+    return app.myspoti.api.MediaCard(
+        uri = uri,
+        kind = kind,
+        title = title,
+        subtitle = subtitle,
+        images = images,
+        description = desc,
+        trackCount = count,
+        durationMs = durationMs,
+        releaseDate = releaseDate,
+        previewUrl = previewUrl,
+    )
 }
 
 internal fun episode(d: JsonElement?): app.myspoti.api.Episode? {
     val uri = d.str("uri") ?: return null
-    val show = d.obj("podcastV2.data")
+    val show = d.obj("podcastV2.data") ?: d.obj("audiobookV2.data")
+    val epImages = images(d.list("coverArt.sources"))
+        .ifEmpty { show?.let { images(it.list("coverArt.sources")) }.orEmpty() }
     return app.myspoti.api.Episode(
         uri = uri,
         name = d.str("name") ?: "",
         description = d.str("description"),
         durationMs = d.long("duration.totalMilliseconds") ?: 0,
         releaseDate = d.str("releaseDate.isoString"),
-        images = images(d.list("coverArt.sources")),
+        images = epImages,
         show = show?.let { AlbumRef(it.str("uri") ?: "", it.str("name") ?: "", images(it.list("coverArt.sources"))) },
         playedPositionMs = d.long("playedState.playPositionMilliseconds") ?: 0,
         played = d.str("playedState.state") == "COMPLETED",
@@ -278,12 +302,19 @@ internal fun episode(d: JsonElement?): app.myspoti.api.Episode? {
 
 internal fun show(d: JsonElement?): app.myspoti.api.Show? {
     val uri = d.str("uri") ?: return null
+    val publisher = d.str("publisher.name")?.takeIf { it.isNotBlank() }
+        ?: d.list("authorsV2").mapNotNull { it.str("name") }.joinToString(", ").takeIf { it.isNotBlank() }
+        ?: d.list("authors").mapNotNull { it.str("name") }.joinToString(", ").takeIf { it.isNotBlank() }
+        ?: d.list("identityTrait.contributors.items").mapNotNull { it.str("name") }.joinToString(", ")
     return app.myspoti.api.Show(
         uri = uri,
-        name = d.str("name") ?: "",
-        publisher = d.str("publisher.name") ?: "",
-        description = d.str("description"),
-        images = images(d.list("coverArt.sources")),
+        name = d.str("name") ?: d.str("identityTrait.name") ?: "",
+        publisher = publisher,
+        description = d.str("description") ?: d.str("identityTrait.description"),
+        images = images(
+            d.list("coverArt.sources")
+                .ifEmpty { d.list("visualIdentityTrait.squareCoverImage.image.data.sources") },
+        ),
         saved = d.bool("saved") ?: false,
         rating = d.double("rating.averageRating.average"),
         topics = d.list("topics.items").mapNotNull { it.str("title") },

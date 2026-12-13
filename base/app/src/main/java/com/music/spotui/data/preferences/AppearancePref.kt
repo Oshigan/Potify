@@ -56,7 +56,7 @@ object DynamicColorPref {
 }
 
 /**
- * "App font": Potify's own font (Manrope, the default) or the phone's system font.
+ * "App font": Potify's own font (Plus Jakarta Sans, the default) or the phone's system font.
  * No font is bundled for it: the system one is the phone's.
  */
 object AppFontPref {

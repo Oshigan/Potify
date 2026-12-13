@@ -45,6 +45,9 @@ data class MediaCard(
     val images: List<Image>,
     val description: String? = null,
     val trackCount: Int? = null,
+    val durationMs: Long = 0L,
+    val releaseDate: String? = null,
+    val previewUrl: String? = null,
 )
 
 /**

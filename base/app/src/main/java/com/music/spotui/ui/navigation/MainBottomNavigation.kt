@@ -136,6 +136,7 @@ fun MainBottomNavigation(navController: NavHostController) {
 
                     Spacer(modifier = Modifier.height(4.dp))
                     val tabs = rememberTabNavigation(navController)
+                    val isOffline = com.music.spotui.data.offline.OfflineStore.isOfflineNow
                     // Large windows and a phone on its side: the tabs are in the rail at the side (MainNavigationRail).
                     if (!com.music.spotui.ui.components.windowSize().navigationRail) {
                     // Official bar proportions: a 58 dp strip (the gesture inset is added by
@@ -153,6 +154,22 @@ fun MainBottomNavigation(navController: NavHostController) {
                                 label = if (item.labelRes != 0) stringResource(item.labelRes) else item.label,
                                 selected = tabs.selected == item.route,
                                 onClick = { tabs.open(item) },
+                            )
+                        }
+                    }
+                    if (isOffline) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(app.myspoti.engine.R.string.offline_mode_label),
+                                color = AppText.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Medium,
                             )
                         }
                     }
@@ -247,6 +264,16 @@ fun MainNavigationRail(navController: NavHostController) {
                     onClick = { tabs.open(item) },
                 )
             }
+        }
+        if (com.music.spotui.data.offline.OfflineStore.isOfflineNow) {
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = stringResource(app.myspoti.engine.R.string.offline_mode_label),
+                color = AppText.copy(alpha = 0.85f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
         }
     }
 }

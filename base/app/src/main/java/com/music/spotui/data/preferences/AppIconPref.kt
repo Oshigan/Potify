@@ -24,6 +24,7 @@ object AppIconPref {
         val isVectorFg: Boolean = false,
     ) {
         DEFAULT(".ui.LauncherGreen", R.string.app_icon_default, R.drawable.ic_launcher_foreground, isVectorFg = true),
+        OG(".ui.LauncherOg", R.string.app_icon_og, R.drawable.ic_icon_preview_og),
         SPOTIFY(".ui.LauncherSpotify", R.string.app_icon_spotify, R.drawable.ic_icon_preview_spotify),
         MINIMALISTIC(".ui.LauncherMinimalistic", R.string.app_icon_minimalistic, R.drawable.ic_icon_preview_minimalistic),
         APPLE_MUSIC(".ui.LauncherAppleMusic", R.string.app_icon_apple_music, R.drawable.ic_icon_preview_apple_music),

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +60,8 @@ import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.ui.components.wideClickable
 import com.music.spotui.data.api.Response
+import com.music.spotui.data.entity.HomeSection
+import com.music.spotui.data.entity.isUpcomingReleaseSection
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.navigation.albumRoute
@@ -89,6 +92,7 @@ private const val MAX_ITEMS = 200
 /** The feed of one pill, as both looks' pages show it; null [sections] while it loads. */
 internal class WhatsNewFeed {
     var sections by mutableStateOf<WhatsNewSections?>(null)
+    var upcoming by mutableStateOf<List<HomeSection>>(emptyList())
     var failure by mutableStateOf<String?>(null)
 }
 
@@ -103,6 +107,24 @@ internal fun rememberWhatsNewFeed(content: WhatsNewContent, attempt: Int): Whats
     LaunchedEffect(content, attempt) {
         feed.failure = null
         feed.sections = null
+        feed.upcoming = emptyList()
+        if (content != WhatsNewContent.PODCASTS) {
+            launch {
+                val found = withContext(Dispatchers.IO) {
+                    val cached = com.music.spotui.data.api.Api.HomeCache.home
+                        ?: try { com.music.spotui.data.api.ScreenCache.home.read() } catch (_: Exception) { null }
+                    val homeSections = cached?.sections ?: try {
+                        (Graph.api.getHomeFeed("").first { it !is Response.Loading } as? Response.Success)?.data?.sections
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }.orEmpty()
+                    homeSections.filter { it.isUpcomingReleaseSection() }
+                }
+                feed.upcoming = found
+            }
+        }
         // The whole feed at once (a few months, 72 entries on a real account): "New" and
         // "Earlier" are split over its full order, and the Web Player stopped at the first 50.
         runCatching {
@@ -302,21 +324,52 @@ fun WhatsNewScreen(navController: NavController) {
             }
         }
         val sections = feed.sections
+        val upcomingSections = if (effectiveContent != WhatsNewContent.PODCASTS) feed.upcoming else emptyList()
+        val hasUpcoming = upcomingSections.isNotEmpty()
         when {
-            sections == null && feed.failure != null -> Column(Modifier.padding(20.dp)) {
+            sections == null && !hasUpcoming && feed.failure != null -> Column(Modifier.padding(20.dp)) {
                 Text(stringResource(R.string.whats_new_failed, feed.failure.orEmpty()), color = AppMuted, fontSize = 14.sp)
                 Text(
                     stringResource(R.string.home_retry), color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 12.dp).clickable { attempt++ },
                 )
             }
-            sections == null -> com.music.spotui.ui.components.SkeletonList(count = 9)
-            sections.fresh.isEmpty() && sections.earlier.isEmpty() -> Text(
+            sections == null && !hasUpcoming -> com.music.spotui.ui.components.SkeletonList(count = 9)
+            (sections == null || (sections.fresh.isEmpty() && sections.earlier.isEmpty())) && !hasUpcoming -> Text(
                 stringResource(R.string.whats_new_empty), color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(20.dp),
             )
             else -> LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
-                section(R.string.whats_new_section_new, sections.fresh, navController)
-                section(R.string.whats_new_section_earlier, sections.earlier, navController)
+                upcomingSections(upcomingSections, navController)
+                if (sections != null) {
+                    section(R.string.whats_new_section_new, sections.fresh, navController)
+                    section(R.string.whats_new_section_earlier, sections.earlier, navController)
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.upcomingSections(list: List<HomeSection>, navController: NavController) {
+    list.forEachIndexed { idx, sec ->
+        if (sec.items.isEmpty()) return@forEachIndexed
+        val headerKey = "upcoming:$idx:${sec.sectionUri.ifBlank { sec.title }}"
+        item(key = "$headerKey:header") {
+            Text(
+                text = sec.title.ifBlank { stringResource(R.string.whats_new_upcoming_title) },
+                color = AppText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+            )
+        }
+        item(key = "$headerKey:row") {
+            val keys = remember(sec) { uniqueKeys(sec.items.map { it.name + "|" + it.imageUrl }) }
+            LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) {
+                items(sec.items.size, key = { keys[it] }) { i ->
+                    HomeFeedCard(sec.items[i]) {
+                        com.music.spotui.ui.components.onHomeItemClick(navController, sec.items[i])
+                    }
+                }
             }
         }
     }

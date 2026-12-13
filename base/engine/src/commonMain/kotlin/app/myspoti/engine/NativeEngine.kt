@@ -548,7 +548,28 @@ class NativeEngine(
         val state = sm.states[index]
         val paused = cmd.stateRef.paused
         val seekTo = cmd.seekTo?.toLong()
+        var preloadAfterRefresh = false
         val cur = current
+        if (cur != null && cur.stateId != state.id) {
+            val incomingTrack = sm.tracks.getOrNull(state.track)
+            val passiveSameTrack = !cur.decoderFailed &&
+                seekTo == null &&
+                (state.initialPlaybackPosition ?: 0L) == 0L &&
+                incomingTrack?.metadata?.uri == cur.track.metadata.uri &&
+                pendingCommands.none { it.type == "play" || it.type == "skip_next" || it.type == "skip_prev" || it.type == "jump" }
+            if (passiveSameTrack) {
+                // Queue / options edits (set_queue, add_to_queue, shuffle) can issue a new
+                // state_id for the track already playing; keep playing seamlessly instead of restarting at 0.
+                cur.stateId = state.id
+                val nextFileId = nextAfter(sm, state, cur.track)?.third
+                    ?.let { Resolver.chooseFile(it, formatFilter, lowestQuality)?.fileId }
+                if (lookahead != null && lookahead?.fileId != nextFileId) {
+                    takeLookahead()?.cancel()
+                    cur.preloaded = false
+                    preloadAfterRefresh = true
+                }
+            }
+        }
         if (cur == null || cur.stateId != state.id) {
             val track = sm.tracks.getOrNull(state.track) ?: run {
                 ackCommand()
@@ -620,6 +641,9 @@ class NativeEngine(
         }
         // Options or queue changed around the same track (shuffle, repeat, add to queue).
         if (!acted) putState(cur, "modify_current_state", cur.lastPosition, cur.lastPosition)
+        if (preloadAfterRefresh && cur.started && (config.preloadBeforeEndMs == null || cur.durationMs - cur.lastPosition <= config.preloadBeforeEndMs)) {
+            preloadNext(cur)
+        }
     }
 
     private suspend fun setVolume(cmd: TrackPlaybackCommand) {

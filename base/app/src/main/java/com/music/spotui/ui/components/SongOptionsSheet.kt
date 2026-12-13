@@ -107,7 +107,6 @@ fun SongOptionsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val liked = com.music.spotui.di.rememberTrackSaved(song.spotifyTrackId)
     var showSavedIn by remember { mutableStateOf(false) }
-    var showAddTo by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
     var showCredits by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
@@ -136,10 +135,6 @@ fun SongOptionsSheet(
     }
     if (showSavedIn) {
         SavedInSheet(song = song, context = context, onDismiss = { showSavedIn = false; onDismiss() })
-        return
-    }
-    if (showAddTo) {
-        AddToPlaylistSheet(song = song, context = context, onDismiss = { showAddTo = false; onDismiss() }, excludePlaylistId = currentPlaylistId)
         return
     }
     if (showSleep) {
@@ -192,8 +187,6 @@ fun SongOptionsSheet(
                 onDismiss()
             }
             MenuRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_playlist), enabled = hasId) { showSavedIn = true }
-            // Copy into another playlist: one tap, one target, said out loud by the toast.
-            MenuRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_another_playlist), enabled = hasId) { showAddTo = true }
             // Only where a playlist is on screen (A11): the row disappears at once, the
             // screen tells the user and offers Undo.
             if (onRemoveFromPlaylist != null) {

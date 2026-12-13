@@ -1085,13 +1085,21 @@ object SongPlayer {
         if (queueMovesInFlight.get() > 0) return
         if (SystemClock.elapsedRealtime() < staleUntil && order(q) in staleOrders) return
         fun items(list: List<app.myspoti.api.NowPlaying>) = list
-            .filter { it.uri.startsWith("spotify:track:") || it.uri.startsWith("spotify:episode:") || it.uri.startsWith("spotify:chapter:") }
+            .filter(::isPlayableQueueItem)
             .map { QueueItem(songOf(it), it.uri, it.uid.orEmpty(), "") }
         _queue.value = EngineQueue(
             current = q.current?.let(::songOf),
             queued = items(q.queued),
             nextUp = items(q.nextUp),
         )
+        val firstUp = (q.queued + q.nextUp).firstOrNull(::isPlayableQueueItem)?.let(::songOf)
+        val curNp = _nowPlaying.value
+        if (firstUp != null && pendingTrackId == null && curNp.uri.isNotBlank() &&
+            (q.current == null || q.current?.uri == curNp.uri) &&
+            curNp.next?.spotifyTrackId != firstUp.spotifyTrackId
+        ) {
+            _nowPlaying.value = curNp.copy(next = firstUp)
+        }
         saveSpotifyQueue()
     }
 
@@ -1878,7 +1886,8 @@ object SongPlayer {
 
     /** When the user last skipped, went back, paused, played or picked a song (elapsedRealtime). */
     @Volatile private var userActedAt = 0L
-    private fun userActed() {
+    private fun userActed(stopPreview: Boolean = true) {
+        if (stopPreview) com.music.spotui.ui.components.HomePlaylistPreview.stop()
         VolumePlayback.cancelResume()
         userActedAt = android.os.SystemClock.elapsedRealtime()
         if (MyspotiRuntime.isStarted) runCatching { MyspotiRuntime.spotify.player.noteUserAction() }
@@ -2275,6 +2284,7 @@ object SongPlayer {
         }
     }
 
+    internal const val PREVIEW_BY = "playlist preview"
     private const val BY_CALL = "phone call"
     private val callPause = CallPause()
     // Read by the native player's thread. Do not change audio usage or request a call route.
@@ -2309,7 +2319,7 @@ object SongPlayer {
     fun pause(by: String = "user") {
         if (by != BY_CALL) callPause.userActed()
         AppLog.d("pause asked by $by")
-        userActed()
+        userActed(stopPreview = by != PREVIEW_BY)
         routeAsk.incrementAndGet(); routingState.value = null; routingSongs = null
         Haptics.click(); cancelBurst(); pauseSilently()
         app.myspoti.host.android.PlaybackService.pausedOnPurpose()
@@ -2485,7 +2495,7 @@ object SongPlayer {
         // Reported (beta.9): each fast tap showed `nowPlaying.next` — the same second song every
         // time, held as pending, so the screen stayed on it for seconds while the page went on to
         // the fifth. A burst shows the song its taps add up to.
-        val n = if (burstTaps <= 1) _nowPlaying.value.next
+        val n = if (burstTaps <= 1) (_queue.value.queued.firstOrNull()?.song ?: _nowPlaying.value.next)
             else burstUpcoming.getOrNull(burstTaps - 1)?.let(::songOf)
         if (n == null) {
             pendingTrackId = null
@@ -3706,19 +3716,31 @@ object SongPlayer {
     private suspend fun awaitQueue(done: (app.myspoti.api.Queue) -> Boolean): app.myspoti.api.Queue? =
         kotlinx.coroutines.withTimeoutOrNull(QUEUE_ECHO_MS) { api.player.queue.first { it != null && done(it) } }
 
+    private fun isPlayableQueueItem(item: app.myspoti.api.NowPlaying): Boolean =
+        item.uri.startsWith("spotify:track:") || item.uri.startsWith("spotify:episode:") || item.uri.startsWith("spotify:chapter:")
+
+    private suspend fun awaitQueueReadyAndEnqueue(uris: List<String>, next: Boolean) {
+        if (uris.isEmpty()) return
+        if (!api.ready.value) kotlinx.coroutines.withTimeoutOrNull(QUEUE_READY_MS) { api.ready.first { it } }
+        val before = api.player.queue.value
+        if (next) api.player.playNext(uris) else api.player.addToQueue(uris)
+        val target = uris.lastOrNull()
+        if (target != null) awaitQueue { q -> q !== before && q.queued.any { it.uri == target } }
+    }
+
     /** "Play next": first in the queue, right after the current track. */
     fun playNext(trackId: String) {
         if (trackId.isBlank()) return
         Haptics.confirm()
         if (LocalPlayer.active.value) { localQueue(trackId, next = true); return }
-        command { api.player.playNext(listOf(SPOTIFY_TRACK_PREFIX + trackId)) }
+        queueCommand { awaitQueueReadyAndEnqueue(listOf(SPOTIFY_TRACK_PREFIX + trackId), next = true) }
     }
 
     fun addToQueue(trackId: String) {
         if (trackId.isBlank()) return
         Haptics.confirm()
         if (LocalPlayer.active.value) { localQueue(trackId, next = false); return }
-        command { api.player.addToQueue(listOf(SPOTIFY_TRACK_PREFIX + trackId)) }
+        queueCommand { awaitQueueReadyAndEnqueue(listOf(SPOTIFY_TRACK_PREFIX + trackId), next = false) }
     }
 
     /**
@@ -3726,10 +3748,9 @@ object SongPlayer {
      * into the local queue, and only one neither a download nor an extension has goes to Spotify.
      */
     private fun localQueue(trackId: String, next: Boolean) {
-        scope.launch {
-            if (com.music.spotui.extensions.ExtensionAudio.enqueue(trackId, next)) return@launch
-            val uris = listOf(SPOTIFY_TRACK_PREFIX + trackId)
-            command { if (next) api.player.playNext(uris) else api.player.addToQueue(uris) }
+        queueCommand {
+            if (com.music.spotui.extensions.ExtensionAudio.enqueue(trackId, next)) return@queueCommand
+            awaitQueueReadyAndEnqueue(listOf(SPOTIFY_TRACK_PREFIX + trackId), next = next)
         }
     }
 
@@ -3769,6 +3790,7 @@ object SongPlayer {
             if (toSpotify.isNotEmpty()) {
                 val batches = toSpotify.chunked(QUEUE_BATCH)
                 queueCommand {
+                    if (!api.ready.value) kotlinx.coroutines.withTimeoutOrNull(QUEUE_READY_MS) { api.ready.first { it } }
                     if (!next) batches.forEach { api.player.addToQueue(it) }
                     // Each batch goes in front of the one sent before it, so the last is sent first;
                     // Spotify's queue is shown again between two (playNext reads its first row).

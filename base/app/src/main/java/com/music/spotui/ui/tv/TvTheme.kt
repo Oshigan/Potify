@@ -56,18 +56,18 @@ internal object TvSpace {
     val thumbnail = 266.dp
 }
 
-/** Text styles after Jetcaster TV's typography (sizes and line heights), in the system font. */
+/** Text styles after Jetcaster TV's typography (sizes and line heights), in AppSans. */
 internal object TvType {
-    private val base = TextStyle(color = TvTitle)
-    val displayMedium = base.copy(fontSize = 42.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold)
-    val headlineLarge = base.copy(fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
-    val headlineSmall = base.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold)
-    val titleLarge = base.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
-    val titleMedium = base.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium)
-    val titleSmall = base.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-    val bodyLarge = base.copy(fontSize = 16.sp, lineHeight = 24.sp)
-    val bodyMedium = base.copy(fontSize = 14.sp, lineHeight = 20.sp)
-    val bodySmall = base.copy(fontSize = 12.sp, lineHeight = 16.sp, color = TvSubtle)
+    private val base: TextStyle get() = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, color = TvTitle)
+    val displayMedium: TextStyle get() = base.copy(fontSize = 42.sp, lineHeight = 50.sp, letterSpacing = (-0.8).sp, fontWeight = FontWeight.Bold)
+    val headlineLarge: TextStyle get() = base.copy(fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold)
+    val headlineSmall: TextStyle get() = base.copy(fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.SemiBold)
+    val titleLarge: TextStyle get() = base.copy(fontSize = 22.sp, lineHeight = 27.sp, letterSpacing = (-0.3).sp, fontWeight = FontWeight.SemiBold)
+    val titleMedium: TextStyle get() = base.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+    val titleSmall: TextStyle get() = base.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
+    val bodyLarge: TextStyle get() = base.copy(fontSize = 16.sp, lineHeight = 22.sp)
+    val bodyMedium: TextStyle get() = base.copy(fontSize = 14.sp, lineHeight = 19.sp)
+    val bodySmall: TextStyle get() = base.copy(fontSize = 12.sp, lineHeight = 16.sp, color = TvSubtle)
     /** JetStream's shadow under a title laid over a picture. */
     val overImage = Shadow(Color.Black.copy(alpha = 0.5f), Offset(2f, 4f), 2f)
 }

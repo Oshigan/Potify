@@ -45,18 +45,23 @@ android {
     // signed with the first key, as "Orpheon Beta"; releases are "app.orpheon",
     // signed with their own key, as "Orpheon". (Provisional ids: the rename from Myspoti.)
     // Local builds (no version given) are on the beta side, like the phone test builds.
-    val version = (findProperty("appVersionName") as String?) ?: "1.3.2"
+    val version = (findProperty("appVersionName") as String?) ?: "1.4.0"
     // "-beta" as in UpdateChecker.isBeta, one predicate for the app id, the label and the log stripping.
     val beta = findProperty("appVersionName") == null || version.contains("-beta")
+    val localTestApp = findProperty("localTest") != null
     defaultConfig {
-        applicationId = if (automixLab) "app.potify.automixlab" else "app.potify.dev"
+        applicationId = when {
+            automixLab -> "app.potify.automixlab"
+            localTestApp -> "app.potify.local"
+            else -> "app.potify.dev"
+        }
         manifestPlaceholders["appLabel"] = if (automixLab) "Potify Mix Lab" else "Potify"
         // The adb command line (com.music.spotui.cli): betas and debug builds only.
         manifestPlaceholders["cliEnabled"] = beta.toString()
         minSdk = 29
         targetSdk = 36
         // CI release builds pass the tag's version (-PappVersionName / -PappVersionCode).
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 103002
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 104000
         versionName = version
         buildConfigField("String", "UPDATE_REPO", "\"${if (automixLab) "" else (findProperty("updateRepo") as String?) ?: System.getenv("MYSPOTI_UPDATE_REPO") ?: ""}\"")
         buildConfigField("String", "PROJECT_URL", "\"$projectUrl\"")
@@ -117,7 +122,11 @@ android {
     buildTypes {
         debug {
             // Installs next to the release apps (own data, own sign-in).
-            manifestPlaceholders["appLabel"] = if (automixLab) "Potify Mix Lab" else "Potify dev"
+            manifestPlaceholders["appLabel"] = when {
+                automixLab -> "Potify Mix Lab"
+                localTestApp -> "Potify test"
+                else -> "Potify dev"
+            }
             manifestPlaceholders["cliEnabled"] = "true"
             buildConfigField("String", "UPDATE_REPO", "\"\"")
         }
@@ -264,7 +273,7 @@ dependencies {
  */
 tasks.register("collectApks") {
     mustRunAfter("assembleRelease")
-    val version = (findProperty("appVersionName") as String?) ?: "1.3.2"
+    val version = (findProperty("appVersionName") as String?) ?: "1.4.0"
     val beta = version.contains("-beta")
     val app = when { findProperty("overDev") != null -> "$APK_NAME-dev"; beta -> "$APK_NAME-Beta"; else -> APK_NAME }
     // Copies: the configuration cache cannot keep a reference to the script's own values.

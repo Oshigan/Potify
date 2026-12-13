@@ -461,17 +461,18 @@ object SongPipPref {
 /**
  * Album cover animation style (Settings > Appearance):
  * - [Mode.OFF]: static square cover.
- * - [Mode.SUBTLE_MOTION]: gentle slow zoom loop (`artworkLoop`).
- * - [Mode.APPLE_ANIMATED]: Apple Music animated editorial artwork (`.m3u8` / `.mp4`) with subtle motion fallback.
+ * - [Mode.APPLE_ANIMATED]: Apple Music animated editorial artwork (`.m3u8` / `.mp4`).
  */
 object CoverAnimationPref {
     enum class Mode(val stored: Int) {
         OFF(0),
-        SUBTLE_MOTION(1),
         APPLE_ANIMATED(2);
 
         companion object {
-            fun fromStored(v: Int): Mode = entries.firstOrNull { it.stored == v } ?: SUBTLE_MOTION
+            fun fromStored(v: Int): Mode = when (v) {
+                2 -> APPLE_ANIMATED
+                else -> OFF
+            }
         }
     }
 
@@ -481,15 +482,13 @@ object CoverAnimationPref {
 
     private fun loadInitial(): Mode {
         val p = prefs(com.music.spotui.di.Graph.app)
-        if (!p.contains(KEY)) {
-            return if (ArtworkLoopPref.on) Mode.SUBTLE_MOTION else Mode.OFF
-        }
-        return Mode.fromStored(p.getInt(KEY, Mode.SUBTLE_MOTION.stored))
+        if (!p.contains(KEY)) return Mode.APPLE_ANIMATED
+        return Mode.fromStored(p.getInt(KEY, Mode.APPLE_ANIMATED.stored))
     }
 
     fun set(c: Context, value: Mode) {
         mode = value
         prefs(c).edit().putInt(KEY, value.stored).apply()
-        ArtworkLoopPref.set(c, value != Mode.OFF)
+        ArtworkLoopPref.set(c, false)
     }
 }

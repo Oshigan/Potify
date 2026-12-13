@@ -195,7 +195,7 @@ internal fun TvPlayerScreen(
             if (sleepEndsAt != null) {
                 Text(
                     tvSleepLabel(sleepEndsAt),
-                    style = TextStyle(fontSize = 14.sp, color = TvAccent, fontWeight = FontWeight.SemiBold, shadow = Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f)),
+                    style = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 14.sp, color = TvAccent, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum", shadow = Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f)),
                 )
             }
             TvClock(Modifier)
@@ -254,7 +254,7 @@ internal fun TvPlayerScreen(
 @Composable
 private fun TvMarquee(text: String, size: androidx.compose.ui.unit.TextUnit, weight: FontWeight, color: Color) {
     Text(text, color = color, fontSize = size, fontWeight = weight, maxLines = 1, modifier = Modifier.fillMaxWidth().basicMarquee(),
-        style = TextStyle(textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+        style = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
 }
 
 /** Shuffle, previous, play/pause, next, repeat and like; play/pause has the focus at first. */
@@ -337,8 +337,8 @@ private fun TvSeekBar(state: TvPlayerState, actions: TvPlayerActions, modifier: 
                 },
         )
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), Arrangement.SpaceBetween) {
-            Text(formatMs(if (focused) scrubMs else positionMs), style = TextStyle(fontSize = 13.sp, color = if (focused) Color.White else Color(0xFFAAAAAA), shadow = shadow))
-            Text(formatMs(state.durationMs), style = TextStyle(fontSize = 13.sp, color = Color(0xFFAAAAAA), shadow = shadow))
+            Text(formatMs(if (focused) scrubMs else positionMs), style = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 13.sp, fontFeatureSettings = "tnum", color = if (focused) Color.White else Color(0xFFAAAAAA), shadow = shadow))
+            Text(formatMs(state.durationMs), style = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 13.sp, fontFeatureSettings = "tnum", color = Color(0xFFAAAAAA), shadow = shadow))
         }
     }
 }
@@ -351,5 +351,5 @@ private fun TvClock(modifier: Modifier) {
         val fmt = DateFormat.getTimeInstance(DateFormat.SHORT)
         while (isActive) { text = fmt.format(Date()); delay(1_000) }
     }
-    Text(text, modifier, style = TextStyle(fontSize = 17.sp, color = Color(0xCCFFFFFF), shadow = Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f)))
+    Text(text, modifier, style = TextStyle(fontFamily = com.music.spotui.ui.theme.AppSans, fontSize = 17.sp, fontFeatureSettings = "tnum", color = Color(0xCCFFFFFF), shadow = Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f)))
 }

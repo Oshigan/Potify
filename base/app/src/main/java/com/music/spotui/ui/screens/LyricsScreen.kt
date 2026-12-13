@@ -236,17 +236,6 @@ private fun jumpTo(timeMs: Long) {
     if (!SongPlayer.isPlaying()) SongPlayer.play()
 }
 
-private fun shareLyrics(context: Context, title: String, artist: String, line: String?) {
-    val id = SongPlayer.currentTrackId
-    val text = buildString {
-        if (!line.isNullOrBlank() && line != "♪") append("« ").append(line).append(" »\n")
-        append(title).append(" · ").append(artist)
-        if (id.isNotBlank()) append("\nhttps://open.spotify.com/track/").append(id)
-    }
-    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-    context.startActivity(Intent.createChooser(send, context.getString(R.string.lyrics_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-}
-
 @Composable
 internal fun rememberLyricsState(vm: LyricsViewModel, title: String, artist: String, hold: Boolean = false): LyricsViewModel.State {
     // currentTrackId is plain data, not Compose state: the playing item's uri re-runs the load on a skip.
@@ -805,7 +794,6 @@ fun LyricsScreen(
                     showRomanize = l.hasRomanization,
                     romanizationActive = LyricsRomanizationPref.on,
                     onRomanize = { LyricsRomanizationPref.set(context, !LyricsRomanizationPref.on) },
-                    onShare = { shareLyrics(context, title, artist, l.lines.getOrNull(active)?.text) },
                     modifier = Modifier.revealIn(reveal, 0.5f, 16f, span = 0.5f),
                 )
             }
@@ -962,7 +950,6 @@ private fun LyricsControls(
     showRomanize: Boolean,
     romanizationActive: Boolean,
     onRomanize: () -> Unit,
-    onShare: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val durationMs = SongPlayer.getDuration().coerceAtLeast(0L)
@@ -975,7 +962,6 @@ private fun LyricsControls(
                 .horizontalScroll(rememberScrollState())
                 .padding(bottom = 10.dp),
         ) {
-            LyricsChip(stringResource(R.string.lyrics_fullscreen_chip_label_share), painterResource(R.drawable.ic_share), false, false, palette, onShare)
             if (com.music.spotui.data.preferences.LyricsTranslateButtonPref.on && (showTranslate || translationActive)) LyricsChip(stringResource(if (translationActive) R.string.lyrics_hide_translation else R.string.lyrics_fullscreen_chip_label_translate), painterResource(R.drawable.ic_translate_lyrics), translationActive, translating, palette, onTranslate)
             if (showRomanize) LyricsChip(stringResource(R.string.lyrics_romanize), rememberVectorPainter(Icons.Rounded.Abc), romanizationActive, false, palette, onRomanize)
         }
@@ -1095,10 +1081,6 @@ fun InlineLyrics(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            CardIconButton(palette, stringResource(R.string.lyrics_share), { Icon(painterResource(R.drawable.ic_share), null, tint = palette.highlight, modifier = Modifier.size(16.dp)) }) {
-                shareLyrics(context, title, artist, l.lines.getOrNull(active)?.text)
-            }
-            Spacer(Modifier.width(8.dp))
             CardIconButton(palette, stringResource(R.string.lyrics_fullscreen), { Icon(painterResource(R.drawable.ic_fullscreen), null, tint = palette.highlight, modifier = Modifier.size(18.dp)) }, onExpand)
         }
         Spacer(Modifier.height(12.dp))

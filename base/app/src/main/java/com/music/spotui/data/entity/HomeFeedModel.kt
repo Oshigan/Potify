@@ -73,6 +73,17 @@ fun List<HomeSection>.withoutDj(): List<HomeSection> =
     map { s -> s.copy(items = s.items.filterNot { it is HomeItem.Playlist && (it.id == DJ_PLAYLIST_ID || it.name.trim().equals("DJ", ignoreCase = true)) }) }
         .filter { it.items.isNotEmpty() }
 
+/** Whether [this] is an upcoming / pre-save releases shelf (moved off Home into What's New). */
+fun HomeSection.isUpcomingReleaseSection(): Boolean =
+    sectionUri.contains("prerelease", ignoreCase = true) ||
+        sectionUri.contains("countdown", ignoreCase = true) ||
+        title.contains("pre-save", ignoreCase = true) ||
+        title.contains("presave", ignoreCase = true) ||
+        title.contains("upcoming release", ignoreCase = true)
+
+fun List<HomeSection>.withoutUpcomingReleases(): List<HomeSection> =
+    filterNot { it.isUpcomingReleaseSection() }
+
 /**
  * Home's shortcut grid: Spotify's untitled lead section with Liked Songs first, or Liked Songs alone
  * when the feed leads with a titled section (Liked Songs was then missing from Home, reported). The
@@ -138,6 +149,10 @@ sealed class HomeItem {
         val subtitle: String,
         val isEpisode: Boolean,
         val uri: String = "",
+        val description: String = "",
+        val releaseDate: String = "",
+        val durationMs: Long = 0L,
+        val previewUrl: String = "",
     ) : HomeItem()
 
     @kotlinx.serialization.Serializable

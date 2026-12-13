@@ -855,6 +855,48 @@ class SessionTest {
         collect.cancel()
     }
 
+    @Test
+    fun passive_queue_replace_state_with_new_state_id_does_not_restart_track() = runTest {
+        val rig = playing(this)
+        rig.player.calls.clear()
+        rig.http.requests.clear()
+        val updatedState = kotlinx.serialization.json.JsonObject(
+            rig.states[2].jsonObject + ("state_id" to kotlinx.serialization.json.JsonPrimitive("requeued-state-id"))
+        )
+        val states = kotlinx.serialization.json.JsonArray(rig.states.mapIndexed { i, el -> if (i == 2) updatedState else el })
+        val sm = kotlinx.serialization.json.JsonObject(
+            rig.machine + mapOf(
+                "state_machine_id" to kotlinx.serialization.json.JsonPrimitive("ChTrequeue"),
+                "states" to states,
+            )
+        )
+        val p = kotlinx.serialization.json.JsonObject(
+            rig.payload + mapOf(
+                "state_machine" to sm,
+                "state_ref" to kotlinx.serialization.json.buildJsonObject {
+                    put("state_index", kotlinx.serialization.json.JsonPrimitive(2))
+                    put("paused", kotlinx.serialization.json.JsonPrimitive(false))
+                    put("active_alias", kotlinx.serialization.json.JsonNull)
+                },
+                "seek_to" to kotlinx.serialization.json.JsonNull,
+            )
+        )
+        val frame = kotlinx.serialization.json.JsonObject(
+            mapOf(
+                "type" to kotlinx.serialization.json.JsonPrimitive("message"),
+                "uri" to kotlinx.serialization.json.JsonPrimitive("hm://track-playback/v1/command"),
+                "payloads" to kotlinx.serialization.json.JsonArray(listOf(p)),
+            )
+        ).toString()
+
+        rig.engine.handleDealerFrame(frame)
+        runCurrent()
+
+        assertTrue(rig.player.calls.none { it.startsWith("load ") }, "same track must not restart: ${rig.player.calls}")
+        assertEquals(listOf("modify_current_state"), rig.http.debugSources())
+        assertEquals("requeued-state-id", rig.http.statePuts().last()["state_ref"]!!.jsonObject["state_id"]!!.jsonPrimitive.content)
+    }
+
     /** A rig playing state 2 from 0, 10 s in (started_playing sent, next track preloaded). */
     private suspend fun playing(scope: kotlinx.coroutines.test.TestScope): Rig {
         val rig = Rig(scope.backgroundScope)

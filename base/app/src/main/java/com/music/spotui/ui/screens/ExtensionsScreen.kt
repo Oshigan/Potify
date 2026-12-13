@@ -9,31 +9,40 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -51,8 +60,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -124,15 +135,31 @@ fun ExtensionsScreen(navController: NavController) {
     val present = if (tab == 0) (storeSources.flatMap { repos[it]?.catalog?.extensions.orEmpty() } + discovered.map { it.item }).map { it.category() }.toSet()
         else registry.extensions.mapNotNull { Extensions.manifest(it.id)?.category() }.toSet()
 
-    Page(R.string.extensions_title, navController, top = {
-        Tabs(tab, updates.size) { tab = it }
-    }) {
-        SearchField(query) { query = it }
+    val searchFocus = remember { FocusRequester() }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val hasStoreEntries = remember(repos, storeSources, discovered) {
+        storeSources.any { repos[it]?.catalog?.extensions?.isNotEmpty() == true } || discovered.isNotEmpty()
+    }
+    val showSearchBar = tab == 1 || hasStoreEntries || searchOpen || query.isNotEmpty()
+
+    Page(
+        R.string.extensions_title,
+        navController,
+        onSearch = {
+            searchOpen = true
+            runCatching { searchFocus.requestFocus() }
+        },
+        top = { Tabs(tab, updates.size) { tab = it } },
+    ) {
+        if (showSearchBar) SearchField(query, searchFocus) { query = it }
         CategoryChips(Category.entries.filter { it in present || it == category }, category) { categoryKey = it?.key }
         if (downloading) Text(stringResource(R.string.extensions_loading), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp))
 
         if (tab == 0) {
-            if (registry.repositories.none { !ExtensionStore.isOfficial(it) } && !officialShown) EmptyState()
+            if ((query.isBlank() && category == null) && !hasStoreEntries) {
+                EmptyState()
+                HorizontalDivider(color = tone(0xFF262626), modifier = Modifier.padding(vertical = 8.dp))
+            }
             var shown = 0
             storeSources.forEach { url ->
                 val repo = repos[url] ?: ExtensionStore.Repo(url, loading = true)
@@ -147,7 +174,7 @@ fun ExtensionsScreen(navController: NavController) {
             }
             // Discovered on GitHub: by score, then the most recently updated; the hidden ones behind "Show all".
             val github = repos[app.myspoti.extensions.Discovery.SOURCE]
-            if (github != null) {
+            if (github != null && (discovered.isNotEmpty() || github.loading || github.error != null)) {
                 GitHubHeader(github, onRefresh = { ExtensionStore.discover(force = true) })
                 discovered.filter { Store.matches(it.item, query, category) }.forEach { r ->
                     val entry = r.item
@@ -164,9 +191,8 @@ fun ExtensionsScreen(navController: NavController) {
                 }
             }
             if (shown == 0 && catalogs.any { it.second.extensions.isNotEmpty() }) Text(stringResource(R.string.extensions_no_match), color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
-            ExtDivider()
             ExtSection(R.string.extensions_other_ways)
-            Text(stringResource(R.string.extensions_repository_warning), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            Text(stringResource(R.string.extensions_repository_warning), color = AppMuted, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
             InstallButtons(onRepo = { askRepo = true }, onFile = pickFile, onUrl = { askUrl = true })
         } else {
             val matches = { e: InstalledExtension ->
@@ -175,22 +201,19 @@ fun ExtensionsScreen(navController: NavController) {
                     query.lowercase().split(' ').filter { it.isNotBlank() }.all { w -> listOf(e.name, e.author, m?.description.orEmpty(), e.id, m?.tags.orEmpty().joinToString(" ")).any { it.lowercase().contains(w) } }
             }
             if (registry.extensions.isEmpty()) {
-                Text(stringResource(R.string.extensions_none), color = AppMuted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                OutlinedButton(onClick = { tab = 0 }, modifier = Modifier.padding(horizontal = 20.dp), border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.6f))) {
-                    Text(stringResource(R.string.extensions_browse_store), color = AppText)
-                }
+                InstalledEmptyState(onBrowse = { tab = 0 })
             }
             // A source that said its account needs a sign-in: its page, where the extension offers it.
             signIns.forEach { (id, detail) ->
                 val name = registry.find(id)?.name ?: id
-                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                    Text(stringResource(R.string.extension_sign_in_needed, name), color = AppText, fontSize = 14.sp)
-                    if (detail.isNotBlank()) Text(detail, color = AppMuted, fontSize = 12.sp)
-                    Row {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(14.dp)).background(tone(0xFF171717)).border(1.dp, tone(0xFF282828), RoundedCornerShape(14.dp)).padding(14.dp)) {
+                    Text(stringResource(R.string.extension_sign_in_needed, name), color = AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    if (detail.isNotBlank()) Text(detail, color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                    Row(Modifier.padding(top = 8.dp)) {
                         OutlinedButton(onClick = { navController.navigate(installedRoute(id)) }, border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.6f))) {
                             Text(stringResource(R.string.extension_sign_in), color = AppText)
                         }
-                        androidx.compose.material3.TextButton(onClick = { Extensions.dismissSignIn(id) }) { Text(stringResource(R.string.extension_sign_in_later), color = AppMuted) }
+                        TextButton(onClick = { Extensions.dismissSignIn(id) }) { Text(stringResource(R.string.extension_sign_in_later), color = AppMuted) }
                     }
                 }
             }
@@ -201,7 +224,6 @@ fun ExtensionsScreen(navController: NavController) {
                 if (shown.isNotEmpty()) AreaSection(area, shown, errors, statuses, updates, enable,
                     onOpen = { navController.navigate(installedRoute(it)) })
             }
-            ExtDivider()
             ExtSection(R.string.extensions_other_ways)
             InstallButtons(onRepo = null, onFile = pickFile, onUrl = { askUrl = true })
         }
@@ -232,46 +254,101 @@ fun ExtensionsScreen(navController: NavController) {
     InstallPrompt()
 }
 
-/** "Store" and "Installed", the latter with the number of updates waiting. */
+/** Segmented pill toggle between "Store" and "Installed", with an update count badge. */
 @Composable
 private fun Tabs(selected: Int, updates: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .height(44.dp)
+            .clip(RoundedCornerShape(50))
+            .background(tone(0xFF1E1E1E))
+            .padding(2.dp),
+    ) {
         listOf(R.string.extensions_tab_store, R.string.extensions_installed).forEachIndexed { i, label ->
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { onSelect(i) }.padding(top = 10.dp),
+            val on = i == selected
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (on) AppAccent else Color.Transparent)
+                    .clickable { onSelect(i) },
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(label), color = if (i == selected) AppText else AppMuted, fontSize = 15.sp, fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal)
-                    if (i == 1 && updates > 0) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(updates.toString(), color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(AppAccent).padding(horizontal = 6.dp))
-                    }
+                Text(
+                    stringResource(label),
+                    color = if (on) Color.Black else AppText.copy(alpha = 0.9f),
+                    fontSize = 14.sp,
+                    fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                )
+                if (i == 1 && updates > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        updates.toString(),
+                        color = if (on) AppAccent else Color.Black,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (on) Color.Black else AppAccent)
+                            .padding(horizontal = 6.dp),
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth(0.5f).height(2.dp).background(if (i == selected) AppAccent else Color.Transparent))
             }
         }
     }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(tone(0xFF2A2A2A)))
 }
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
-    val focus = remember { FocusRequester() }
-    OutlinedTextField(
-        value = query, onValueChange = onChange, singleLine = true,
-        placeholder = { Text(stringResource(R.string.extensions_search), color = AppMuted) },
-        leadingIcon = { Icon(Icons.Default.Search, null, tint = AppMuted) },
-        trailingIcon = if (query.isEmpty()) null else { { SearchClearButton(focus, AppMuted) { onChange("") } } },
-        shape = RoundedCornerShape(24.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = AppText, unfocusedTextColor = AppText, focusedBorderColor = AppAccent, unfocusedBorderColor = tone(0xFF3E3E3E),
-            focusedContainerColor = tone(0xFF1E1E1E), unfocusedContainerColor = tone(0xFF1E1E1E), cursorColor = AppAccent,
-        ),
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp).heightIn(min = 48.dp).focusRequester(focus),
-    )
+private fun SearchField(query: String, focus: FocusRequester = remember { FocusRequester() }, onChange: (String) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+            .height(48.dp)
+            .clip(RoundedCornerShape(50))
+            .background(tone(0xFF1B1B1B))
+            .border(1.dp, tone(0xFF2E2E2E), RoundedCornerShape(50))
+            .padding(horizontal = 14.dp),
+    ) {
+        Icon(Icons.Default.Search, contentDescription = null, tint = AppMuted, modifier = Modifier.size(20.dp))
+        TextField(
+            value = query,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = TextStyle.Default.copy(
+                fontSize = 15.sp,
+                color = AppText,
+                fontFamily = com.music.spotui.ui.theme.AppSans,
+            ),
+            placeholder = {
+                Text(
+                    stringResource(R.string.extensions_search),
+                    color = AppMuted,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            trailingIcon = if (query.isEmpty()) null else { { SearchClearButton(focus, AppMuted) { onChange("") } } },
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+                focusedTextColor = AppText,
+                unfocusedTextColor = AppText,
+                cursorColor = AppText,
+            ),
+            modifier = Modifier.weight(1f).focusRequester(focus),
+        )
+    }
 }
 
 /** "All" and the [categories] that have an extension in the tab. */
@@ -279,24 +356,82 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
 private fun CategoryChips(categories: List<Category>, selected: Category?, onSelect: (Category?) -> Unit) {
     if (categories.isEmpty()) return
     val chipOn = AppAccent
-    val chipOff = tone(0xFF2A2A2A)
+    val chipOff = tone(0xFF181818)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (listOf<Category?>(null) + categories).forEach { c ->
             val on = c == selected
-            Text(stringResource(categoryLabel(c)), color = if (on) Color.Black else AppText, fontSize = 13.sp, maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) chipOn else chipOff)
-                    .clickable { onSelect(if (on) null else c) }.padding(horizontal = 14.dp, vertical = 7.dp))
+            Text(
+                stringResource(categoryLabel(c)),
+                color = if (on) Color.Black else AppText,
+                fontSize = 13.sp,
+                fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (on) chipOn else chipOff)
+                    .then(if (on) Modifier else Modifier.border(1.dp, tone(0xFF3E3E3E), RoundedCornerShape(50)))
+                    .clickable { onSelect(if (on) null else c) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
     }
 }
 
-/** No repository yet: what extensions are, before anything is added. */
+/** Flat "What are extensions?" intro with CTA link to the guide. */
 @Composable
 private fun EmptyState() {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text(stringResource(R.string.extensions_empty_title), color = AppText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Text(stringResource(R.string.extensions_empty_body), color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-        GuideLink(Modifier.padding(top = 10.dp)) { Text(it, color = com.music.spotui.ui.theme.AppAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+    ) {
+        Text(stringResource(R.string.extensions_empty_title), color = AppText, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.extensions_empty_body), color = AppMuted, fontSize = 13.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 8.dp))
+        GuideLink(Modifier.padding(top = 12.dp)) { label ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(label, color = AppAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = AppAccent, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/** Clean puzzle icon empty state on the Installed tab. */
+@Composable
+private fun InstalledEmptyState(onBrowse: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 28.dp, vertical = 28.dp),
+    ) {
+        Icon(Icons.Rounded.Extension, contentDescription = null, tint = AppMuted, modifier = Modifier.size(56.dp))
+        Spacer(Modifier.height(16.dp))
+        Text(
+            stringResource(R.string.extensions_none).removeSuffix("."),
+            color = AppText,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            stringResource(R.string.extensions_none_detail),
+            color = AppMuted,
+            fontSize = 13.5.sp,
+            lineHeight = 19.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(
+            onClick = onBrowse,
+            shape = RoundedCornerShape(50),
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = Color.Black),
+            modifier = Modifier.height(46.dp),
+        ) {
+            Text(stringResource(R.string.extensions_browse_store), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -321,29 +456,44 @@ private fun RepoHeader(repo: ExtensionStore.Repo, onRefresh: () -> Unit, onRemov
             else IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, stringResource(R.string.extensions_repository_refresh), tint = AppMuted) }
             if (!official) IconButton(onClick = onRemove) { Icon(Icons.Default.Delete, stringResource(R.string.extensions_repository_remove), tint = AppMuted) }
         }
-        repo.error?.let { Text(stringResource(R.string.extensions_repo_error, it), color = Warning, fontSize = 12.sp) }
+        repo.error?.let { RepoWarningBanner(stringResource(R.string.extensions_repo_error, it)) }
         if (repo.catalog?.extensions?.isEmpty() == true) Text(stringResource(R.string.extensions_repo_empty), color = AppMuted, fontSize = 12.sp)
     }
 }
 
-/** The GitHub discovery's header: what it is (not reviewed), refresh. */
+/** Recommended / community discovery section header in the Store tab. */
 @Composable
 private fun GitHubHeader(repo: ExtensionStore.Repo, onRefresh: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.extensions_github_title), color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
-                    ExtPill(stringResource(R.string.extensions_repo_community), Warning, Warning.copy(alpha = 0.15f))
-                }
-                Text(stringResource(R.string.extensions_github_note), color = Warning, fontSize = 11.sp)
-            }
+            Text(
+                stringResource(R.string.extensions_recommended),
+                color = AppText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
             if (repo.loading) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), color = AppAccent, strokeWidth = 2.dp)
             else IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, stringResource(R.string.extensions_repository_refresh), tint = AppMuted) }
         }
-        repo.error?.let { Text(stringResource(R.string.extensions_repo_error, it), color = Warning, fontSize = 12.sp) }
+        repo.error?.let { RepoWarningBanner(stringResource(R.string.extensions_repo_error, it)) }
     }
+}
+
+@Composable
+private fun RepoWarningBanner(message: String) {
+    Text(
+        message,
+        color = Warning,
+        fontSize = 12.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, end = 12.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Warning.copy(alpha = 0.10f))
+            .border(1.dp, Warning.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    )
 }
 
 /** "★ 4.2 · 35 votes" (a Bayesian score: see [app.myspoti.extensions.Ranking]); greyed when hidden behind "Show all". */
@@ -354,28 +504,36 @@ internal fun RatingLine(rating: app.myspoti.extensions.Rating?, hidden: Boolean 
     Text(text, color = if (hidden) Warning else AppMuted, fontSize = 11.sp, maxLines = 1)
 }
 
-/** A store row: icon, name, version, one line, the rights, and the one state button. */
+/** A store row: rounded icon, bold name, compact description + version, and action pill. */
 @Composable
 private fun StoreRow(
     repo: String, e: Catalog.Entry, action: StoreAction, busy: Boolean, registry: com.music.spotui.extensions.Registry,
     onOpen: () -> Unit, onInstall: () -> Unit, onInstalled: () -> Unit, rating: app.myspoti.extensions.Rating? = null, hidden: Boolean = false,
 ) {
+    val versionTag = if (e.version.startsWith("v")) e.version else "v${e.version}"
+    val summary = e.description.ifBlank { authorLine(e.author, e.repo) }
+    val lineText = if (summary.isNotBlank()) "$summary · $versionTag" else versionTag
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        ExtIcon(e.id, e.name, iconOf(repo, e), null)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(e.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Spacer(Modifier.width(6.dp))
-                VersionPill(e.version)
+        ExtIcon(e.id, e.name, iconOf(repo, e), null, size = 48.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(e.name, color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (action == StoreAction.INCOMPATIBLE) {
+                Text(incompatibleLine(e), color = Warning, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            } else {
+                Text(
+                    lineText,
+                    color = if (hidden) Warning else AppMuted,
+                    fontSize = 12.5.sp,
+                    maxLines = 2,
+                    lineHeight = 17.sp,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
-            if (action == StoreAction.INCOMPATIBLE) Text(incompatibleLine(e), color = Warning, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            else Text(e.description.ifBlank { authorLine(e.author, e.repo) }, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             incompatibleWith(e, registry)?.let { Text(it, color = Warning, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            if (e.repo != null) RatingLine(rating, hidden)
-            ActionIcons(e.preview().asks())
         }
         StateButton(action, busy, onInstall = onInstall, onOpen = onInstalled)
     }
@@ -505,11 +663,47 @@ private fun InstalledRow(e: InstalledExtension, error: String?, status: app.mysp
 
 @Composable
 private fun InstallButtons(onRepo: (() -> Unit)?, onFile: () -> Unit, onUrl: () -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.5f))
-        onRepo?.let { OutlinedButton(onClick = it, border = border) { Text(stringResource(R.string.extensions_repository_add), color = AppText, fontSize = 13.sp) } }
-        OutlinedButton(onClick = onFile, border = border) { Text(stringResource(R.string.extensions_install_file), color = AppText, fontSize = 13.sp) }
-        OutlinedButton(onClick = onUrl, border = border) { Text(stringResource(R.string.extensions_install_url), color = AppText, fontSize = 13.sp) }
+    Column(Modifier.fillMaxWidth()) {
+        onRepo?.let {
+            InstallMethodRow(
+                icon = Icons.Outlined.AddCircleOutline,
+                title = stringResource(R.string.extensions_repository_add),
+                detail = stringResource(R.string.extensions_repository_hint),
+                onClick = it,
+            )
+        }
+        InstallMethodRow(
+            icon = Icons.Rounded.UploadFile,
+            title = stringResource(R.string.extensions_install_file),
+            detail = stringResource(R.string.extensions_install_file_detail),
+            onClick = onFile,
+        )
+        InstallMethodRow(
+            icon = Icons.Rounded.Link,
+            title = stringResource(R.string.extensions_install_url),
+            detail = stringResource(R.string.extensions_install_url_detail),
+            onClick = onUrl,
+        )
+    }
+}
+
+@Composable
+private fun InstallMethodRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    detail: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = AppText.copy(alpha = 0.78f), modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            Text(title, color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = AppMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = AppMuted, modifier = Modifier.size(20.dp))
     }
 }
 

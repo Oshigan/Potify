@@ -287,7 +287,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             bridge.events.collect { (type, payload) ->
                 when (type) {
                     "state" -> onState(playerState(payload))
-                    "queue" -> queue(payload)?.let { q -> _queue.value = q.copy(nextUp = q.nextUp.filter { it.kind != ItemKind.AD }) }
+                    "queue" -> queue(payload)?.let(::applyQueueUpdate)
                     "refused" -> onRefused(
                         late = ((payload as? JsonObject)?.get("late") as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull == true,
                         kind = ((payload as? JsonObject)?.get("kind") as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull,
@@ -2270,17 +2270,39 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         bridge.call("player.setRepeat", buildJsonObject { put("mode", mode.ordinal) })
     }
 
+    private fun applyQueueUpdate(q: Queue) {
+        _queue.value = q.copy(nextUp = q.nextUp.filter { it.kind != ItemKind.AD })
+    }
+
+    private suspend fun awaitQueueBridge() {
+        if (!bridge.ready.value) kotlinx.coroutines.withTimeoutOrNull(QUEUE_READY_WAIT_MS) { bridge.ready.first { it } }
+    }
+
+    private suspend fun refreshQueueNow() {
+        runCatching { readQueue()?.let(::applyQueueUpdate) }
+    }
+
     override suspend fun addToQueue(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        awaitQueueBridge()
         bridge.call("queue.add", buildJsonObject { putJsonArray("uris") { uris.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } } })
+        refreshQueueNow()
     }
 
     override suspend fun removeFromQueue(items: List<NowPlaying>) {
+        if (items.isEmpty()) return
+        awaitQueueBridge()
         bridge.call("queue.remove", buildJsonObject {
             putJsonArray("items") { items.forEach { add(ref(it)) } }
         })
+        refreshQueueNow()
     }
 
-    override suspend fun clearQueue() { bridge.call("queue.clear") }
+    override suspend fun clearQueue() {
+        awaitQueueBridge()
+        bridge.call("queue.clear")
+        refreshQueueNow()
+    }
 
     private fun ref(item: NowPlaying) = buildJsonObject { put("uri", item.uri); item.uid?.let { put("uid", it) } }
 
@@ -2311,23 +2333,29 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     }
 
     override suspend fun playNext(uris: List<Uri>) {
-        val first = _queue.value?.queued?.firstOrNull()
-        if (first == null) { addToQueue(uris); return }
-        insertInQueue(uris, first)
+        if (uris.isEmpty()) return
+        awaitQueueBridge()
+        bridge.call("queue.playNext", buildJsonObject { putJsonArray("uris") { uris.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } } })
+        refreshQueueNow()
     }
 
     override suspend fun insertInQueue(uris: List<Uri>, before: NowPlaying) {
+        if (uris.isEmpty()) return
+        awaitQueueBridge()
         bridge.call("queue.insert", buildJsonObject {
             putJsonArray("uris") { uris.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
             put("before", ref(before))
         })
+        refreshQueueNow()
     }
 
     override suspend fun moveInQueue(item: NowPlaying, target: NowPlaying, after: Boolean) {
+        awaitQueueBridge()
         bridge.call("queue.reorder", buildJsonObject {
             putJsonArray("items") { add(ref(item)) }
             put(if (after) "after" else "before", ref(target))
         })
+        refreshQueueNow()
     }
 
     override suspend fun setSpeed(speed: Double) {
@@ -2446,6 +2474,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         const val COMMAND_RETRIES = 3
         const val COMMAND_RETRY_MS = 700L
         const val READY_WAIT_MS = 30_000L
+        const val QUEUE_READY_WAIT_MS = 10_000L
         /** After a reload, the song is asked for again that many times at most. */
         const val RESTORE_ATTEMPTS = 3
         /** A restore that has not started the song by then is tried again. */

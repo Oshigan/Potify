@@ -9,15 +9,19 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import app.myspoti.engine.R
@@ -36,11 +40,14 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * Spotify-style responsive Home screen widget supporting 4 adaptable sizes:
- * 1) Mini bar (cover, title/artist, play/pause, logo)
- * 2) Wide strip (cover, title/artist, prev/play/next, logo)
- * 3) Compact 3x2 card (cover, title/artist, play/next, logo + 3 quick shortcuts)
- * 4) Expanded 4x2 card (large cover, title/artist, prev/play/next, logo + 4 quick shortcuts)
+ * Spotify-style responsive Home screen widget supporting 7 adaptable sizes:
+ * 1) 2x1 tiny (cover, title/artist, logo)
+ * 2) 3x1 small (cover, title/artist, play, logo)
+ * 3) 4x1 strip (cover, title/artist, prev/play/next, logo)
+ * 4) 2x2 square (large cover, logo, title/artist below)
+ * 5) 3x2 compact card (cover, title/artist, play/next, logo + 3 quick shortcuts)
+ * 6) 4x2 expanded card (cover, title/artist, prev/play/next, logo + 4 quick shortcuts)
+ * 7) 4x3 full card (cover, title/artist, prev/play/next, logo + 2x4 labeled shortcuts)
  */
 class NowPlayingWidget : AppWidgetProvider() {
 
@@ -69,17 +76,20 @@ class NowPlayingWidget : AppWidgetProvider() {
         const val EXTRA_WIDGET_URI = "app.myspoti.widget.ROUTE_URI"
         const val LIKED_SONGS_URI = "spotify:collection:tracks"
 
-        private const val DEFAULT_BG_COLOR = 0xFF282828.toInt()
-        private const val FALLBACK_TILE_COUNT = 3
+        private const val DEFAULT_BG_COLOR = 0xFF70706A.toInt()
+        private const val MAX_SHORTCUTS = 8
+        private const val COVER_PX = 120
+        private const val TILE_PX = 96
 
         private data class Shown(val title: String, val artist: String, val coverUrl: String?, val playing: Boolean)
-        private data class ShortcutItem(val uri: String, val coverUrl: String)
+        private data class ShortcutItem(val uri: String, val title: String, val coverUrl: String, val isArtist: Boolean)
 
         @Volatile private var shown = Shown("", "", null, false)
         @Volatile private var cover: Bitmap? = null
         @Volatile private var coverColor: Int = DEFAULT_BG_COLOR
         @Volatile private var coverUrl: String? = null
         @Volatile private var shortcuts: List<ShortcutItem> = emptyList()
+        @Volatile private var likedTileBitmap: Bitmap? = null
         private val tileBitmaps = ConcurrentHashMap<String, Bitmap>()
         private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val http by lazy { OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build() }
@@ -103,7 +113,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             if (!coverUrl.isNullOrBlank() && coverUrl != this.coverUrl) {
                 io.launch {
                     val raw = fetchBitmap(coverUrl) ?: return@launch
-                    val rounded = roundSquareBitmap(raw, 128, 14f)
+                    val rounded = roundSquareBitmap(raw, COVER_PX, 16f)
                     val extracted = extractCardTint(raw)
                     if (raw !== rounded) raw.recycle()
                     if (shown.coverUrl != coverUrl) {
@@ -118,7 +128,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             }
         }
 
-        /** Updates cached recent playlist/album tiles when Home or Library refreshes. */
+        /** Updates cached recent playlist/album/artist tiles when Home or Library refreshes. */
         fun refreshShortcuts(context: Context) {
             val app = context.applicationContext
             val manager = AppWidgetManager.getInstance(app)
@@ -127,17 +137,29 @@ class NowPlayingWidget : AppWidgetProvider() {
             loadShortcutsAsync(app)
         }
 
+        private fun bitmapCacheKey(item: ShortcutItem): String =
+            if (item.isArtist) "circle:${item.coverUrl}" else "square:${item.coverUrl}"
+
         private fun loadShortcutsAsync(app: Context) {
             io.launch {
-                val resolved = readShortcutItems()
-                if (resolved == shortcuts && resolved.all { it.coverUrl.isBlank() || tileBitmaps.containsKey(it.coverUrl) }) {
+                val resolved = readShortcutItems(app)
+                val allReady = resolved.all {
+                    it.uri == LIKED_SONGS_URI || it.coverUrl.isBlank() || tileBitmaps.containsKey(bitmapCacheKey(it))
+                }
+                if (resolved == shortcuts && allReady) {
                     return@launch
                 }
                 shortcuts = resolved
                 for (item in resolved) {
-                    if (item.coverUrl.isNotBlank() && !tileBitmaps.containsKey(item.coverUrl)) {
+                    if (item.uri == LIKED_SONGS_URI || item.coverUrl.isBlank()) continue
+                    val key = bitmapCacheKey(item)
+                    if (!tileBitmaps.containsKey(key)) {
                         fetchBitmap(item.coverUrl)?.let { raw ->
-                            tileBitmaps[item.coverUrl] = roundSquareBitmap(raw, 96, 12f)
+                            tileBitmaps[key] = if (item.isArtist) {
+                                circleBitmap(raw, TILE_PX)
+                            } else {
+                                roundSquareBitmap(raw, TILE_PX, 14f)
+                            }
                             raw.recycle()
                         }
                     }
@@ -148,41 +170,79 @@ class NowPlayingWidget : AppWidgetProvider() {
             }
         }
 
-        private fun readShortcutItems(): List<ShortcutItem> {
-            val out = ArrayList<ShortcutItem>(FALLBACK_TILE_COUNT)
+        private fun readShortcutItems(app: Context): List<ShortcutItem> {
+            val out = ArrayList<ShortcutItem>(MAX_SHORTCUTS)
             val seen = HashSet<String>()
-            fun push(uri: String, coverUrl: String) {
-                if (out.size >= FALLBACK_TILE_COUNT) return
-                if (uri.isBlank() || coverUrl.isBlank()) return
-                if ("liked" in uri.lowercase()) return
-                val validType = uri.startsWith("spotify:playlist:") || uri.startsWith("spotify:album:") || uri.startsWith("spotify:artist:")
-                if (!validType || !seen.add(uri)) return
-                out += ShortcutItem(uri, coverUrl)
+            val likedTitle = app.getString(R.string.collection_liked_songs_title)
+
+            fun push(uri: String, title: String, coverUrl: String, isArtist: Boolean) {
+                if (out.size >= MAX_SHORTCUTS || uri.isBlank()) return
+                val isLiked = uri == LIKED_SONGS_URI ||
+                    uri.endsWith(":liked-songs") ||
+                    uri.endsWith(":collection")
+                val normalizedUri = if (isLiked) LIKED_SONGS_URI else uri
+                val validType = isLiked ||
+                    normalizedUri.startsWith("spotify:playlist:") ||
+                    normalizedUri.startsWith("spotify:album:") ||
+                    normalizedUri.startsWith("spotify:artist:")
+                if (!validType || (!isLiked && coverUrl.isBlank()) || !seen.add(normalizedUri)) return
+                out += ShortcutItem(
+                    uri = normalizedUri,
+                    title = if (isLiked) likedTitle else title.ifBlank { likedTitle },
+                    coverUrl = if (isLiked) "" else coverUrl,
+                    isArtist = isArtist && !isLiked,
+                )
             }
-            val home = Api.HomeCache.home ?: runCatching { ScreenCache.home.read() }.getOrNull()
-            if (home != null) {
-                for (section in home.sections) {
-                    for (item in section.items) {
-                        when (item) {
-                            is HomeItem.Playlist -> push(item.providerUri(), item.imageUrl)
-                            is HomeItem.Album -> push(item.providerUri(), item.imageUrl)
-                            else -> Unit
-                        }
-                        if (out.size >= FALLBACK_TILE_COUNT) break
-                    }
-                    if (out.size >= FALLBACK_TILE_COUNT) break
+
+            fun pushHomeItem(item: HomeItem) {
+                when (item) {
+                    is HomeItem.Artist -> push(item.providerUri(), item.name, item.imageUrl, isArtist = true)
+                    is HomeItem.Playlist -> push(item.providerUri(), item.name, item.imageUrl, isArtist = false)
+                    is HomeItem.Album -> push(item.providerUri(), item.name, item.imageUrl, isArtist = false)
+                    else -> Unit
                 }
             }
-            if (out.size < FALLBACK_TILE_COUNT) {
+
+            val home = Api.HomeCache.home ?: runCatching { ScreenCache.home.read() }.getOrNull()
+            if (home != null) {
+                val leadGrid = home.sections.takeWhile {
+                    it.title.isBlank() && it.headerTitle.isBlank() && it.headerImageUrl.isBlank()
+                }
+                for (section in leadGrid) {
+                    for (item in section.items) {
+                        pushHomeItem(item)
+                        if (out.size >= MAX_SHORTCUTS) break
+                    }
+                    if (out.size >= MAX_SHORTCUTS) break
+                }
+                if (out.size < MAX_SHORTCUTS) {
+                    for (section in home.sections.drop(leadGrid.size)) {
+                        for (item in section.items) {
+                            pushHomeItem(item)
+                            if (out.size >= MAX_SHORTCUTS) break
+                        }
+                        if (out.size >= MAX_SHORTCUTS) break
+                    }
+                }
+            }
+            if (out.size < MAX_SHORTCUTS) {
                 val lib = Api.HomeCache.libraryRoot ?: runCatching { ScreenCache.libraryRoot.read() }.getOrNull().orEmpty()
                 for (entry in lib) {
                     if (entry.isFolder) continue
+                    val isArtist = entry.uri.startsWith("spotify:artist:")
                     val u = entry.uri.ifBlank {
-                        if (entry.isPlaylist) "spotify:playlist:${entry.spotifyId}" else "spotify:album:${entry.spotifyId}"
+                        when {
+                            entry.isPlaylist -> "spotify:playlist:${entry.spotifyId}"
+                            else -> "spotify:album:${entry.spotifyId}"
+                        }
                     }
-                    push(u, entry.coverUri)
-                    if (out.size >= FALLBACK_TILE_COUNT) break
+                    push(u, entry.name, entry.coverUri, isArtist = isArtist)
+                    if (out.size >= MAX_SHORTCUTS) break
                 }
+            }
+            if (LIKED_SONGS_URI !in seen) {
+                val liked = ShortcutItem(LIKED_SONGS_URI, likedTitle, "", isArtist = false)
+                return (listOf(liked) + out).take(MAX_SHORTCUTS)
             }
             return out
         }
@@ -192,23 +252,29 @@ class NowPlayingWidget : AppWidgetProvider() {
             if (Build.VERSION.SDK_INT >= 31) {
                 val responsive = RemoteViews(
                     mapOf(
-                        SizeF(140f, 52f) to buildViews(context, R.layout.widget_spotify_small, tileSlots = 0),
-                        SizeF(240f, 52f) to buildViews(context, R.layout.widget_spotify_strip, tileSlots = 0),
-                        SizeF(165f, 125f) to buildViews(context, R.layout.widget_spotify_compact_card, tileSlots = 2),
-                        SizeF(240f, 125f) to buildViews(context, R.layout.widget_spotify_expanded, tileSlots = 3),
+                        SizeF(110f, 56f) to buildViews(context, R.layout.widget_spotify_tiny, tileSlots = 0),
+                        SizeF(210f, 56f) to buildViews(context, R.layout.widget_spotify_small, tileSlots = 0),
+                        SizeF(295f, 56f) to buildViews(context, R.layout.widget_spotify_strip, tileSlots = 0),
+                        SizeF(110f, 155f) to buildViews(context, R.layout.widget_spotify_square, tileSlots = 0),
+                        SizeF(210f, 155f) to buildViews(context, R.layout.widget_spotify_compact_card, tileSlots = 3),
+                        SizeF(295f, 155f) to buildViews(context, R.layout.widget_spotify_expanded, tileSlots = 4),
+                        SizeF(295f, 275f) to buildViews(context, R.layout.widget_spotify_full, tileSlots = 8),
                     ),
                 )
                 manager.updateAppWidget(ids, responsive)
             } else {
                 for (id in ids) {
                     val opts = manager.getAppWidgetOptions(id)
-                    val minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 260)
-                    val minH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64)
+                    val minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300)
+                    val minH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 116)
                     val (layout, slots) = when {
-                        minH >= 110 && minW >= 250 -> R.layout.widget_spotify_expanded to 3
-                        minH >= 110 -> R.layout.widget_spotify_compact_card to 2
-                        minW >= 250 -> R.layout.widget_spotify_strip to 0
-                        else -> R.layout.widget_spotify_small to 0
+                        minH >= 260 && minW >= 295 -> R.layout.widget_spotify_full to 8
+                        minH >= 150 && minW >= 295 -> R.layout.widget_spotify_expanded to 4
+                        minH >= 150 && minW >= 210 -> R.layout.widget_spotify_compact_card to 3
+                        minH >= 150 -> R.layout.widget_spotify_square to 0
+                        minW >= 295 -> R.layout.widget_spotify_strip to 0
+                        minW >= 210 -> R.layout.widget_spotify_small to 0
+                        else -> R.layout.widget_spotify_tiny to 0
                     }
                     manager.updateAppWidget(id, buildViews(context, layout, slots))
                 }
@@ -219,10 +285,27 @@ class NowPlayingWidget : AppWidgetProvider() {
             val s = shown
             val activeCover = cover.takeIf { coverUrl == s.coverUrl }
             val bgTint = if (activeCover != null) coverColor else DEFAULT_BG_COLOR
-            val iconTint = ColorUtils.blendARGB(bgTint, 0xFF000000.toInt(), 0.25f)
+            val drawerTint = ColorUtils.blendARGB(bgTint, 0xFF000000.toInt(), 0.16f)
+            val iconTint = ColorUtils.blendARGB(bgTint, 0xFF000000.toInt(), 0.38f)
+
+            val hasPlay = layoutId == R.layout.widget_spotify_small ||
+                layoutId == R.layout.widget_spotify_strip ||
+                layoutId == R.layout.widget_spotify_compact_card ||
+                layoutId == R.layout.widget_spotify_expanded ||
+                layoutId == R.layout.widget_spotify_full
+            val hasPrev = layoutId == R.layout.widget_spotify_strip ||
+                layoutId == R.layout.widget_spotify_expanded ||
+                layoutId == R.layout.widget_spotify_full
+            val hasNext = layoutId == R.layout.widget_spotify_strip ||
+                layoutId == R.layout.widget_spotify_compact_card ||
+                layoutId == R.layout.widget_spotify_expanded ||
+                layoutId == R.layout.widget_spotify_full
 
             return RemoteViews(context.packageName, layoutId).apply {
                 setInt(R.id.widget_bg, "setColorFilter", bgTint)
+                if (tileSlots > 0) {
+                    setInt(R.id.widget_drawer_bg, "setColorFilter", drawerTint)
+                }
                 setTextViewText(R.id.widget_title, s.title.ifBlank { context.getString(R.string.app_name) })
                 setTextViewText(R.id.widget_artist, s.artist.ifBlank { context.getString(R.string.brand_name) })
 
@@ -232,17 +315,18 @@ class NowPlayingWidget : AppWidgetProvider() {
                     setImageViewResource(R.id.widget_cover, R.drawable.widget_cover_default)
                 }
 
-                setImageViewResource(
-                    R.id.widget_play,
-                    if (s.playing) app.myspoti.host.android.R.drawable.msp_ic_pause else app.myspoti.host.android.R.drawable.msp_ic_play,
-                )
-                setInt(R.id.widget_play, "setColorFilter", iconTint)
-
-                setOnClickPendingIntent(R.id.widget_play, action(context, ACTION_TOGGLE, 2))
-                if (layoutId == R.layout.widget_spotify_strip || layoutId == R.layout.widget_spotify_expanded) {
+                if (hasPlay) {
+                    setImageViewResource(
+                        R.id.widget_play,
+                        if (s.playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+                    )
+                    setInt(R.id.widget_play, "setColorFilter", iconTint)
+                    setOnClickPendingIntent(R.id.widget_play, action(context, ACTION_TOGGLE, 2))
+                }
+                if (hasPrev) {
                     setOnClickPendingIntent(R.id.widget_previous, action(context, ACTION_PREVIOUS, 1))
                 }
-                if (layoutId != R.layout.widget_spotify_small) {
+                if (hasNext) {
                     setOnClickPendingIntent(R.id.widget_next, action(context, ACTION_NEXT, 3))
                 }
 
@@ -255,24 +339,31 @@ class NowPlayingWidget : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.widget_logo, launchPi)
 
                 if (tileSlots > 0) {
-                    setOnClickPendingIntent(R.id.widget_tile_1, routeIntent(context, LIKED_SONGS_URI, 10))
-                    val tilePairs = listOf(
-                        R.id.widget_tile_2 to R.id.widget_tile_img_2,
-                        R.id.widget_tile_3 to R.id.widget_tile_img_3,
-                        R.id.widget_tile_4 to R.id.widget_tile_img_4,
+                    val slots = listOf(
+                        Triple(R.id.widget_tile_1, R.id.widget_tile_img_1, R.id.widget_tile_label_1),
+                        Triple(R.id.widget_tile_2, R.id.widget_tile_img_2, R.id.widget_tile_label_2),
+                        Triple(R.id.widget_tile_3, R.id.widget_tile_img_3, R.id.widget_tile_label_3),
+                        Triple(R.id.widget_tile_4, R.id.widget_tile_img_4, R.id.widget_tile_label_4),
+                        Triple(R.id.widget_tile_5, R.id.widget_tile_img_5, R.id.widget_tile_label_5),
+                        Triple(R.id.widget_tile_6, R.id.widget_tile_img_6, R.id.widget_tile_label_6),
+                        Triple(R.id.widget_tile_7, R.id.widget_tile_img_7, R.id.widget_tile_label_7),
+                        Triple(R.id.widget_tile_8, R.id.widget_tile_img_8, R.id.widget_tile_label_8),
                     ).take(tileSlots)
-                    val list = shortcuts
-                    tilePairs.forEachIndexed { idx, (tileId, imgId) ->
+                    val list = shortcuts.ifEmpty {
+                        listOf(ShortcutItem(LIKED_SONGS_URI, context.getString(R.string.collection_liked_songs_title), "", isArtist = false))
+                    }
+                    val hasLabels = layoutId == R.layout.widget_spotify_full
+                    slots.forEachIndexed { idx, (tileId, imgId, labelId) ->
                         val item = list.getOrNull(idx)
                         if (item != null) {
                             setViewVisibility(tileId, View.VISIBLE)
-                            val bmp = tileBitmaps[item.coverUrl]
-                            if (bmp != null) {
-                                setImageViewBitmap(imgId, bmp)
-                            } else {
-                                setImageViewResource(imgId, R.drawable.ic_potify_widget_logo)
+                            when {
+                                item.uri == LIKED_SONGS_URI -> setImageViewBitmap(imgId, likedBitmap(context))
+                                tileBitmaps[bitmapCacheKey(item)] != null -> setImageViewBitmap(imgId, tileBitmaps[bitmapCacheKey(item)])
+                                else -> setImageViewResource(imgId, R.drawable.widget_tile_placeholder)
                             }
-                            setOnClickPendingIntent(tileId, routeIntent(context, item.uri, 11 + idx))
+                            if (hasLabels) setTextViewText(labelId, item.title)
+                            setOnClickPendingIntent(tileId, routeIntent(context, item.uri, 10 + idx))
                         } else {
                             setViewVisibility(tileId, View.INVISIBLE)
                         }
@@ -287,6 +378,30 @@ class NowPlayingWidget : AppWidgetProvider() {
             }
         }.getOrNull()
 
+        private fun likedBitmap(context: Context): Bitmap {
+            likedTileBitmap?.let { return it }
+            val out = Bitmap.createBitmap(TILE_PX, TILE_PX, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val rect = RectF(0f, 0f, TILE_PX.toFloat(), TILE_PX.toFloat())
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, TILE_PX.toFloat(), TILE_PX.toFloat(),
+                    intArrayOf(0xFF450AF5.toInt(), 0xFF7B6DF6.toInt(), 0xFFC4EFD9.toInt()),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRoundRect(rect, 14f, 14f, bgPaint)
+            ContextCompat.getDrawable(context, app.myspoti.host.android.R.drawable.msp_ic_liked)?.let { heart ->
+                val inset = (TILE_PX * 0.28f).toInt()
+                heart.setBounds(inset, inset, TILE_PX - inset, TILE_PX - inset)
+                heart.setTint(0xFFFFFFFF.toInt())
+                heart.draw(canvas)
+            }
+            likedTileBitmap = out
+            return out
+        }
+
         private fun roundSquareBitmap(src: Bitmap, sizePx: Int, radiusPx: Float): Bitmap {
             val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
@@ -296,8 +411,25 @@ class NowPlayingWidget : AppWidgetProvider() {
             val top = (src.height - side) / 2
             val srcRect = Rect(left, top, left + side, top + side)
             val dstRect = RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat())
-            val path = android.graphics.Path().apply {
-                addRoundRect(dstRect, radiusPx, radiusPx, android.graphics.Path.Direction.CW)
+            val path = Path().apply {
+                addRoundRect(dstRect, radiusPx, radiusPx, Path.Direction.CW)
+            }
+            canvas.clipPath(path)
+            canvas.drawBitmap(src, srcRect, dstRect, paint)
+            return out
+        }
+
+        private fun circleBitmap(src: Bitmap, sizePx: Int): Bitmap {
+            val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val side = minOf(src.width, src.height)
+            val left = (src.width - side) / 2
+            val top = (src.height - side) / 2
+            val srcRect = Rect(left, top, left + side, top + side)
+            val dstRect = RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat())
+            val path = Path().apply {
+                addOval(dstRect, Path.Direction.CW)
             }
             canvas.clipPath(path)
             canvas.drawBitmap(src, srcRect, dstRect, paint)
@@ -313,11 +445,12 @@ class NowPlayingWidget : AppWidgetProvider() {
                     ?: p.darkMutedSwatch?.rgb
                     ?: p.vibrantSwatch?.rgb
                     ?: return DEFAULT_BG_COLOR
-                var tinted = ColorUtils.blendARGB(rgb, 0xFF1E1E1E.toInt(), 0.25f)
-                if (ColorUtils.calculateLuminance(tinted) > 0.36) {
-                    tinted = ColorUtils.blendARGB(tinted, 0xFF000000.toInt(), 0.30f)
+                val lum = ColorUtils.calculateLuminance(rgb)
+                when {
+                    lum < 0.08 -> ColorUtils.blendARGB(rgb, DEFAULT_BG_COLOR, 0.58f)
+                    lum > 0.36 -> ColorUtils.blendARGB(rgb, 0xFF1F1F1D.toInt(), 0.30f)
+                    else -> ColorUtils.blendARGB(rgb, 0xFF282826.toInt(), 0.14f)
                 }
-                tinted
             } finally {
                 if (scaled !== src) scaled.recycle()
             }

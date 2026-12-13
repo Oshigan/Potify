@@ -1,7 +1,5 @@
 package com.music.spotui.ui.screens
 
-import com.music.spotui.ui.components.artworkLoop
-
 import com.music.spotui.ui.components.mixBeat
 import com.music.spotui.ui.components.CurrentLyricLine
 import com.music.spotui.ui.components.PlayerTimeLabels
@@ -32,6 +30,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -64,6 +63,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -301,10 +301,12 @@ fun PlayerScreen(navController: NavController) {
 
     // The confirmed URI can change after an optimistic songId already changed.
     // Hide a stale result in this composition, before the loading effect runs.
-    LaunchedEffect(displayedTrackId, energy.policy.allowCanvas, audioBuffering) {
+    val apiReady by app.myspoti.host.android.MyspotiRuntime.api.ready.collectAsStateWithLifecycle()
+    val canvasAllowed = energy.policy.allowCanvas && !com.music.spotui.data.DataSaver.active &&
+            !(com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context))
+    LaunchedEffect(displayedTrackId, canvasAllowed, audioBuffering, apiReady) {
         playerViewModel.loadCanvas(
-            if (energy.policy.allowCanvas && !com.music.spotui.data.DataSaver.active &&
-                !(com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context))) displayedTrackId else "",
+            if (canvasAllowed) displayedTrackId else "",
             allowFetch = !audioBuffering,
         )
     }
@@ -312,8 +314,6 @@ fun PlayerScreen(navController: NavController) {
     // Read from the cache in this very frame when already looked up (the view model's state
     // only follows one frame later): the screen then opens on the Canvas, not on the cover.
     val knownCanvas = remember(displayedTrackId) { com.music.spotui.di.Graph.api.knownCanvas(displayedTrackId)?.getOrNull() }
-    val canvasAllowed = energy.policy.allowCanvas && !com.music.spotui.data.DataSaver.active &&
-            !(com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context))
     val canvasUrl = (if (canvas.trackId == displayedTrackId) canvas.url else knownCanvas).takeIf {
         canvasAllowed && displayedTrackId.isNotBlank()
     }
@@ -321,9 +321,10 @@ fun PlayerScreen(navController: NavController) {
     // the bare background for a moment (a flash) between the cover and the clip.
     // Prepared beforehand by the mini player: the clip is shown from the first frame, no cover.
     var canvasShown by remember(canvasUrl) { mutableStateOf(canvasUrl != null && com.music.spotui.ui.components.CanvasPlayer.isReady(canvasUrl)) }
+    var canvasFailed by remember(canvasUrl) { mutableStateOf(canvasUrl != null && com.music.spotui.ui.components.CanvasPlayer.isFailed(canvasUrl)) }
     // Cover to Canvas as one cross-fade: the clip (full screen) fades in while the cover fades
     // out and grows a little into it, instead of the background switching at once.
-    val canvasOn = canvasUrl != null && canvasShown
+    val canvasOn = canvasUrl != null && canvasShown && !canvasFailed
     // The immersive view is the Canvas's, but a skip must not collapse it while the next clip
     // loads: it is left only once the new song is known to have no Canvas (lookup done with no
     // url, or Canvases off). A lookup that never answers gives up after a few seconds.
@@ -427,18 +428,18 @@ fun PlayerScreen(navController: NavController) {
         val shortWindow = com.music.spotui.ui.components.windowSize().heightDp < SHORT_PLAYER_DP
         val lyricsPeek = if (!com.music.spotui.data.preferences.PlayerLyricsCardPref.shown) 0
             else if (shortWindow) SHORT_PLAYER_PEEK_DP else PLAYER_PEEK_DP
-        val pillAboveTitle = canvasUrl != null && !videoOn
-        if (canvasUrl != null && !videoOn) {
+        val pillAboveTitle = canvasUrl != null && !videoOn && !canvasFailed
+        if (canvasUrl != null && !videoOn && !canvasFailed) {
             CanvasVideo(
                 url = canvasUrl,
                 onFirstFrame = { canvasShown = true },
+                onError = { canvasFailed = true; canvasShown = false },
                 playing = songPlayingState && !showLyrics && !audioBuffering,
                 // Read in the layer: the fade then changes the alpha only, without recomposing
                 // the whole player for each of its frames.
                 modifier = Modifier.fillMaxSize().graphicsLayer { alpha = canvasProgress.value },
             )
-            // Darker than the clip itself while the player shows over it, so the text reads;
-            // gone when the Canvas is shown alone.
+            // Darker only at the top header and behind the bottom controls, leaving the middle Canvas open.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -447,12 +448,12 @@ fun PlayerScreen(navController: NavController) {
                     .graphicsLayer { alpha = canvasProgress.value * if (immersive) 0.35f else 1f }
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.60f),
-                                Color.Black.copy(alpha = 0.25f),
-                                Color.Black.copy(alpha = 0.50f),
-                                Color.Black.copy(alpha = 0.85f),
-                            )
+                            0.00f to Color.Black.copy(alpha = 0.45f),
+                            0.16f to Color.Transparent,
+                            0.52f to Color.Transparent,
+                            0.70f to Color.Black.copy(alpha = 0.50f),
+                            0.88f to Color.Black.copy(alpha = 0.80f),
+                            1.00f to Color.Black.copy(alpha = 0.90f),
                         )
                     )
             )
@@ -666,9 +667,7 @@ fun PlayerScreen(navController: NavController) {
                             Box(Modifier.fillMaxSize()) {
                                 val activeAnim = animFrame == frame
                                 GlideImage(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .artworkLoop(activeAnim && songPlayingState && !audioBuffering && !canvasOn && !showLyrics && !adPlaying && !(showAppleVideo && animatedCoverShown)),
+                                    modifier = Modifier.fillMaxSize(),
                                     model = animFrame.second,
                                     contentScale = ContentScale.Crop,
                                     contentDescription = "",
@@ -713,7 +712,7 @@ fun PlayerScreen(navController: NavController) {
             val pillIn by androidx.compose.animation.core.animateFloatAsState(
                 if (!immersive && (videoReady || videoOn)) 1f else 0f, tween(250), label = "pillIn",
             )
-            val showLyricsStrip = !immersive && com.music.spotui.data.preferences.PlayerLyricsCardPref.shown && !adPlaying
+            val showLyricsStrip = !immersive && !canvasOn && com.music.spotui.data.preferences.PlayerLyricsCardPref.shown && !adPlaying
             if (!immersive && pillAboveTitle && pillIn > 0f) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(bottom = if (shortWindow) 4.dp else 10.dp),
@@ -750,7 +749,7 @@ fun PlayerScreen(navController: NavController) {
                     )
                 }
             } else if (!immersive && !(pillAboveTitle && pillIn > 0f)) {
-                Spacer(modifier = Modifier.height(if (shortWindow) 12.dp else 28.dp))
+                Spacer(modifier = Modifier.height(if (canvasOn) 6.dp else if (shortWindow) 12.dp else 28.dp))
             }
 
             if (!immersive) {
@@ -763,6 +762,8 @@ fun PlayerScreen(navController: NavController) {
                     onLikeClick = { playerViewModel.updateLikeState(!com.music.spotui.radio.RadioPlayer.likedOr(isLiked.value)) },
                     likeSong = { nowPlayingSong(playerViewModel) },
                     adPlaying = adPlaying,
+                    coverUri = outgoing?.coverUri ?: songCoverUri,
+                    showMiniCover = canvasOn,
                     onTitleClick = { openNowPlayingAlbum(playerViewModel, songSinger, titleScope) { navController.navigate(it) } },
                     onArtistClick = {
                         playerViewModel.goToArtist(SongPlayer.currentTrackId, songSinger) { route ->
@@ -811,6 +812,7 @@ fun PlayerScreen(navController: NavController) {
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 13.sp,
                         lineHeight = 14.sp,
+                        style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     )
                 }
 
@@ -1239,7 +1241,7 @@ fun LikeButton(liked: Boolean, size: androidx.compose.ui.unit.Dp = 28.dp, touch:
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalGlideComposeApi::class)
 @Composable
 fun PlayerInfo(
     songTitle: String,
@@ -1255,6 +1257,9 @@ fun PlayerInfo(
     onTitleClick: (() -> Unit)? = null,
     /** T4: an ad break is on: what the caller passes is the song from before it, not what plays. */
     adPlaying: Boolean = false,
+    /** Mini thumbnail shown left of title/artist while fullscreen Canvas plays. */
+    coverUri: String = "",
+    showMiniCover: Boolean = false,
     /** The words' dip through a crossfade's switch (SongBlend.wordsAlpha), read at draw. */
     wordsAlpha: () -> Float = { 1f },
 ) {
@@ -1265,6 +1270,25 @@ fun PlayerInfo(
             .fillMaxWidth()
             .padding(start = 24.dp, end = 14.dp)
     ) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showMiniCover && !adPlaying && coverUri.isNotBlank(),
+            enter = androidx.compose.animation.fadeIn(tween(260)) +
+                androidx.compose.animation.expandHorizontally(tween(260), expandFrom = Alignment.Start),
+            exit = androidx.compose.animation.fadeOut(tween(180)) +
+                androidx.compose.animation.shrinkHorizontally(tween(180), shrinkTowards = Alignment.Start),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GlideImage(
+                    model = coverUri,
+                    contentScale = ContentScale.Crop,
+                    contentDescription = "",
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+            }
+        }
         // A new song's title and artist fade in (over 0.2 s) instead of replacing the old ones
         // in one frame, while its cover slides in above them.
         val textAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -1288,8 +1312,8 @@ fun PlayerInfo(
                     .titleMarquee(iterations = 3),
                 text = if (adPlaying) stringResource(R.string.ad_playing) else songTitle,
                 color = Color.White,
-                fontSize = 22.sp,
-                lineHeight = 26.sp,
+                fontSize = if (showMiniCover) 19.sp else 22.sp,
+                lineHeight = if (showMiniCover) 23.sp else 26.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 softWrap = false,
@@ -1309,7 +1333,7 @@ fun PlayerInfo(
                 Text(
                     text = artistCredit?.takeIf { !scrolls.value } ?: androidx.compose.ui.text.AnnotatedString(songSinger),
                     color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 16.sp,
+                    fontSize = if (showMiniCover) 14.5.sp else 16.sp,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     onTextLayout = { if (it.hasVisualOverflow) scrolls.value = true },
@@ -1347,7 +1371,13 @@ private fun ElapsedLabel(playing: Boolean, override: Long?, position: () -> Long
     }
     // Seek while paused: pick the new position up as soon as it changes.
     LaunchedEffect(override, position) { if (override == null) now = position() }
-    Text(text = format(override ?: now), color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 14.sp)
+    Text(
+        text = format(override ?: now),
+        color = Color.White.copy(alpha = 0.7f),
+        fontSize = 13.sp,
+        lineHeight = 14.sp,
+        style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+    )
 }
 
 /** Thin Spotify-style seek bar: 2dp track, small white thumb, drag to scrub. */
@@ -1609,116 +1639,99 @@ fun PlayerConnectRow(
             .heightIn(min = com.music.spotui.ui.components.MinTouch)
             .padding(start = 20.dp, end = 8.dp),
     ) {
-        // Spotify Connect: current device, opens the device picker.
+        // Spotify Connect icon (tap to open device picker) + aligned "{quality} ⌄" label (tap for QualitySheet).
+        val remoteConnected = SongPlayer.activeDevice.value != null || com.music.spotui.cast.CastPlayback.device.value != null
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f, fill = false).heightIn(min = com.music.spotui.ui.components.MinTouch).clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) { onDevices() },
+            modifier = Modifier.weight(1f, fill = false),
         ) {
             Icon(
-                // What plays: a phone for this phone, a speaker, a computer… (as the label says).
                 imageVector = com.music.spotui.ui.components.activeDeviceIcon(),
-                tint = com.music.spotui.ui.theme.AppAccent,
-                modifier = Modifier.size(24.dp),
+                tint = if (remoteConnected) com.music.spotui.ui.theme.AppAccent else Color.White,
+                modifier = Modifier
+                    .size(com.music.spotui.ui.components.MinTouch)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onDevices() }
+                    .wrapContentSize()
+                    .size(22.dp),
                 contentDescription = stringResource(R.string.mr_user_route_category_name),
             )
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(start = 8.dp).widthIn(max = 220.dp),
-            ) {
-                Text(
-                    text = com.music.spotui.ui.components.activeDeviceLabel(),
-                    color = com.music.spotui.ui.theme.AppAccent,
-                    style = androidx.compose.material3.LocalTextStyle.current.copy(
-                        fontSize = 12.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                        ),
-                    ),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-                // What the sound is when Myspoti's own player plays it (an extension's stream, a
-                // download); a tap opens what plays and its quality.
-                val source = com.music.spotui.ui.components.playingSourceLabel()
-                var quality by remember { mutableStateOf(false) }
-                var nerd by remember { mutableStateOf(false) }
-                if (quality) com.music.spotui.ui.components.QualitySheet { quality = false }
-                if (nerd) com.music.spotui.ui.components.StatsForNerdsSheet { nerd = false }
-                if (source.isNotBlank() && com.music.spotui.data.preferences.PlayerSourceLinePref.shown) Text(
-                    text = source,
-                    color = com.music.spotui.ui.theme.AppMuted,
-                    style = androidx.compose.material3.LocalTextStyle.current.copy(
-                        fontSize = 11.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Normal,
-                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                        ),
-                    ),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    // A tap: what plays and its quality; a long press: the stats for nerds.
-                    modifier = Modifier.combinedClickable(
+            val source = com.music.spotui.ui.components.playingSourceLabel()
+            var quality by remember { mutableStateOf(false) }
+            var nerd by remember { mutableStateOf(false) }
+            if (quality) com.music.spotui.ui.components.QualitySheet { quality = false }
+            if (nerd) com.music.spotui.ui.components.StatsForNerdsSheet { nerd = false }
+            if (source.isNotBlank() && com.music.spotui.data.preferences.PlayerSourceLinePref.shown) Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .heightIn(min = com.music.spotui.ui.components.MinTouch)
+                    .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onLongClick = { nerd = true },
-                    ) { quality = true },
+                    ) { quality = true }
+                    .padding(start = 2.dp, end = 6.dp),
+            ) {
+                Text(
+                    text = source,
+                    color = Color.White.copy(alpha = 0.88f),
+                    style = androidx.compose.material3.LocalTextStyle.current.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                        ),
+                    ),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(start = 2.dp).size(15.dp),
                 )
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            var shareMenu by remember { mutableStateOf(false) }
             val shareScope = androidx.compose.runtime.rememberCoroutineScope()
-            Box {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_share),
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(com.music.spotui.ui.components.MinTouch)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { shareMenu = true }
-                        .wrapContentSize()
-                        .size(24.dp),
-                    contentDescription = stringResource(R.string.action_share_label),
-                )
-                androidx.compose.material3.DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(stringResource(R.string.share_link)) },
-                        onClick = {
-                            shareMenu = false
-                            // Songs and episodes alike: the link follows what plays (spotify:<kind>:<id>).
-                            val parts = SongPlayer.nowPlaying.value.uri.split(':')
-                            val link = if (parts.size == 3 && parts[0] == "spotify") "https://open.spotify.com/${parts[1]}/${parts[2]}"
-                                else SongPlayer.currentTrackId.takeIf { it.isNotBlank() }?.let { "https://open.spotify.com/track/$it" }
-                            if (link != null) com.music.spotui.ui.components.SpotifyCode.show(com.music.spotui.ui.components.ShareTarget(
-                                "spotify:" + link.removePrefix("https://open.spotify.com/").replace('/', ':'),
-                                title, artist, coverUri,
-                            ))
-                        },
-                    )
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(stringResource(R.string.share_as_image)) },
-                        onClick = {
-                            shareMenu = false
+            Icon(
+                painter = painterResource(id = R.drawable.ic_share),
+                tint = Color.White,
+                modifier = Modifier
+                    .size(com.music.spotui.ui.components.MinTouch)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        val parts = SongPlayer.nowPlaying.value.uri.split(':')
+                        val uri = if (parts.size == 3 && parts[0] == "spotify") {
+                            SongPlayer.nowPlaying.value.uri
+                        } else {
+                            SongPlayer.currentTrackId.takeIf { it.isNotBlank() }?.let { "spotify:track:$it" }
+                        }
+                        if (uri != null) {
+                            com.music.spotui.ui.components.SpotifyCode.show(
+                                com.music.spotui.ui.components.ShareTarget(uri, title, artist, coverUri),
+                            )
+                        } else {
                             shareScope.launch {
                                 com.music.spotui.ui.components.ShareCard.share(
-                                    context, title, artist, coverUri, context.getString(R.string.action_share_label))
+                                    context, title, artist, coverUri, context.getString(R.string.action_share_label),
+                                )
                             }
-                        },
-                    )
-                }
-            }
+                        }
+                    }
+                    .wrapContentSize()
+                    .size(24.dp),
+                contentDescription = stringResource(R.string.action_share_label),
+            )
             Spacer(modifier = Modifier.width(4.dp))
             Icon(
                 painter = painterResource(id = R.drawable.ic_queue),
@@ -1867,36 +1880,51 @@ fun AddButton(song: () -> SongsModel, liked: Boolean, size: androidx.compose.ui.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun CanvasVideo(url: String, playing: Boolean, onFirstFrame: () -> Unit, modifier: Modifier = Modifier) {
+internal fun CanvasVideo(
+    url: String,
+    playing: Boolean,
+    onFirstFrame: () -> Unit,
+    onError: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val exo = remember(url) { com.music.spotui.ui.components.CanvasPlayer.get(context, url) }
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     val requested by androidx.compose.runtime.rememberUpdatedState(playing)
     val shown by androidx.compose.runtime.rememberUpdatedState(onFirstFrame)
-    LaunchedEffect(exo, playing, lifecycle) {
+    val failed by androidx.compose.runtime.rememberUpdatedState(onError)
+    LaunchedEffect(exo, url, playing, lifecycle) {
         exo.playWhenReady = playing && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
     }
-    androidx.compose.runtime.DisposableEffect(exo, lifecycle) {
+    androidx.compose.runtime.DisposableEffect(exo, url, lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             // Back on screen: the clip given back in the background (CanvasPlayer.onBackground) is loaded again.
             if (event == androidx.lifecycle.Lifecycle.Event.ON_START) com.music.spotui.ui.components.CanvasPlayer.get(context, url)
             exo.playWhenReady = requested && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         }
         lifecycle.addObserver(observer)
-        val removeFrame = com.music.spotui.ui.components.CanvasPlayer.onFirstFrame { shown() }
+        val removeFrame = com.music.spotui.ui.components.CanvasPlayer.onFirstFrame(url) { shown() }
+        val removeErr = com.music.spotui.ui.components.CanvasPlayer.onError(url) { failed() }
+        if (com.music.spotui.ui.components.CanvasPlayer.isReady(url)) shown()
+        exo.playWhenReady = requested && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         onDispose {
             lifecycle.removeObserver(observer)
             removeFrame()
+            removeErr()
             exo.playWhenReady = false
         }
     }
     androidx.compose.ui.viewinterop.AndroidView(
         modifier = modifier,
-        // factory runs once; a new track's clip gets a new player, so rebind it here.
-        update = { it.player = exo },
+        // factory runs once; a new track's clip gets a new player, so rebind only when changed.
+        update = {
+            it.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            if (it.player !== exo) it.player = exo
+        },
         factory = { ctx ->
             // Inflated: the surface type (texture view) can only be set from XML.
             (android.view.LayoutInflater.from(ctx).inflate(R.layout.canvas_player_view, null) as androidx.media3.ui.PlayerView).apply {
+                resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 setArtworkDisplayMode(androidx.media3.ui.PlayerView.ARTWORK_DISPLAY_MODE_OFF)
                 setDefaultArtwork(null)
                 player = exo

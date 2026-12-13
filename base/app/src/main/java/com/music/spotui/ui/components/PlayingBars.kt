@@ -31,14 +31,43 @@ import com.music.spotui.ui.look.rememberReduceMotion
  * redrew the window at the screen's top rate (120 Hz) for a 24 dp mark whenever its row was shown.
  */
 @Composable
-fun PlayingBars(modifier: Modifier = Modifier) {
+fun EqualizerBars(
+    active: Boolean,
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier.height(14.dp),
+) {
     val reduceMotion = rememberReduceMotion()
-    val clock = rememberFrameClock(running = !reduceMotion, fps = PLAYING_BARS_FPS)
-    val barHeights = listOf(0.38f, 0.78f, 0.52f).mapIndexed { index, minimum ->
-        // Under "reduce motion" the bars rest at their low mark instead of dancing.
-        if (reduceMotion) return@mapIndexed ({ minimum })
-        ({ playingBarHeight(index, minimum, clock.value / 1_000_000L) })
+    val animate = active && !reduceMotion
+    val clock = rememberFrameClock(running = animate, fps = PLAYING_BARS_FPS)
+    val base = listOf(0.82f, 0.42f, 0.68f)
+    val mins = listOf(0.38f, 0.78f, 0.52f)
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        for (index in 0..2) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(14.dp)
+                    .drawBehind {
+                        val frac = if (animate) playingBarHeight(index, mins[index], clock.value / 1_000_000L) else base[index]
+                        val barHeight = size.height * frac
+                        drawRoundRect(
+                            color = tint,
+                            topLeft = Offset(0f, size.height - barHeight),
+                            size = Size(size.width, barHeight),
+                            cornerRadius = CornerRadius(1.5.dp.toPx()),
+                        )
+                    },
+            )
+        }
     }
+}
+
+@Composable
+fun PlayingBars(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .size(24.dp)
@@ -46,30 +75,11 @@ fun PlayingBars(modifier: Modifier = Modifier) {
             .background(Color.Black.copy(alpha = 0.52f)),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier.height(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            barHeights.forEach { height ->
-                Box(
-                    Modifier
-                        .width(3.dp)
-                        .height(14.dp)
-                        // Drawn at its height from the bottom: the dance does not relayout (and
-                        // recompose) the bars sixty times a second, and the corners stay round.
-                        .drawBehind {
-                            val barHeight = size.height * height()
-                            drawRoundRect(
-                                color = Color.White,
-                                topLeft = Offset(0f, size.height - barHeight),
-                                size = Size(size.width, barHeight),
-                                cornerRadius = CornerRadius(2.dp.toPx()),
-                            )
-                        },
-                )
-            }
-        }
+        EqualizerBars(
+            active = true,
+            tint = Color.White,
+            modifier = Modifier.width(13.dp).height(14.dp),
+        )
     }
 }
 

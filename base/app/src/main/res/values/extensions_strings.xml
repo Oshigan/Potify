@@ -63,6 +63,7 @@
     <string name="extensions_cat_other">Other</string>
     <string name="extensions_no_match">No extension matches.</string>
     <string name="extensions_browse_store">Browse the store</string>
+    <string name="extensions_recommended">Recommended extensions</string>
     <string name="extensions_other_ways">Other ways to install</string>
     <string name="extensions_empty_title">What are extensions?</string>
     <string name="extensions_empty_body">Extensions add to Potify what it does not do itself: lyrics from other sources, where a song\'s audio or download comes from, tools that use your Spotify account. Each one runs in a sandbox and asks before it reaches anything. Add a repository to browse them, or install a package you trust.</string>
@@ -250,4 +251,7 @@
     <string name="extensions_guide">How to install extensions</string>
     <string name="playback_no_audio_sources">No audio sources are enabled. Add an audio extension in Settings or select a Spotify account.</string>
     <string name="playback_audio_sources_unavailable">The enabled audio sources are currently unavailable. Check their status in extension settings.</string>
+    <string name="extensions_none_detail">Add community extensions to expand Potify with alternative audio sources, lyrics, and extra tools.</string>
+    <string name="extensions_install_file_detail">Import an extension file from your device</string>
+    <string name="extensions_install_url_detail">Enter a repository URL or package link</string>
 </resources>

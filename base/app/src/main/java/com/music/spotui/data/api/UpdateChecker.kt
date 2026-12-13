@@ -16,7 +16,14 @@ import java.util.concurrent.TimeUnit
  */
 object UpdateChecker {
     /** [apkUrl]: the release's signed APK; blank when the release has none (then its page opens). */
-    data class Release(val version: String, val pageUrl: String, val notes: String = "", val apkUrl: String = "")
+    data class Release(
+        val version: String,
+        val pageUrl: String,
+        val notes: String = "",
+        val apkUrl: String = "",
+        val apkSizeBytes: Long = 0L,
+        val publishedAt: String = "",
+    )
 
     /** Launch / resume check: not more often than this (releases can come several a day). */
     const val INTERVAL_MS = 3_600_000L
@@ -78,7 +85,7 @@ object UpdateChecker {
     private fun store(prefs: android.content.SharedPreferences, result: Fetch, now: Long) {
         val e = prefs.edit()
         if (prefs.getString("source", null) != BuildConfig.UPDATE_REPO) {
-            e.remove("version").remove("url").remove("notes").remove("apk")
+            e.remove("version").remove("url").remove("notes").remove("apk").remove("apk_size").remove("published_at")
                 .remove("checked_at").putString("source", BuildConfig.UPDATE_REPO)
         }
         when (result) {
@@ -87,6 +94,8 @@ object UpdateChecker {
             is Fetch.Ok -> e.putLong("checked_at", now).putLong("tried_at", 0L)
                 .putString("version", result.release?.version).putString("url", result.release?.pageUrl)
                 .putString("notes", result.release?.notes).putString("apk", result.release?.apkUrl)
+                .putLong("apk_size", result.release?.apkSizeBytes ?: 0L)
+                .putString("published_at", result.release?.publishedAt)
         }
         e.apply()
     }
@@ -112,7 +121,15 @@ object UpdateChecker {
         releases.filter { !it.optBoolean("draft") && it.optBoolean("prerelease") == beta && isVersionTag(it.optString("tag_name")) }
             .map { release ->
                 val tag = release.getString("tag_name")
-                Release(tag.removePrefix("v"), release.optString("html_url"), cleanNotes(release.optString("body")), apkAsset(release, beta, abis, name))
+                val asset = apkAssetObject(release, beta, abis, name)
+                Release(
+                    version = tag.removePrefix("v"),
+                    pageUrl = release.optString("html_url"),
+                    notes = cleanNotes(release.optString("body")),
+                    apkUrl = asset?.optString("browser_download_url").orEmpty(),
+                    apkSizeBytes = asset?.optLong("size", 0L) ?: 0L,
+                    publishedAt = release.optString("published_at"),
+                )
             }
             .filter { it.apkUrl.isNotEmpty() }
             .reduceOrNull { best, next -> if (isNewer(next.version, best.version)) next else best }
@@ -127,7 +144,14 @@ object UpdateChecker {
         val version = prefs.getString("version", null) ?: return null
         val url = prefs.getString("url", null) ?: return null
         if (!manual && prefs.getString("dismissed", null) == version) return null
-        return Release(version, url, prefs.getString("notes", null).orEmpty(), prefs.getString("apk", null).orEmpty()).takeIf { isNewer(version, BuildConfig.VERSION_NAME) }
+        return Release(
+            version = version,
+            pageUrl = url,
+            notes = prefs.getString("notes", null).orEmpty(),
+            apkUrl = prefs.getString("apk", null).orEmpty(),
+            apkSizeBytes = prefs.getLong("apk_size", 0L),
+            publishedAt = prefs.getString("published_at", null).orEmpty(),
+        ).takeIf { isNewer(version, BuildConfig.VERSION_NAME) }
     }
 
     /** The ABIs a release carries one APK for, and their names in it (as app/build.gradle.kts `collectApks`). */
@@ -148,15 +172,18 @@ object UpdateChecker {
      * different package that Android cannot install over this one, so a name that matches none
      * (or no APK for this phone's ABIs) gives no link, and the release page opens instead.
      */
-    internal fun apkAsset(release: JSONObject, beta: Boolean = isBeta, abis: List<String> = deviceAbis, name: String = BuildConfig.APK_NAME): String {
-        val assets = release.optJSONArray("assets") ?: return ""
+    internal fun apkAsset(release: JSONObject, beta: Boolean = isBeta, abis: List<String> = deviceAbis, name: String = BuildConfig.APK_NAME): String =
+        apkAssetObject(release, beta, abis, name)?.optString("browser_download_url").orEmpty()
+
+    private fun apkAssetObject(release: JSONObject, beta: Boolean = isBeta, abis: List<String> = deviceAbis, name: String = BuildConfig.APK_NAME): JSONObject? {
+        val assets = release.optJSONArray("assets") ?: return null
         val version = release.optString("tag_name").removePrefix("v")
         val named = "${if (beta) "$name-Beta" else name}-$version"
         val byName = (0 until assets.length()).map { assets.getJSONObject(it) }.associateBy { it.optString("name") }
         return abis.filter { it in RELEASE_ABIS }.firstNotNullOfOrNull { abi ->
             byName["$named-${RELEASE_ABIS.getValue(abi)}.apk"]
                 ?: LEGACY_RELEASE_ABIS[abi]?.let { legacy -> byName["$named-$legacy.apk"] }
-        }?.optString("browser_download_url").orEmpty()
+        }
     }
 
     /** This phone's ABIs, most preferred first. */
