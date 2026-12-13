@@ -959,9 +959,13 @@
     <string name="settings_cat_lyrics_summary">Animation • Word by word • Genius • Translation</string>
     <string name="settings_cat_downloads_summary">Download quality • Save as visible files • Media cache</string>
     <string name="settings_cat_library_summary">Local files • New releases • Liked sync • SponsorBlock</string>
-    <string name="settings_cat_about_summary">Version %1$s • Updates • Diagnostic report</string>
+    <string name="settings_cat_about_summary">Version %1$s • Updates • Star on GitHub • Diagnostic report</string>
+    <string name="settings_star_repo_title">Star Potify on GitHub</string>
+    <string name="settings_star_repo_detail">Show your support by starring the repository on GitHub</string>
     <string name="update_available_title">Update available</string>
     <string name="update_whats_new_in">What\'s New in v%1$s</string>
+    <string name="update_whats_new_heading">What\'s new</string>
+    <string name="update_ready_subtitle">Version %1$s is ready with new features and improvements.</string>
     <string name="update_later">Later</string>
     <string name="update_download_install">Download &amp; Install</string>
     <string name="update_recommended_tag">Recommended update</string>

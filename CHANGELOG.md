@@ -4,12 +4,12 @@ Each release on GitHub shows its section below. The app shows it too when it off
 
 ## 1.4.0
 
-- **Spotify-Native UI Redesign & Plus Jakarta Sans**: Switched typography globally to **Plus Jakarta Sans** (`2x4` shortcut cards included), flattened Onboarding Steps `0–4`, categorized Settings and all category subpages cleanly without boxed clutter or green outlines, refreshed Extensions Store & Installed screens, and redesigned the Profile header with an atmospheric backdrop, side-by-side layout, and `See all` playlists.
-- **Song & Lyrics Share Sheet**: Tapping Share now opens an interactive swipeable share sheet featuring **Song** story cards (with cover blur, vibrant color, gradient, and custom gallery photo backgrounds) and **Lyrics** quote cards (with an inline lyric-line selector and high-resolution card image export).
-- **Structured Browse Categories**: Preserved Spotify category shelves (`Discover new music`, editor playlists, artist spotlights, single-playlist spotlights, and sub-category grids) while removing repetitive `"Spotify"` subtitles.
-- **Home Spotlight Previews & Audiobooks**: Fixed single-playlist previews to cycle real song snippets with live bar animation and replay states, added timed podcast and audiobook preview playback that stops when scrolled off-screen without touching recents/history, and fixed audiobook page/preview loading.
-- **Player, Queue, Icons & Sync**: Updated the player Play icon SVG and Share alignment, tinted the Connect device icon white locally and green with device-specific icons when casting/remote-playing, fixed Play Next & Add to Queue reliability, fixed **Add to playlist** filtering, fixed offline media cache view and Canvas defaults, and hardened two-way YouTube Music Liked Sync matching & external addition preservation.
-- **Spoty & OG Launcher Icons + Branding**: Added the new **Spoty** launcher icon, renamed the ripple wave icon to **OG**, updated the Local Files artwork, capped home-widget max size & alignment, refreshed `README.md` banners/logo and Star History, and removed Accent color clutter from Appearance.
+- **Redesigned App Experience**: Cleaner, modern layouts across Home, Settings, Extensions, Profiles, Search categories, and first-time setup, with unified typography throughout the app.
+- **Song & Lyrics Share Cards**: Tap Share on any song to swipe between Song story cards (with blurred cover, solid color, gradient, or custom photo backgrounds) and customizable Lyrics quote cards.
+- **Home Previews & Audiobooks**: Fixed single-playlist previews, added timed podcast and audiobook previews that automatically stop when scrolled off-screen, and improved audiobook loading.
+- **Organized Search Categories**: Browse categories now show structured sections for playlists, featured spotlights, artist spotlights, and sub-genres without repetitive labels.
+- **Playback, Queue & Sync Improvements**: More reliable Play Next and Add to Queue behavior, cleaner Add to Playlist filtering, refreshed player controls and Connect device icons, and more accurate Spotify & YouTube Music liked sync.
+- **New App Icons & Home Widgets**: Added the Spoty launcher icon, renamed the classic wave icon to OG, updated the Local Files artwork, and improved home-screen widget sizing and layouts.
 
 ## 1.3.2
 

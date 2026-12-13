@@ -3,9 +3,11 @@ package com.music.spotui
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.heightIn
 import com.music.spotui.ui.components.pressable
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import android.annotation.SuppressLint
@@ -23,7 +24,6 @@ import android.os.Build
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ArrowCircleDown
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.Scaffold
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.Composable
@@ -57,7 +57,6 @@ fun App() {
     // "See the extensions" in the dialog a download shows when no download extension is installed.
     LaunchedEffect(Unit) { com.music.spotui.ui.components.DownloadAsk.openRoute.collect { r -> runCatching { navController.navigateSingleTop(r) } } }
 
-    UpdatePrompt()
     // The playlists at the top of the library, fetched ahead on Wi-Fi (see PagePrefetch).
     LaunchedEffect(Unit) { com.music.spotui.data.api.PagePrefetch.start() }
     val syncCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -155,6 +154,7 @@ fun App() {
         com.music.spotui.ui.components.HiddenSongUndo()
         // A sponsor read skipped in a podcast (SponsorBlock), and its Undo.
         com.music.spotui.podcast.SponsorSkipUndo()
+        UpdatePrompt()
     }
     }
 }
@@ -231,7 +231,7 @@ private fun UpdatePrompt() {
         listOfNotNull(sizePart, datePart, res.getString(app.myspoti.engine.R.string.update_recommended_tag))
             .joinToString(" · ")
     }
-    UpdateDialog(
+    UpdateScreen(
         currentVersion = app.myspoti.engine.BuildConfig.VERSION_NAME,
         version = r.version,
         metaLine = metaLine,
@@ -274,9 +274,9 @@ private fun formatReleaseDate(iso: String): String? {
     return java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(parsed)
 }
 
-/** Full-screen dark-emerald update screen inspired by Spotify/modern updater cards. */
+/** Temporary full-screen update view matching the clean Spotify-style updater layout. */
 @Composable
-private fun UpdateDialog(
+private fun UpdateScreen(
     currentVersion: String,
     version: String,
     metaLine: String,
@@ -289,257 +289,279 @@ private fun UpdateDialog(
     onLater: () -> Unit,
 ) {
     val accent = com.music.spotui.ui.theme.AppAccent
-    val shortVersion = remember(version) {
-        val parts = version.substringBefore('-').split('.')
-        if (parts.size >= 2) "${parts[0]}.${parts[1]}" else version
+    val oldVersion = remember(currentVersion) { currentVersion.removePrefix("v").ifBlank { currentVersion } }
+    val newVersion = remember(version) { version.removePrefix("v").ifBlank { version } }
+    val noteLines = remember(notes) {
+        notes.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
     }
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onLater,
-        properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
+    val blocker = remember { MutableInteractionSource() }
+
+    BackHandler(enabled = true) {
+        if (!busy) onLater()
+    }
+
+    androidx.compose.foundation.layout.Box(
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxSize()
+            .background(tone(0xFF121212))
+            .clickable(interactionSource = blocker, indication = null, onClick = {}),
     ) {
-        androidx.compose.foundation.layout.Box(
+        androidx.compose.foundation.layout.Column(
             modifier = androidx.compose.ui.Modifier
                 .fillMaxSize()
-                .background(androidx.compose.ui.graphics.Color(0xFF0A0D0A)),
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp),
         ) {
-            androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.fillMaxSize()) {
-                val glowCenter = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.21f)
-                val glowRadius = size.width * 0.9f
-                drawCircle(
-                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                        listOf(accent.copy(alpha = 0.24f), accent.copy(alpha = 0.06f), androidx.compose.ui.graphics.Color.Transparent),
-                        center = glowCenter,
-                        radius = glowRadius,
-                    ),
-                    radius = glowRadius,
-                    center = glowCenter,
-                )
-            }
-            androidx.compose.foundation.layout.Column(
+            // Top-right close icon button
+            androidx.compose.foundation.layout.Box(
                 modifier = androidx.compose.ui.Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp),
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
             ) {
-                // Close button header
-                androidx.compose.foundation.layout.Box(
-                    modifier = androidx.compose.ui.Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
+                androidx.compose.material3.IconButton(
+                    onClick = onLater,
+                    enabled = !busy,
+                    modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.CenterEnd),
                 ) {
-                    androidx.compose.material3.IconButton(
-                        onClick = onLater,
-                        enabled = !busy,
-                        modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.CenterEnd),
-                    ) {
-                        androidx.compose.material3.Icon(
-                            androidx.compose.material.icons.Icons.Default.Close,
-                            contentDescription = androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_later),
-                            tint = if (busy) com.music.spotui.ui.theme.AppMuted else AppText,
-                        )
-                    }
+                    androidx.compose.material3.Icon(
+                        androidx.compose.material.icons.Icons.Default.Close,
+                        contentDescription = androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_later),
+                        tint = if (busy) com.music.spotui.ui.theme.AppMuted else AppText,
+                        modifier = androidx.compose.ui.Modifier.size(26.dp),
+                    )
                 }
-                // Hero concentric green download ring
-                androidx.compose.foundation.layout.Column(
-                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-                    modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+            }
+
+            // Concentric green download badge + title + version summary
+            androidx.compose.foundation.layout.Column(
+                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                modifier = androidx.compose.ui.Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            ) {
+                androidx.compose.foundation.layout.Box(
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                    modifier = androidx.compose.ui.Modifier
+                        .size(136.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(accent.copy(alpha = 0.08f)),
                 ) {
                     androidx.compose.foundation.layout.Box(
                         contentAlignment = androidx.compose.ui.Alignment.Center,
                         modifier = androidx.compose.ui.Modifier
-                            .size(124.dp)
-                            .border(1.dp, accent.copy(alpha = 0.16f), androidx.compose.foundation.shape.CircleShape),
+                            .size(108.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(accent.copy(alpha = 0.16f)),
                     ) {
                         androidx.compose.foundation.layout.Box(
                             contentAlignment = androidx.compose.ui.Alignment.Center,
                             modifier = androidx.compose.ui.Modifier
-                                .size(104.dp)
-                                .border(1.dp, accent.copy(alpha = 0.28f), androidx.compose.foundation.shape.CircleShape),
+                                .size(82.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(accent),
                         ) {
-                            androidx.compose.foundation.layout.Box(
-                                contentAlignment = androidx.compose.ui.Alignment.Center,
-                                modifier = androidx.compose.ui.Modifier
-                                    .size(82.dp)
-                                    .clip(androidx.compose.foundation.shape.CircleShape)
-                                    .background(accent.copy(alpha = 0.16f))
-                                    .border(2.dp, accent, androidx.compose.foundation.shape.CircleShape),
-                            ) {
-                                androidx.compose.material3.Icon(
-                                    androidx.compose.material.icons.Icons.Outlined.ArrowCircleDown,
-                                    contentDescription = null,
-                                    tint = AppText,
-                                    modifier = androidx.compose.ui.Modifier.size(40.dp),
-                                )
-                            }
+                            androidx.compose.material3.Icon(
+                                androidx.compose.material.icons.Icons.Outlined.ArrowCircleDown,
+                                contentDescription = null,
+                                tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = androidx.compose.ui.Modifier.size(38.dp),
+                            )
                         }
                     }
+                }
+
+                androidx.compose.material3.Text(
+                    androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_available_title),
+                    color = AppText,
+                    fontFamily = com.music.spotui.ui.theme.AppSans,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    fontSize = 26.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = androidx.compose.ui.Modifier.padding(top = 24.dp),
+                )
+
+                androidx.compose.foundation.layout.Row(
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    modifier = androidx.compose.ui.Modifier.padding(top = 12.dp),
+                ) {
                     androidx.compose.material3.Text(
-                        androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_available_title),
+                        "v$oldVersion",
+                        color = com.music.spotui.ui.theme.AppMuted,
+                        fontFamily = com.music.spotui.ui.theme.AppSans,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        fontSize = 14.sp,
+                    )
+                    androidx.compose.material3.Text(
+                        "→",
+                        color = com.music.spotui.ui.theme.AppMuted,
+                        fontSize = 14.sp,
+                    )
+                    androidx.compose.material3.Text(
+                        "v$newVersion",
+                        color = accent,
+                        fontFamily = com.music.spotui.ui.theme.AppSans,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        fontSize = 14.sp,
+                        modifier = androidx.compose.ui.Modifier
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                            .background(accent.copy(alpha = 0.14f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+
+                androidx.compose.material3.Text(
+                    androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_ready_subtitle, newVersion),
+                    color = com.music.spotui.ui.theme.AppMuted,
+                    fontFamily = com.music.spotui.ui.theme.AppSans,
+                    fontSize = 14.5.sp,
+                    lineHeight = 21.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = androidx.compose.ui.Modifier.padding(top = 10.dp),
+                )
+
+                if (metaLine.isNotBlank()) {
+                    androidx.compose.material3.Text(
+                        metaLine,
+                        color = com.music.spotui.ui.theme.AppMuted.copy(alpha = 0.8f),
+                        fontFamily = com.music.spotui.ui.theme.AppSans,
+                        fontSize = 12.5.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = androidx.compose.ui.Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+
+            // Flat scrollable What's New list
+            androidx.compose.foundation.layout.Column(
+                modifier = androidx.compose.ui.Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(top = 28.dp)
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            ) {
+                if (noteLines.isNotEmpty()) {
+                    androidx.compose.material3.Text(
+                        androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_whats_new_heading),
                         color = AppText,
                         fontFamily = com.music.spotui.ui.theme.AppSans,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        fontSize = 24.sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.padding(top = 18.dp),
+                        fontSize = 18.sp,
+                        modifier = androidx.compose.ui.Modifier.padding(bottom = 14.dp),
                     )
-                    // Current -> Target version pill row
-                    androidx.compose.foundation.layout.Row(
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 12.dp),
-                    ) {
-                        androidx.compose.material3.Text(
-                            "v${currentVersion.removePrefix("v")}",
-                            color = com.music.spotui.ui.theme.AppMuted,
-                            fontFamily = com.music.spotui.ui.theme.AppSans,
-                            fontSize = 14.sp,
-                        )
-                        androidx.compose.material3.Text(
-                            "→",
-                            color = com.music.spotui.ui.theme.AppMuted,
-                            fontSize = 14.sp,
-                        )
-                        androidx.compose.material3.Text(
-                            "v${version.removePrefix("v")}",
-                            color = AppText,
-                            fontFamily = com.music.spotui.ui.theme.AppSans,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                            fontSize = 14.sp,
-                            modifier = Modifier
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                                .background(accent.copy(alpha = 0.18f))
-                                .border(1.dp, accent.copy(alpha = 0.65f), androidx.compose.foundation.shape.RoundedCornerShape(50))
-                                .padding(horizontal = 14.dp, vertical = 5.dp),
-                        )
-                    }
-                    if (metaLine.isNotBlank()) {
-                        androidx.compose.material3.Text(
-                            metaLine,
-                            color = com.music.spotui.ui.theme.AppMuted,
-                            fontFamily = com.music.spotui.ui.theme.AppSans,
-                            fontSize = 12.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            modifier = Modifier.padding(top = 10.dp),
-                        )
-                    }
-                }
-                // What's New bordered card (scrollable cleanly)
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(top = 20.dp),
-                ) {
-                    if (notes.isNotBlank()) {
-                        androidx.compose.foundation.layout.Column(
-                            modifier = Modifier
+                    noteLines.forEach { rawLine ->
+                        val body = rawLine.removePrefix("•").removePrefix("-").trimStart()
+                        val colon = body.indexOf(": ")
+                        androidx.compose.foundation.layout.Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.Top,
+                            modifier = androidx.compose.ui.Modifier
                                 .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-                                .background(tone(0xFF131814))
-                                .border(1.dp, tone(0xFF232C25), androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-                                .padding(18.dp),
+                                .padding(bottom = 12.dp),
                         ) {
-                            androidx.compose.foundation.layout.Row(
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                            ) {
-                                androidx.compose.material3.Icon(
-                                    androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = androidx.compose.ui.Modifier.size(20.dp),
-                                )
-                                androidx.compose.material3.Text(
-                                    androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_whats_new_in, shortVersion),
-                                    color = AppText,
-                                    fontFamily = com.music.spotui.ui.theme.AppSans,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                    fontSize = 17.sp,
-                                )
+                            androidx.compose.material3.Text(
+                                "•",
+                                color = AppText.copy(alpha = 0.85f),
+                                fontFamily = com.music.spotui.ui.theme.AppSans,
+                                fontSize = 14.5.sp,
+                                lineHeight = 21.sp,
+                                modifier = androidx.compose.ui.Modifier.padding(start = 2.dp, end = 12.dp),
+                            )
+                            val formatted = androidx.compose.ui.text.buildAnnotatedString {
+                                if (colon in 2..42) {
+                                    pushStyle(
+                                        androidx.compose.ui.text.SpanStyle(
+                                            color = AppText,
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                        ),
+                                    )
+                                    append(body.substring(0, colon + 1))
+                                    pop()
+                                    append(body.substring(colon + 1))
+                                } else {
+                                    append(body)
+                                }
                             }
                             androidx.compose.material3.Text(
-                                notes,
-                                color = AppText.copy(alpha = 0.86f),
+                                formatted,
+                                color = AppText.copy(alpha = 0.78f),
                                 fontFamily = com.music.spotui.ui.theme.AppSans,
-                                fontSize = 13.5.sp,
-                                lineHeight = 20.sp,
-                                modifier = androidx.compose.ui.Modifier
-                                    .padding(top = 12.dp)
-                                    .fillMaxWidth()
-                                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
-                            )
-                        }
-                    }
-                    if (status != null) {
-                        androidx.compose.material3.Text(
-                            status,
-                            color = AppText.copy(alpha = 0.85f),
-                            fontFamily = com.music.spotui.ui.theme.AppSans,
-                            fontSize = 13.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            modifier = androidx.compose.ui.Modifier.padding(top = 14.dp).fillMaxWidth(),
-                        )
-                    }
-                    if (progress != null) {
-                        val bar = androidx.compose.ui.Modifier
-                            .padding(top = 10.dp)
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                        if (progress < 0f) {
-                            androidx.compose.material3.LinearProgressIndicator(
-                                modifier = bar, color = accent, trackColor = AppText.copy(alpha = 0.14f),
-                            )
-                        } else {
-                            androidx.compose.material3.LinearProgressIndicator(
-                                progress = { progress }, modifier = bar, color = accent,
-                                trackColor = AppText.copy(alpha = 0.14f), drawStopIndicator = {},
+                                fontSize = 14.5.sp,
+                                lineHeight = 21.sp,
+                                modifier = androidx.compose.ui.Modifier.weight(1f),
                             )
                         }
                     }
                 }
-                // Bottom "Later" + "Download & Install" bar
-                androidx.compose.foundation.layout.Row(
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+            }
+
+            if (status != null) {
+                androidx.compose.material3.Text(
+                    status,
+                    color = AppText.copy(alpha = 0.85f),
+                    fontFamily = com.music.spotui.ui.theme.AppSans,
+                    fontSize = 13.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = androidx.compose.ui.Modifier.padding(top = 12.dp).fillMaxWidth(),
+                )
+            }
+            if (progress != null) {
+                val bar = androidx.compose.ui.Modifier
+                    .padding(top = 10.dp)
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                if (progress < 0f) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        modifier = bar, color = accent, trackColor = AppText.copy(alpha = 0.14f),
+                    )
+                } else {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { progress }, modifier = bar, color = accent,
+                        trackColor = AppText.copy(alpha = 0.14f), drawStopIndicator = {},
+                    )
+                }
+            }
+
+            // Stacked full-width green CTA over centered "Later" text button
+            androidx.compose.foundation.layout.Column(
+                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                modifier = androidx.compose.ui.Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp, bottom = 22.dp),
+            ) {
+                androidx.compose.foundation.layout.Box(
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
                     modifier = androidx.compose.ui.Modifier
                         .fillMaxWidth()
-                        .padding(top = 16.dp, bottom = 32.dp),
+                        .height(52.dp)
+                        .pressable(0.97f, onClick = onUpdate)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(if (busy) accent.copy(alpha = 0.55f) else accent),
                 ) {
                     androidx.compose.material3.Text(
-                        androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_later),
-                        color = if (busy) com.music.spotui.ui.theme.AppMuted else AppText,
+                        button,
+                        color = androidx.compose.ui.graphics.Color.Black,
                         fontFamily = com.music.spotui.ui.theme.AppSans,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        modifier = androidx.compose.ui.Modifier
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                            .pressable(0.96f, onClick = onLater)
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        fontSize = 15.5.sp,
                     )
-                    androidx.compose.foundation.layout.Box(
-                        contentAlignment = androidx.compose.ui.Alignment.Center,
-                        modifier = androidx.compose.ui.Modifier
-                            .height(48.dp)
-                            .pressable(0.96f, onClick = onUpdate)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                            .background(accent)
-                            .padding(horizontal = 24.dp),
-                    ) {
-                        androidx.compose.material3.Text(
-                            button,
-                            color = androidx.compose.ui.graphics.Color.Black,
-                            fontFamily = com.music.spotui.ui.theme.AppSans,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                            fontSize = 15.sp,
-                        )
-                    }
                 }
+                androidx.compose.material3.Text(
+                    androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_later),
+                    color = if (busy) com.music.spotui.ui.theme.AppMuted.copy(alpha = 0.45f) else com.music.spotui.ui.theme.AppMuted,
+                    fontFamily = com.music.spotui.ui.theme.AppSans,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    modifier = androidx.compose.ui.Modifier
+                        .padding(top = 8.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .pressable(0.95f, onClick = onLater)
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                )
             }
         }
     }

@@ -67,6 +67,7 @@ internal object SettingsSearch {
         SettingsEntry(R.string.settings_item_app_language_title, 0, "4"),
         SettingsEntry(R.string.settings_tab_about, 0, "5"),
         SettingsEntry(R.string.settings_section_app, 0, "5"),
+        SettingsEntry(R.string.settings_star_repo_title, R.string.settings_star_repo_detail, "5"),
         SettingsEntry(R.string.accounts_title, 0, "6"),
         SettingsEntry(R.string.account_page_title, R.string.account_page_detail, "6"),
         SettingsEntry(R.string.creator_biography_section_title, R.string.about_detail, "5"),

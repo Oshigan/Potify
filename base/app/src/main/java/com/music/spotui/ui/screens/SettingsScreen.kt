@@ -933,6 +933,20 @@ fun SettingsScreen(navController: NavController) {
                     onChecked = { com.music.spotui.data.preferences.AutoUpdateCheckPref.set(ctx, it) },
                 )
                 SettingsCardDivider()
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_star_repo_title),
+                    detail = stringResource(R.string.settings_star_repo_detail),
+                    onClick = {
+                        val repoUrl = app.myspoti.engine.BuildConfig.PROJECT_URL.ifBlank { "https://github.com/amorish/Potify" }
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(repoUrl))
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                )
+                SettingsCardDivider()
                 // The hidden Web Player stuck or crashed: rebuild it without leaving the app.
                 SettingsNavRow(
                     title = stringResource(R.string.restart_player_title),

@@ -25,12 +25,13 @@ object UpdateChecker {
         val publishedAt: String = "",
     )
 
-    /** Launch / resume check: not more often than this (releases can come several a day). */
-    const val INTERVAL_MS = 3_600_000L
+    /** Launch / resume check throttle once this process already checked GitHub. */
+    const val INTERVAL_MS = 5 * 60_000L
     /** While the app stays open, the check runs again this often. */
     const val PERIODIC_MS = 6 * 3_600_000L
     /** After a failed automatic check (offline, rate limit), wait this long before trying again. */
-    private const val RETRY_MS = 10 * 60_000L
+    private const val RETRY_MS = 5 * 60_000L
+    @Volatile private var checkedThisProcess = false
     private val http by lazy { OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).addInterceptor(com.music.spotui.data.DataSaver.interceptor).build() }
 
     /** Answer of [refresh]: the check always asks GitHub, whatever was cached. */
@@ -61,8 +62,16 @@ object UpdateChecker {
         if (repo.isBlank()) return@withContext null
         val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (prefs.getString("source", null) == repo && (now - prefs.getLong("checked_at", 0L) < INTERVAL_MS || now - prefs.getLong("tried_at", 0L) < RETRY_MS)) return@withContext pending(prefs, manual)
-        store(prefs, fetch(repo, force = false), now)
+        val firstLaunchCheck = !checkedThisProcess
+        if (!firstLaunchCheck &&
+            prefs.getString("source", null) == repo &&
+            (now - prefs.getLong("checked_at", 0L) < INTERVAL_MS || now - prefs.getLong("tried_at", 0L) < RETRY_MS)
+        ) {
+            return@withContext pending(prefs, manual)
+        }
+        val fetched = fetch(repo, force = firstLaunchCheck)
+        if (fetched is Fetch.Ok) checkedThisProcess = true
+        store(prefs, fetched, now)
         pending(prefs, manual)
     }
 
@@ -201,11 +210,16 @@ object UpdateChecker {
     fun cleanNotes(body: String): String = body
         .substringBefore("**Full Changelog**").substringBefore("## What's Changed")
         .lines().map { it.trimEnd() }
-        .filter { it.isNotBlank() }
-        .joinToString("\n") { line ->
-            line.replace("**", "").replace(Regex("\\[([^]]+)]\\([^)]+\\)"), "$1")
+        .map { line ->
+            line.replace(Regex("!\\[[^]]*]\\([^)]+\\)"), "")
+                .replace("**", "")
+                .replace("`", "")
+                .replace(Regex("\\[([^]]+)]\\([^)]+\\)"), "$1")
                 .replace(Regex("^(\\s*)[-*] "), "$1• ")
+                .trimEnd()
         }
+        .filter { it.isNotBlank() }
+        .joinToString("\n")
         .trim()
 
     /** This build is a beta ("2.0.0-beta.1"). */
