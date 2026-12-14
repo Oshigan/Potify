@@ -312,8 +312,9 @@ class Api constructor(
             MediaKind.PLAYLIST -> HomeItem.Playlist(
                 name = c.title,
                 imageUrl = image,
-                subtitle = c.subtitle?.let { context.getString(R.string.assisted_curation_search_playlist) + " • $it" }
-                    ?: context.getString(R.string.assisted_curation_search_playlist),
+                subtitle = c.description?.takeIf { it.isNotBlank() }
+                    ?: c.subtitle?.takeUnless { it.isBlank() || it.equals("Spotify", ignoreCase = true) }
+                    ?: "",
                 id = id,
                 owner = c.subtitle.orEmpty(),
                 description = c.description.orEmpty(),
@@ -513,7 +514,7 @@ class Api constructor(
     suspend fun searchTracks(query: String): Flow<Response<List<SongsModel>>> = flow {
         emit(Response.Loading())
         if (query.isBlank()) { emit(Response.Success(emptyList())); return@flow }
-        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         runCatching { api.search.tracks(query, limit = 30).items.map(::songOf) }.fold(
             onSuccess = { emit(Response.Success(it)) },
             onFailure = { Log.e("Api", "searchTracks failed", it); emit(Response.Error(it.message ?: "error")) },
@@ -551,7 +552,7 @@ class Api constructor(
     /** A podcast's episodes, newest first, as playable songs (url = "episode:<id>"). */
     suspend fun getShowEpisodes(showId: String): Flow<Response<List<SongsModel>>> = flow {
         emit(Response.Loading())
-        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         val uri = "spotify:show:$showId"
         val episodes = runCatching {
             val out = ArrayList<SongsModel>()
@@ -580,7 +581,7 @@ class Api constructor(
      */
     suspend fun getShowPage(showId: String): Flow<Response<ShowPage>> = flow {
         emit(Response.Loading())
-        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         val rawId = showId.substringAfterLast(':')
         val uri = if (showId.startsWith("spotify:")) showId else "spotify:show:$rawId"
         val bookUri = "spotify:audiobook:$rawId"
@@ -831,7 +832,7 @@ class Api constructor(
     suspend fun getCategoryPlaylists(genre: String): Flow<Response<List<LibraryEntry>>> = flow {
         emit(Response.Loading())
         if (genre.isBlank()) { emit(Response.Success(emptyList())); return@flow }
-        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         val pageUri = categoryPageUri(genre)
         val entries = runCatching {
             if (pageUri != null) {
@@ -859,7 +860,7 @@ class Api constructor(
             emit(Response.Success(CategoryBrowsePage(uri = null, title = "", shelves = emptyList(), fallbackEntries = emptyList())))
             return@flow
         }
-        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         val pageUri = categoryPageUri(genre)
         val result = runCatching {
             if (pageUri != null) {
@@ -910,7 +911,7 @@ class Api constructor(
     suspend fun getArtistOverview(artistName: String, knownArtistId: String = ""): Flow<Response<ArtistOverviewModel>> = flow {
         emit(Response.Loading())
         if (artistName.isBlank() && knownArtistId.isBlank()) { emit(Response.Success(ArtistOverviewModel(name = artistName))); return@flow }
-        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         val uri = when {
             // An artist of another provider: its Spotify page when Spotify has the same name, else its own.
             knownArtistId.contains(':') ->
@@ -1170,7 +1171,7 @@ class Api constructor(
             SongPlayer.registerContext(saved.tracks.map { it.url }, uri)
             emit(Response.Success(saved))
         }
-        if (!ready()) { if (saved == null) emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { if (saved == null) emit(Response.Error(notSignedIn())); return@flow }
         val (album, tracks) = runCatching {
             coroutineScope {
                 val a = async { catalog.album(uri) }
@@ -1230,7 +1231,7 @@ class Api constructor(
      */
     suspend fun getPlaylistPage(playlistId: String, force: Boolean = false): Flow<Response<ContextPageModel>> = flow {
         emit(Response.Loading())
-        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         val uri = "spotify:playlist:$playlistId"
         val fresh = if (force) null else PlaylistFresh.get(uri)
         // The first songs are asked for together with the playlist's details, not after them.
@@ -1412,7 +1413,7 @@ class Api constructor(
     /** The signed-in account (name, avatar, plan). Spotify does not give the e-mail to the Web Player. */
     suspend fun getAccount(): Flow<Response<com.music.spotui.data.entity.AccountModel>> = flow {
         emit(Response.Loading())
-        if (!ready()) { emit(Response.Error(notSignedIn())); return@flow }
+        if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
         runCatching { api.users.me() }.fold(
             onSuccess = { u ->
                 emit(Response.Success(com.music.spotui.data.entity.AccountModel(

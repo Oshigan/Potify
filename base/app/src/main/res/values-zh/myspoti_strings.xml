@@ -188,7 +188,7 @@
     <string name="include_taste">加入你的口味档案</string>
     <string name="playback_speed">播放速度</string>
     <string name="recommended_songs">推荐歌曲</string>
-    <string name="jam_title">Jam</string>
+    <string name="jam_title">Room</string>
     <string name="jam_leave">离开 Jam</string>
     <string name="jam_members">%1$d 人正在收听</string>
     <string name="jam_start">开启 Jam</string>

@@ -21,8 +21,11 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -195,14 +198,24 @@ fun PlayerScreen(navController: NavController) {
     // Known cover (warmed by the mini player): the colour is there from the first frame.
     var coverColor by remember { mutableStateOf(Palette.cachedSecond(songCoverUri) ?: AppBackground) }
     var tintColor by remember { mutableStateOf(Palette.cachedFirst(songCoverUri)) }
+    var paletteSettledOnce by remember { mutableStateOf(false) }
     LaunchedEffect(songCoverUri) {
         if (songCoverUri.isBlank()) {
             coverColor = AppBackground
             tintColor = null
+            paletteSettledOnce = true
             return@LaunchedEffect
         }
-        Palette.cachedSecond(songCoverUri)?.let { coverColor = it }
-        Palette.cachedFirst(songCoverUri)?.let { tintColor = it }
+        val hitFirst = Palette.cachedFirst(songCoverUri)
+        val hitSecond = Palette.cachedSecond(songCoverUri)
+        hitSecond?.let { coverColor = it }
+        hitFirst?.let { tintColor = it }
+        if (hitFirst != null && hitSecond != null) {
+            paletteSettledOnce = true
+            return@LaunchedEffect
+        }
+        if (paletteSettledOnce) kotlinx.coroutines.delay(240L)
+        paletteSettledOnce = true
         val (first, second) = Palette.warm(context, songCoverUri)
         tintColor = first
         second?.let { coverColor = it }
@@ -304,9 +317,19 @@ fun PlayerScreen(navController: NavController) {
     val apiReady by app.myspoti.host.android.MyspotiRuntime.api.ready.collectAsStateWithLifecycle()
     val canvasAllowed = energy.policy.allowCanvas && !com.music.spotui.data.DataSaver.active &&
             !(com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context))
+    var canvasSettledOnce by remember { mutableStateOf(false) }
     LaunchedEffect(displayedTrackId, canvasAllowed, audioBuffering, apiReady) {
+        if (!canvasAllowed || displayedTrackId.isBlank()) {
+            playerViewModel.loadCanvas("", allowFetch = false)
+            return@LaunchedEffect
+        }
+        val known = com.music.spotui.di.Graph.api.knownCanvas(displayedTrackId)
+        if (known == null && !audioBuffering && canvasSettledOnce) {
+            kotlinx.coroutines.delay(280L)
+        }
+        canvasSettledOnce = true
         playerViewModel.loadCanvas(
-            if (canvasAllowed) displayedTrackId else "",
+            displayedTrackId,
             allowFetch = !audioBuffering,
         )
     }
@@ -358,9 +381,14 @@ fun PlayerScreen(navController: NavController) {
         SongPlayer.refreshLikedIfStale()
         onDispose { mv.detachPlayerScreen() }
     }
+    var mvSettledOnce by remember { mutableStateOf(false) }
     LaunchedEffect(actualTrackId, songTitle, audioBuffering) {
         // Settings, "Music videos" off: no lookup, no button, no clip.
-        if (!audioBuffering && com.music.spotui.data.preferences.MusicVideoPref.on) mv.prepare(actualTrackId, songTitle, songSinger, SongPlayer.getDuration())
+        if (!audioBuffering && com.music.spotui.data.preferences.MusicVideoPref.on && actualTrackId.isNotBlank()) {
+            if (!mv.hasCached(actualTrackId) && mvSettledOnce) kotlinx.coroutines.delay(300L)
+            mvSettledOnce = true
+            mv.prepare(actualTrackId, songTitle, songSinger, SongPlayer.getDuration())
+        }
     }
     val remote = SongPlayer.activeDevice.value != null
     val readyVideo = mv.state.value as? com.music.spotui.video.MusicVideoController.State.Ready
@@ -589,7 +617,15 @@ fun PlayerScreen(navController: NavController) {
                     val coverMode = com.music.spotui.data.preferences.CoverAnimationPref.mode
                     val songAlbum = playerViewModel.currentSongAlbum.value
                     val wifiBlocked = com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context)
-                    var appleVideoUrl by remember(songId, songTitle, songSinger, songAlbum, coverMode) { mutableStateOf<String?>(null) }
+                    var appleVideoUrl by remember(songId, songTitle, songSinger, songAlbum, coverMode) {
+                        mutableStateOf(
+                            if (page == 1 && coverMode == com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED &&
+                                songTitle.isNotBlank() && songSinger.isNotBlank()
+                            ) com.music.spotui.data.api.AppleAnimatedArtwork.cached(songTitle, songSinger, songAlbum)?.second
+                            else null,
+                        )
+                    }
+                    var appleSettledOnce by remember { mutableStateOf(false) }
                     LaunchedEffect(coverMode, songId, songTitle, songSinger, songAlbum, energy.policy.lowPower, canvasOn, adPlaying, wifiBlocked) {
                         if (page != 1 || coverMode != com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED ||
                             adPlaying || canvasOn || energy.policy.lowPower || wifiBlocked ||
@@ -598,6 +634,14 @@ fun PlayerScreen(navController: NavController) {
                             appleVideoUrl = null
                             return@LaunchedEffect
                         }
+                        val cachedHit = com.music.spotui.data.api.AppleAnimatedArtwork.cached(songTitle, songSinger, songAlbum)
+                        if (cachedHit != null) {
+                            appleSettledOnce = true
+                            appleVideoUrl = cachedHit.second
+                            return@LaunchedEffect
+                        }
+                        if (appleSettledOnce) kotlinx.coroutines.delay(280L)
+                        appleSettledOnce = true
                         appleVideoUrl = com.music.spotui.data.api.AppleAnimatedArtwork.resolve(songTitle, songSinger, songAlbum)
                     }
                     var animatedCoverShown by remember(appleVideoUrl) {
@@ -896,13 +940,34 @@ fun PlayerScreen(navController: NavController) {
         // Immersive: one compact strip at the bottom of the full-bleed artwork, the official
         // app's collapsed layout. It swallows taps, so only the artwork leaves the mode.
         if (immersive) {
+            var immersiveSavedIn by remember { mutableStateOf<SongsModel?>(null) }
+            immersiveSavedIn?.let { s ->
+                com.music.spotui.ui.components.SavedInSheet(song = s, context = context, onDismiss = { immersiveSavedIn = null })
+            }
+            val currentLiked = com.music.spotui.radio.RadioPlayer.likedOr(isLiked.value)
             ImmersiveStrip(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 coverUri = songCoverUri,
                 title = songTitle,
                 artists = songSinger,
-                liked = com.music.spotui.radio.RadioPlayer.likedOr(isLiked.value),
-                onLike = { playerViewModel.updateLikeState(!com.music.spotui.radio.RadioPlayer.likedOr(isLiked.value)) },
+                liked = currentLiked,
+                onLike = {
+                    val wasLiked = currentLiked
+                    playerViewModel.updateLikeState(!wasLiked)
+                    if (!radioActive) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(if (wasLiked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                onLongLike = if (!radioActive && SongPlayer.canLike) {
+                    {
+                        com.music.spotui.di.Haptics.confirm()
+                        immersiveSavedIn = nowPlayingSong(playerViewModel)
+                    }
+                } else null,
                 fraction = {
                     frame.value // redraw each frame
                     val d = mv.duration()
@@ -939,6 +1004,7 @@ private fun ImmersiveStrip(
     artists: String,
     liked: Boolean,
     onLike: () -> Unit,
+    onLongLike: (() -> Unit)? = null,
     fraction: () -> Float,
 ) {
     Column(
@@ -981,7 +1047,7 @@ private fun ImmersiveStrip(
                     modifier = Modifier.titleMarquee(iterations = 1),
                 )
             }
-            LikeButton(liked = liked, size = 26.dp, onClick = onLike)
+            LikeButton(liked = liked, size = 26.dp, onLongClick = onLongLike, onClick = onLike)
         }
         Spacer(modifier = Modifier.height(10.dp))
         // Read in the draw phase, so the line follows playback without recomposing.
@@ -1197,45 +1263,78 @@ fun ExplicitBadge(modifier: Modifier = Modifier) {
  * Liked = green disc with a check; not liked = outlined plus (official app). [touch]: the square
  * that answers the finger, the glyph centred in it at [size] (a 28 dp target was hard to hit).
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun LikeButton(liked: Boolean, size: androidx.compose.ui.unit.Dp = 28.dp, touch: androidx.compose.ui.unit.Dp = size, onClick: () -> Unit) {
-    // Pop on change (tap or sync), as the official heart/check: shrink, then spring back.
-    // Nothing runs on first display, so long lists do not animate while scrolling.
-    val scale = remember { androidx.compose.animation.core.Animatable(1f) }
-    val firstShown = remember { booleanArrayOf(true) }
-    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
-    LaunchedEffect(liked) {
-        if (firstShown[0]) { firstShown[0] = false; return@LaunchedEffect }
-        if (reduce) return@LaunchedEffect
-        scale.snapTo(0.6f)
-        scale.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 600f))
-    }
+fun LikeButton(
+    liked: Boolean,
+    size: androidx.compose.ui.unit.Dp = 28.dp,
+    touch: androidx.compose.ui.unit.Dp = size,
+    trackKey: Any? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val pop = com.music.spotui.ui.components.rememberTogglePop(active = liked, itemKey = trackKey)
+    val progress by animateFloatAsState(
+        targetValue = if (liked) 1f else 0f,
+        animationSpec = if (pop.reduceMotion) androidx.compose.animation.core.snap()
+        else if (liked) spring(dampingRatio = 0.78f, stiffness = 620f)
+        else tween(150),
+        label = "likeProgress",
+    )
     val mod = Modifier
         .size(maxOf(size, touch))
-        .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-        .clickable(
+        .graphicsLayer { scaleX = pop.scale; scaleY = pop.scale }
+        .combinedClickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
-        ) { onClick() }
+            onLongClick = onLongClick,
+            onClick = onClick,
+        )
         .wrapContentSize()
         .size(size)
-    // The disc fills and the glyphs cross-fade, instead of one swapping for the other.
-    val disc by androidx.compose.animation.animateColorAsState(
-        if (liked) com.music.spotui.ui.theme.AppAccent else Color.Transparent,
-        if (reduce) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(180),
-        label = "likeDisc",
-    )
-    Box(contentAlignment = Alignment.Center, modifier = mod.background(disc, CircleShape)) {
-        androidx.compose.animation.Crossfade(
-            liked,
-            animationSpec = if (reduce) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(180),
-            label = "likeGlyph",
-        ) { on ->
-            if (on) {
-                // The official check is bolder, with round ends.
-                Icon(PlayerIcons.check, contentDescription = stringResource(R.string.remove_from_liked), tint = Color.Black, modifier = Modifier.size(size * 0.7f))
-            } else {
-                Icon(painterResource(id = R.drawable.ic_add), contentDescription = stringResource(R.string.aligned_curation_context_menu_item_add_to_liked_songs), tint = Color.White, modifier = Modifier.size(size))
+    val accent = com.music.spotui.ui.theme.AppAccent
+    Box(contentAlignment = Alignment.Center, modifier = mod) {
+        if (pop.burst > 0f && pop.burst < 1f) {
+            Canvas(Modifier.size(size * 1.55f)) {
+                val r = (size.toPx() * 0.48f) * (0.92f + 0.56f * pop.burst)
+                val a = (1f - pop.burst) * 0.46f
+                val sw = (2.dp.toPx() * (1f - 0.7f * pop.burst)).coerceAtLeast(0.5f)
+                drawCircle(color = accent.copy(alpha = a), radius = r, style = Stroke(width = sw))
+            }
+        }
+        val plusAlpha = (1f - progress * 2.4f).coerceIn(0f, 1f)
+        if (plusAlpha > 0.01f) {
+            val plusScale = 1f - 0.30f * progress
+            Icon(
+                painterResource(id = R.drawable.ic_add),
+                contentDescription = if (!liked) stringResource(R.string.aligned_curation_context_menu_item_add_to_liked_songs) else null,
+                tint = Color.White,
+                modifier = Modifier
+                    .size(size)
+                    .graphicsLayer { scaleX = plusScale; scaleY = plusScale; alpha = plusAlpha },
+            )
+        }
+        if (progress > 0.01f) {
+            val discScale = 0.36f + 0.64f * progress
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .graphicsLayer { scaleX = discScale; scaleY = discScale; alpha = progress.coerceIn(0f, 1f) }
+                    .background(accent, CircleShape),
+            ) {
+                val checkAlpha = ((progress - 0.14f) / 0.42f).coerceIn(0f, 1f)
+                if (checkAlpha > 0.01f) {
+                    val checkScale = 0.55f + 0.45f * progress
+                    Icon(
+                        PlayerIcons.check,
+                        contentDescription = if (liked) stringResource(R.string.remove_from_liked) else null,
+                        tint = Color.Black,
+                        modifier = Modifier
+                            .size(size * 0.7f)
+                            .graphicsLayer { scaleX = checkScale; scaleY = checkScale; alpha = checkAlpha },
+                    )
+                }
             }
         }
     }
@@ -1347,7 +1446,7 @@ fun PlayerInfo(
         // No like for a file of the device (not in the Spotify library; an extension's stream or a
         // download is), and none during an ad break: the + would save the song from before the break.
         if (!adPlaying && SongPlayer.canLike) {
-            if (likeSong != null) AddButton(song = likeSong, liked = liked, touch = com.music.spotui.ui.components.MinTouch, onLike = onLikeClick)
+            if (likeSong != null) AddButton(song = likeSong, liked = liked, touch = com.music.spotui.ui.components.MinTouch, unlikeOnTap = true, onLike = onLikeClick)
             else LikeButton(liked = liked, touch = com.music.spotui.ui.components.MinTouch, onClick = onLikeClick)
         }
     }
@@ -1815,14 +1914,28 @@ fun nowPlayingSong(playerViewModel: PlayerViewModel): SongsModel {
 }
 
 /**
- * The + of a track, as in the official app: a first tap saves it in Liked Songs; once
- * saved (green check), a tap opens "Saved in" to add it to playlists or remove it.
+ * The + of a track: on the player ([unlikeOnTap] = true), a tap toggles Liked Songs directly
+ * (unticking/unliking when already liked) while a long-press opens "Saved in" to add/edit playlists;
+ * elsewhere, a saved check opens "Saved in" on tap or long-press.
  */
 @Composable
-fun AddButton(song: () -> SongsModel, liked: Boolean, size: androidx.compose.ui.unit.Dp = 28.dp, touch: androidx.compose.ui.unit.Dp = size, onLike: () -> Unit) {
+fun AddButton(
+    song: () -> SongsModel,
+    liked: Boolean,
+    size: androidx.compose.ui.unit.Dp = 28.dp,
+    touch: androidx.compose.ui.unit.Dp = size,
+    unlikeOnTap: Boolean = false,
+    onLike: () -> Unit,
+) {
     // A Live Radio station: the same button saves it as a radio favorite (no Spotify "Saved in" sheet).
     if (com.music.spotui.radio.RadioPlayer.isActive()) {
-        LikeButton(liked = com.music.spotui.radio.RadioPlayer.likedOr(liked), size = size, touch = touch) { onLike() }
+        val current = song()
+        LikeButton(
+            liked = com.music.spotui.radio.RadioPlayer.likedOr(liked),
+            size = size,
+            touch = touch,
+            trackKey = current.spotifyTrackId.ifBlank { current.url },
+        ) { onLike() }
         return
     }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -1860,8 +1973,27 @@ fun AddButton(song: () -> SongsModel, liked: Boolean, size: androidx.compose.ui.
         )
         return
     }
-    LikeButton(liked = saved, size = size, touch = touch) {
-        if (saved) savedIn = song() else {
+    LikeButton(
+        liked = if (unlikeOnTap) liked else saved,
+        size = size,
+        touch = touch,
+        trackKey = current.spotifyTrackId.ifBlank { current.url },
+        onLongClick = {
+            com.music.spotui.di.Haptics.confirm()
+            savedIn = song()
+        },
+    ) {
+        if (unlikeOnTap) {
+            val wasLiked = liked
+            onLike()
+            android.widget.Toast.makeText(
+                context,
+                context.getString(if (wasLiked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        } else if (saved) {
+            savedIn = song()
+        } else {
             onLike()
             android.widget.Toast.makeText(context, context.getString(R.string.snackbar_added_to_liked_songs), android.widget.Toast.LENGTH_SHORT).show()
         }

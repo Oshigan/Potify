@@ -6,21 +6,29 @@ import com.music.spotui.ui.theme.AppText
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -43,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,13 +60,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,109 +78,106 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.myspoti.engine.R
+import com.bumptech.glide.Glide
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.ui.components.pressable
 import com.music.spotui.ui.theme.AppAccent
 import com.music.spotui.ui.theme.AppMuted
 import com.music.spotui.ui.theme.AppSans
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.foundation.border
-import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 
+private val WelcomeBg = Color(0xFF080A08)
+
 /**
- * First screen of an app with no account in place: what Myspoti is, then the music account to use
- * ([AccountChoiceScreen]; on a TV, Spotify's own login page, shown by the engine), once [onLogin] is tapped. The logo, the name, what the app adds and
- * the button rise into place one after the other, over a soft green light that drifts.
+ * First screen of an app with no account in place: shows Potify over a dynamic angled album
+ * wall, a concentric Jitter-style ripple emblem around [R.drawable.glass_logo], rotating value
+ * highlights, and smooth spring entrance into onboarding ([onLogin]).
  */
 @Composable
 fun WelcomeScreen(onLogin: () -> Unit) {
-    // One entrance per part, a beat apart: logo, name, features, button.
-    val parts = remember { List(4) { Animatable(0f) } }
-    LaunchedEffect(Unit) {
-        parts.forEachIndexed { i, a -> launch { delay(150L + i * 180L); a.animateTo(1f, tween(650, easing = FastOutSlowInEasing)) } }
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val logoAnim = remember { Animatable(if (reduce) 1f else 0f) }
+    val copyAnim = remember { Animatable(if (reduce) 1f else 0f) }
+    val ctaAnim = remember { Animatable(if (reduce) 1f else 0f) }
+
+    LaunchedEffect(reduce) {
+        if (reduce) {
+            logoAnim.snapTo(1f)
+            copyAnim.snapTo(1f)
+            ctaAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        launch {
+            delay(40L)
+            logoAnim.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow))
+        }
+        launch {
+            delay(130L)
+            copyAnim.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+        }
+        launch {
+            delay(200L)
+            ctaAnim.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
+        }
     }
-    fun Modifier.rise(i: Int) = graphicsLayer {
-        val v = parts[i].value
-        alpha = v
-        translationY = (1f - v) * 24.dp.toPx()
-    }
-    Box(Modifier.fillMaxSize().background(Color(0xFF090C09))) {
+
+    Box(Modifier.fillMaxSize().background(WelcomeBg)) {
         WelcomeMosaicBackdrop(Modifier.fillMaxSize())
-        Glow(Modifier.fillMaxSize(), alpha = 0.36f)
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 24.dp)) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(bottom = 128.dp),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(144.dp)
-                        .graphicsLayer {
-                            val v = parts[0].value
-                            alpha = v
-                            val s = 0.85f + 0.15f * v
-                            scaleX = s; scaleY = s
-                        },
-                ) {
-                    Canvas(Modifier.matchParentSize()) {
-                        val c = Offset(size.width / 2f, size.height / 2f)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                listOf(AppAccent.copy(alpha = 0.30f), Color.Transparent),
-                                center = c,
-                                radius = size.minDimension * 0.56f,
-                            ),
-                            radius = size.minDimension * 0.56f,
-                            center = c,
-                        )
-                        for (ring in 1..4) {
-                            drawCircle(
-                                color = AppAccent.copy(alpha = 0.12f - ring * 0.02f),
-                                radius = size.minDimension * (0.28f + ring * 0.055f),
-                                center = c,
-                                style = Stroke(width = 1.dp.toPx()),
-                            )
-                        }
-                    }
-                    Image(
-                        painter = painterResource(R.drawable.ic_potify_widget_logo),
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(AppAccent),
-                        modifier = Modifier.size(104.dp),
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    stringResource(R.string.brand_name),
-                    color = AppText,
-                    fontFamily = AppSans,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 38.sp,
-                    modifier = Modifier.rise(1),
+                WelcomeRippleEmblem(
+                    entrance = logoAnim.value,
+                    reduceMotion = reduce,
+                    modifier = Modifier.size(168.dp),
                 )
-                Spacer(Modifier.height(24.dp))
-                Box(Modifier.rise(2)) { Features() }
+                Spacer(Modifier.height(6.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.graphicsLayer {
+                        val v = copyAnim.value
+                        alpha = v
+                        translationY = (1f - v) * 14.dp.toPx()
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.brand_name),
+                        color = AppText,
+                        fontFamily = AppSans,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 38.sp,
+                        letterSpacing = (-0.8).sp,
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Features()
+                }
             }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).rise(3),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        val v = ctaAnim.value
+                        alpha = v
+                        translationY = (1f - v) * 18.dp.toPx()
+                    },
             ) {
-                // A TV remote: the button takes the focus at once and shows it (a white ring); a
-                // focus with no look left nothing on screen to say what OK would do.
-                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val ctx = LocalContext.current
                 val tv = remember { com.music.spotui.ui.tv.Tv.isTv(ctx) }
-                // The account is chosen before any sign-in: Spotify's is no longer the first thing asked.
                 val choosesAccount = Onboarding.welcomeChoosesAccount(tv)
                 val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                 var focused by remember { mutableStateOf(false) }
@@ -182,10 +193,14 @@ fun WelcomeScreen(onLogin: () -> Unit) {
                         .then(if (focused) Modifier.border(3.dp, Color.White, RoundedCornerShape(50)) else Modifier)
                         .background(AppAccent),
                 ) {
-                    Text(stringResource(if (choosesAccount) R.string.welcome_start else R.string.welcome_login), color = Color.Black, fontFamily = AppSans,
-                        fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text(
+                        stringResource(if (choosesAccount) R.string.welcome_start else R.string.welcome_login),
+                        color = Color.Black,
+                        fontFamily = AppSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                    )
                 }
-                // Or the whole setup of another device of the user's, by its QR code (same Wi-Fi).
                 var passing by remember { mutableStateOf(false) }
                 var passFocused by remember { mutableStateOf(false) }
                 Row(
@@ -217,163 +232,373 @@ fun WelcomeScreen(onLogin: () -> Unit) {
                     )
                 }
                 if (passing) com.music.spotui.pass.PassReceiveDialog(onDismiss = { passing = false })
-                // Spotify's sign-in is the account choice's to explain when it is not the next page.
-                if (!choosesAccount) Text(
-                    stringResource(R.string.welcome_privacy),
-                    color = AppMuted, fontFamily = AppSans, fontSize = 13.sp, lineHeight = 18.sp,
-                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp),
-                )
+                if (!choosesAccount) {
+                    Text(
+                        stringResource(R.string.welcome_privacy),
+                        color = AppMuted,
+                        fontFamily = AppSans,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 14.dp),
+                    )
+                }
             }
         }
     }
 }
+
+/**
+ * Expanding concentric ripples inspired by Jitter's ripple template, paired with a soft static
+ * spotlight behind [R.drawable.glass_logo] (no drifting gradient background).
+ */
+@Composable
+private fun WelcomeRippleEmblem(
+    entrance: Float,
+    reduceMotion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val phase = if (reduceMotion) {
+        0.35f
+    } else {
+        rememberInfiniteTransition(label = "welcomeRipple").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(3_200, easing = LinearEasing), RepeatMode.Restart),
+            label = "ripplePhase",
+        ).value
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.graphicsLayer {
+            alpha = entrance
+            val scale = 0.90f + 0.10f * entrance
+            scaleX = scale
+            scaleY = scale
+        },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val baseRadius = size.minDimension * 0.22f
+            val maxRadius = size.minDimension * 0.49f
+
+            // Subtle stationary backdrop contrast behind the glass mark (not an animated gradient).
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(AppAccent.copy(alpha = 0.14f), Color.Transparent),
+                    center = center,
+                    radius = size.minDimension * 0.44f,
+                ),
+                radius = size.minDimension * 0.44f,
+                center = center,
+            )
+
+            val waves = 3
+            for (i in 0 until waves) {
+                val p = (phase + i.toFloat() / waves) % 1f
+                // Exponential ease-out curve for crisp fluid outward propagation.
+                val eased = 1f - (1f - p).pow(3f)
+                val radius = baseRadius + (maxRadius - baseRadius) * eased
+                val waveAlpha = (sin(p * PI).toFloat().coerceAtLeast(0f) * (1f - p * 0.65f))
+                if (waveAlpha > 0.01f) {
+                    // Soft inner ripple sheen + tapered crisp circular crest.
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.72f to Color.Transparent,
+                            0.94f to AppAccent.copy(alpha = 0.09f * waveAlpha),
+                            1f to Color.Transparent,
+                            center = center,
+                            radius = radius,
+                        ),
+                        radius = radius,
+                        center = center,
+                    )
+                    drawCircle(
+                        color = AppAccent.copy(alpha = 0.34f * waveAlpha),
+                        radius = radius,
+                        center = center,
+                        style = Stroke(width = (1.9f - 1.2f * eased).coerceAtLeast(0.6f).dp.toPx()),
+                    )
+                }
+            }
+        }
+        Image(
+            painter = painterResource(R.drawable.glass_logo),
+            contentDescription = stringResource(R.string.brand_name),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(96.dp),
+        )
+    }
+}
+
+private const val WELCOME_COVERS_PREF = "welcome_covers_cache"
+private const val WELCOME_COVERS_KEY = "urls"
 
 @Volatile private var cachedWelcomeCovers: List<String> = emptyList()
 
 @Composable
 private fun rememberTopMusicAlbumCovers(): List<String> {
-    val covers by produceState(initialValue = cachedWelcomeCovers) {
-        val loaded = withContext(Dispatchers.IO) {
-            if (cachedWelcomeCovers.size >= 16) return@withContext cachedWelcomeCovers
-            val fromNetwork = fetchItunesTopAlbumCovers().ifEmpty { fetchDeezerTopAlbumCovers() }
-            val fromCache = runCatching {
+    val context = LocalContext.current.applicationContext
+    val covers by produceState(
+        initialValue = cachedWelcomeCovers.ifEmpty {
+            runCatching {
+                context.getSharedPreferences(WELCOME_COVERS_PREF, android.content.Context.MODE_PRIVATE)
+                    .getString(WELCOME_COVERS_KEY, null)
+                    ?.split('\n')
+                    ?.map(::shrinkCoverUrl)
+                    ?.filter { it.isNotBlank() }
+                    .orEmpty()
+                    .also { if (it.isNotEmpty()) cachedWelcomeCovers = it }
+            }.getOrDefault(emptyList())
+        }
+    ) {
+        // 1. Seed immediately from disk prefs and local home cache (0 network wait).
+        val localSeed = withContext(Dispatchers.IO) {
+            if (cachedWelcomeCovers.isNotEmpty()) return@withContext cachedWelcomeCovers
+            val prefsUrls = context.getSharedPreferences(WELCOME_COVERS_PREF, android.content.Context.MODE_PRIVATE)
+                .getString(WELCOME_COVERS_KEY, null)
+                ?.split('\n')
+                ?.map { shrinkCoverUrl(it) }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            val homeUrls = if (prefsUrls.size >= 24) emptyList() else runCatching {
                 com.music.spotui.data.api.ScreenCache.home.read()?.sections
                     ?.flatMap { it.items }
-                    ?.mapNotNull { it.imageUrl.takeIf { url -> url.isNotBlank() } }
+                    ?.mapNotNull { it.imageUrl.takeIf { url -> url.isNotBlank() }?.let(::shrinkCoverUrl) }
                     .orEmpty()
             }.getOrDefault(emptyList())
-            (fromNetwork + fromCache).distinct().take(24).also {
+            (prefsUrls + homeUrls).distinct().take(24).also {
                 if (it.isNotEmpty()) cachedWelcomeCovers = it
             }
         }
-        if (loaded.isNotEmpty()) value = loaded
+        if (localSeed.isNotEmpty()) {
+            value = localSeed
+            localSeed.forEach { url ->
+                runCatching { Glide.with(context).load(url).preload() }
+            }
+        }
+        if (localSeed.size >= 24) return@produceState
+
+        // 2. Fetch compact JPEG thumbnails from both charts so each of the 4 columns stays unique even on first install.
+        withContext(Dispatchers.IO) {
+            var current = localSeed
+            suspend fun mergeAndEmit(fresh: List<String>) {
+                if (fresh.isEmpty()) return
+                val merged = (current + fresh).distinct().take(24)
+                if (merged == current) return
+                current = merged
+                cachedWelcomeCovers = merged
+                withContext(Dispatchers.Main) {
+                    value = merged
+                    merged.forEach { url ->
+                        runCatching { Glide.with(context).load(url).preload() }
+                    }
+                }
+                context.getSharedPreferences(WELCOME_COVERS_PREF, android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(WELCOME_COVERS_KEY, merged.joinToString("\n"))
+                    .apply()
+            }
+            val ch = kotlinx.coroutines.channels.Channel<List<String>>(2)
+            coroutineScope {
+                launch { ch.send(fetchDeezerTopAlbumCovers()) }
+                launch { ch.send(fetchItunesTopAlbumCovers()) }
+                repeat(2) { mergeAndEmit(ch.receive()) }
+            }
+        }
     }
     return covers
 }
 
+private fun shrinkCoverUrl(url: String): String =
+    url.trim().replace(Regex("/\\d+x\\d+bb[^/]*$"), "/100x100bb.jpg")
+
 private fun httpGetWelcomeJson(url: String): String? = runCatching {
-    val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-        connectTimeout = 4_000
-        readTimeout = 4_000
-        setRequestProperty("Accept", "application/json")
-    }
-    try {
-        if (conn.responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else null
-    } finally {
-        conn.disconnect()
+    val req = okhttp3.Request.Builder()
+        .url(url)
+        .header("Accept", "application/json")
+        .header("User-Agent", "Mozilla/5.0")
+        .build()
+    com.music.spotui.data.api.AppHttp.client(timeoutMs = 5_000L).newCall(req).execute().use { r ->
+        if (r.isSuccessful) r.body.string() else null
     }
 }.getOrNull()
 
 private fun fetchItunesTopAlbumCovers(): List<String> {
-    val body = httpGetWelcomeJson("https://itunes.apple.com/us/rss/topalbums/limit=25/json") ?: return emptyList()
+    val body = httpGetWelcomeJson("https://itunes.apple.com/us/rss/topalbums/limit=24/json") ?: return emptyList()
     return runCatching {
         val entries = org.json.JSONObject(body).optJSONObject("feed")?.optJSONArray("entry") ?: return emptyList()
         buildList {
             for (i in 0 until entries.length()) {
                 val imgs = entries.optJSONObject(i)?.optJSONArray("im:image") ?: continue
-                val url = imgs.optJSONObject(imgs.length() - 1)?.optString("label").orEmpty()
-                if (url.isNotBlank()) add(url.replace("170x170bb", "300x300bb"))
+                val url = imgs.optJSONObject(0)?.optString("label")
+                    ?.ifBlank { imgs.optJSONObject(imgs.length() - 1)?.optString("label").orEmpty() }
+                    .orEmpty()
+                if (url.isNotBlank()) add(shrinkCoverUrl(url))
             }
-        }
+        }.distinct()
     }.getOrDefault(emptyList())
 }
 
 private fun fetchDeezerTopAlbumCovers(): List<String> {
-    val body = httpGetWelcomeJson("https://api.deezer.com/chart/0/albums?limit=25") ?: return emptyList()
+    val body = httpGetWelcomeJson("https://api.deezer.com/chart/0/albums?limit=24") ?: return emptyList()
     return runCatching {
         val data = org.json.JSONObject(body).optJSONArray("data") ?: return emptyList()
         buildList {
             for (i in 0 until data.length()) {
                 val item = data.optJSONObject(i) ?: continue
-                val url = item.optString("cover_medium").ifBlank { item.optString("cover_big") }
+                val url = item.optString("cover_medium").ifBlank { item.optString("cover_small") }
                 if (url.isNotBlank()) add(url)
             }
-        }
+        }.distinct()
     }.getOrDefault(emptyList())
 }
 
-/** Faint top-half tile grid showing top music album artwork behind the Welcome glow. */
+@Composable
+private fun rememberWelcomeActive(): Boolean {
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    var active by remember(lifecycle) {
+        mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+            active = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    return active
+}
+
+/**
+ * Tilted seamlessly looping album columns: each column renders 4 identical cycles so continuous
+ * upward/downward drift loops end-to-start smoothly with zero empty top/bottom gaps.
+ */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 private fun WelcomeMosaicBackdrop(modifier: Modifier = Modifier) {
     val covers = rememberTopMusicAlbumCovers()
-    val tints = remember {
-        listOf(
-            Color(0xFF1A2920), Color(0xFF1C232A), Color(0xFF21241B), Color(0xFF182423),
-            Color(0xFF221E26), Color(0xFF182B1E), Color(0xFF1D2227), Color(0xFF24231C),
-        )
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val active = rememberWelcomeActive()
+    val drift = if (reduce || !active) {
+        0f
+    } else {
+        rememberInfiniteTransition(label = "welcomeMosaicDrift").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(18_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "mosaicDrift",
+        ).value
     }
-    BoxWithConstraints(modifier) {
+    val wallAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (covers.isEmpty()) 0.40f else 1f,
+        animationSpec = tween(400, easing = FastOutSlowInEasing),
+        label = "wallAlpha",
+    )
+
+    BoxWithConstraints(modifier.alpha(wallAlpha)) {
         val cols = 4
         val gap = 10.dp
         val tile = (maxWidth - gap * (cols + 1)) / cols
-        val rows = ((maxHeight * 0.56f) / (tile + gap)).toInt().coerceAtLeast(3)
-        Column(
-            verticalArrangement = Arrangement.spacedBy(gap),
+        val rowsPerCycle = 4
+        val wallShape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = gap)
-                .graphicsLayer { translationY = gap.toPx() - tile.toPx() * 0.25f },
+                .height(maxHeight * 0.56f)
+                .clip(wallShape)
+                .background(Color(0xFF0E130F)),
         ) {
-            for (r in 0 until rows) {
-                val fade = (1f - (r.toFloat() / rows)).coerceIn(0.18f, 1f)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(gap),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    for (c in 0 until cols) {
-                        val idx = r * cols + c
-                        val coverUrl = if (covers.isNotEmpty()) covers[idx % covers.size] else null
-                        Box(
-                            modifier = Modifier
-                                .size(tile)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(tints[idx % tints.size].copy(alpha = 0.65f * fade)),
-                        ) {
-                            if (coverUrl != null) {
-                                GlideImage(
-                                    model = coverUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .alpha(0.56f * fade),
-                                )
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .background(Color(0xFF0A1D12).copy(alpha = 0.26f)),
-                                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationZ = -8f
+                        scaleX = 1.24f
+                        scaleY = 1.24f
+                    }
+                    .padding(horizontal = gap),
+            ) {
+                for (c in 0 until cols) {
+                    val scrollsUp = (c % 2 == 0)
+                    // Disjoint album slice per column so all 4 columns display different albums.
+                    val colCovers = remember(covers, c) {
+                        covers.filterIndexed { index, _ -> index % cols == c }
+                    }
+                    val colRows = colCovers.size.coerceAtLeast(rowsPerCycle)
+                    val stagger = (c * 0.23f)
+                    val colDrift = (drift + stagger) % 1f
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                        modifier = Modifier
+                            .weight(1f)
+                            .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                            .graphicsLayer {
+                                val stepPx = (tile + gap).toPx()
+                                val cyclePx = stepPx * colRows
+                                // Keep >= 1 cycle above y=0 and >= 2 cycles below y=0 so end-to-start loop never exposes an empty tile.
+                                translationY = if (scrollsUp) -cyclePx - colDrift * cyclePx else -2f * cyclePx + colDrift * cyclePx
+                            },
+                    ) {
+                        // Repeat 4 identical cycles with unbounded height so tiles never clamp or disappear at screen edges.
+                        for (r in 0 until colRows * 4) {
+                            val cycleRow = r % colRows
+                            val coverUrl = if (colCovers.isNotEmpty()) {
+                                colCovers[cycleRow % colCovers.size]
+                            } else null
+                            Box(
+                                modifier = Modifier
+                                    .size(tile)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF141815))
+                                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp)),
+                            ) {
+                                if (coverUrl != null) {
+                                    GlideImage(
+                                        model = coverUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        requestBuilderTransform = {
+                                            it.override(240, 240).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .alpha(0.86f),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0xFF090C09).copy(alpha = 0.28f),
-                        0.48f to Color(0xFF090C09).copy(alpha = 0.86f),
-                        0.70f to Color(0xFF090C09),
-                        1f to Color(0xFF090C09),
+            // Subtle inner dark vignette that preserves the crisp rounded bottom corners of the mosaic panel.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to WelcomeBg.copy(alpha = 0.14f),
+                            0.55f to WelcomeBg.copy(alpha = 0.34f),
+                            0.84f to WelcomeBg.copy(alpha = 0.62f),
+                            1f to WelcomeBg.copy(alpha = 0.80f),
+                        ),
                     ),
-                ),
-        )
+            )
+        }
     }
 }
 
-/** Multi-orb flowing green aurora gradient in the background (Gemini-style drift & pulse). */
+/** Soft flowing green aurora glow used on Setup screens. */
 @Composable
 internal fun Glow(modifier: Modifier = Modifier, alpha: Float = 0.30f) {
-    // "Remove animations": the light stays where it starts.
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val active = rememberWelcomeActive()
     val phase1: Float
     val phase2: Float
     val pulse: Float
-    if (reduce) {
+    if (reduce || !active) {
         phase1 = 0f
         phase2 = 0f
         pulse = 0f
@@ -434,7 +659,6 @@ internal fun Glow(modifier: Modifier = Modifier, alpha: Float = 0.30f) {
 @Composable
 private fun Features() {
     val features = listOf(
-        // What the app is now: a player for the sources the user picks, not an ad blocker; music videos are gone.
         stringResource(R.string.welcome_rotate_sources),
         stringResource(R.string.welcome_rotate_lyrics),
         stringResource(R.string.welcome_rotate_mix),
@@ -443,23 +667,56 @@ private fun Features() {
     var index by remember { mutableIntStateOf(0) }
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     LaunchedEffect(Unit) {
-        delay(1_200)
-        while (true) { delay(2_400); index = (index + 1) % features.size }
+        delay(1_500)
+        while (true) { delay(2_900); index = (index + 1) % features.size }
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(stringResource(R.string.welcome_lead), color = AppText.copy(alpha = 0.7f), fontFamily = AppSans,
-            fontSize = 17.sp, textAlign = TextAlign.Center)
-        AnimatedContent(
-            targetState = index,
-            transitionSpec = {
-                if (reduce) EnterTransition.None togetherWith ExitTransition.None
-                else (slideInVertically(tween(400, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(400))) togetherWith
-                    (slideOutVertically(tween(400, easing = FastOutSlowInEasing)) { -it / 2 } + fadeOut(tween(250)))
-            },
-            label = "feature",
-        ) { i ->
-            Text(features[i], color = AppText, fontFamily = AppSans, fontWeight = FontWeight.Bold, fontSize = 19.sp,
-                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+        Text(
+            stringResource(R.string.welcome_lead),
+            color = AppText.copy(alpha = 0.72f),
+            fontFamily = AppSans,
+            fontSize = 17.sp,
+            textAlign = TextAlign.Center,
+        )
+        val easeOut = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+        val shiftPx = with(LocalDensity.current) { 10.dp.roundToPx() }
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .padding(top = 4.dp),
+        ) {
+            AnimatedContent(
+                targetState = index,
+                contentAlignment = Alignment.TopCenter,
+                transitionSpec = {
+                    if (reduce) {
+                        (EnterTransition.None togetherWith ExitTransition.None)
+                            .using(SizeTransform(clip = false))
+                    } else {
+                        val enter = fadeIn(tween(340, delayMillis = 100, easing = easeOut)) +
+                            slideInVertically(tween(380, delayMillis = 100, easing = easeOut)) { shiftPx } +
+                            scaleIn(initialScale = 0.98f, animationSpec = tween(360, delayMillis = 100, easing = easeOut))
+                        val exit = fadeOut(tween(180, easing = FastOutLinearInEasing)) +
+                            slideOutVertically(tween(200, easing = FastOutLinearInEasing)) { -shiftPx }
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
+                    }
+                },
+                label = "feature",
+            ) { i ->
+                Text(
+                    features[i],
+                    color = AppText,
+                    fontFamily = AppSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    lineHeight = 24.sp,
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

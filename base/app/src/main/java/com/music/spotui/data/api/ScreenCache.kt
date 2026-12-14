@@ -11,9 +11,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+
+@Serializable
+data class CachedBrowseCategory(
+    val uri: String,
+    val title: String,
+    val color: String? = null,
+    val image: String = "",
+)
 
 /**
  * The last home feed, library and Liked Songs (and a few playlist and album pages), kept on disk: after a restart the screens
@@ -34,6 +43,7 @@ object ScreenCache {
     fun homeFacet(facet: String) = Entry("home_facet_${facet.replace(Regex("[^a-zA-Z0-9_-]"), "_")}", HomeFeedModel.serializer())
     val libraryRoot = Entry("library_root", ListSerializer(LibraryEntry.serializer()))
     val liked = Entry("liked", ListSerializer(SongsModel.serializer()))
+    val browseCategories = Entry("browse_categories", ListSerializer(CachedBrowseCategory.serializer()))
 
     /**
      * When Liked Songs were last read in full from Spotify (not just their newest page): the list

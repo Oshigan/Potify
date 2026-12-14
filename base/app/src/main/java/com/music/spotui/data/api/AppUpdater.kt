@@ -8,6 +8,7 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import app.myspoti.engine.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,23 +58,52 @@ object AppUpdater {
         )
     }
 
-    /** Downloads [release]'s APK, then starts the install. Updates [state] as it goes. */
+    /** Downloads [release]'s APK, verifies package/signature match, then installs. Updates [state] as it goes. */
     suspend fun update(context: Context, release: UpdateChecker.Release) {
         val app = context.applicationContext
         if (!canInstall(app)) { _state.value = State.NeedsPermission; return }
         _state.value = State.Downloading(-1f)
         val apk = File(File(app.cacheDir, "updates"), "myspoti-${release.version}.apk")
+        var mismatch = false
         val result = runCatching {
             download(release, apk)
+            if (!verifyApkSignature(app, apk)) {
+                mismatch = true
+                throw SecurityException(app.getString(R.string.sys_update_conflict))
+            }
             install(app, apk)
         }
         // The installer session holds its own copy once committed; a failed download left a partial one.
         runCatching { apk.delete() }
         result.exceptionOrNull()?.let {
             android.util.Log.w("AppUpdater", "update failed", it)
-            _state.value = State.Failed(it.message ?: it.javaClass.simpleName)
+            _state.value = State.Failed(it.message ?: it.javaClass.simpleName, onlyByHand = mismatch)
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkSignature(context: Context, apk: File): Boolean = runCatching {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            android.content.pm.PackageManager.GET_SIGNATURES
+        }
+        val archived = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
+        if (archived.packageName != context.packageName) return false
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes).joinToString("") { "%02x".format(it) }
+        if (Build.VERSION.SDK_INT >= 28) {
+            val archSigs = archived.signingInfo?.apkContentsSigners?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+            val instSigs = installed.signingInfo?.signingCertificateHistory?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+            archSigs.isNotEmpty() && archSigs.any { it in instSigs }
+        } else {
+            val archSigs = archived.signatures?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+            val instSigs = installed.signatures?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+            archSigs.isNotEmpty() && archSigs.any { it in instSigs }
+        }
+    }.getOrDefault(false)
 
     fun reset() { _state.value = State.Idle }
 
@@ -157,7 +187,7 @@ object AppUpdater {
                 PackageInstaller.STATUS_SUCCESS -> _state.value = State.Idle
                 PackageInstaller.STATUS_FAILURE_ABORTED -> _state.value = State.Idle
                 PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                    _state.value = State.Failed(context.getString(app.myspoti.engine.R.string.sys_update_conflict), onlyByHand = true)
+                    _state.value = State.Failed(context.getString(R.string.sys_update_conflict), onlyByHand = true)
                 else -> _state.value = State.Failed(
                     intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "install status $status",
                 )

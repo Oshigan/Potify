@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -107,6 +109,73 @@ import kotlinx.coroutines.withContext
 // The pieces the extension screens share: the install prompt (the trust model: what it asks, the
 // clashes, the third-party notice and the one tick that the user installs at their own risk), the
 // store row's icon, pill, action icons and button.
+
+/** Shared state for inline non-English description translation across extension rows and detail screens. */
+internal data class TranslationUiState(
+    val eligible: Boolean,
+    val text: String,
+    val translatedActive: Boolean,
+    val loading: Boolean,
+    val toggle: () -> Unit,
+)
+
+@Composable
+internal fun rememberDescriptionTranslation(raw: String): TranslationUiState {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val eligible = remember(raw) { raw.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(raw) }
+    var translated by remember(raw) { mutableStateOf<String?>(null) }
+    var shown by remember(raw) { mutableStateOf(false) }
+    var loading by remember(raw) { mutableStateOf(false) }
+    return TranslationUiState(
+        eligible = eligible,
+        text = if (shown && !translated.isNullOrBlank()) translated!! else raw,
+        translatedActive = shown,
+        loading = loading,
+        toggle = {
+            if (!loading) {
+                if (translated != null) {
+                    shown = !shown
+                } else {
+                    loading = true
+                    scope.launch {
+                        val res = com.music.spotui.data.api.LyricTranslate.translateDescription(raw)
+                        loading = false
+                        if (res != null) {
+                            translated = res.text
+                            shown = true
+                        } else {
+                            Toast.makeText(
+                                ctx,
+                                ctx.getString(R.string.couldnt_load, ctx.getString(R.string.extension_translate)),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+internal fun TranslateDescriptionIcon(state: TranslationUiState, iconSize: Dp = 18.dp, modifier: Modifier = Modifier) {
+    if (!state.eligible) return
+    if (state.loading) {
+        CircularProgressIndicator(modifier.padding(4.dp).size(iconSize - 2.dp), color = AppAccent, strokeWidth = 1.8.dp)
+    } else {
+        Icon(
+            Icons.Rounded.Translate,
+            contentDescription = stringResource(if (state.translatedActive) R.string.extension_show_original else R.string.extension_translate),
+            tint = if (state.translatedActive) AppAccent else AppMuted,
+            modifier = modifier
+                .clip(RoundedCornerShape(4.dp))
+                .clickable(onClick = state.toggle)
+                .padding(3.dp)
+                .size(iconSize),
+        )
+    }
+}
 
 /** The colour of a critical action: the user reads it before ticking that they accept the risk. */
 internal val Warning = Color(0xFFFFA42B)
@@ -337,25 +406,25 @@ internal fun PromptHeader(text: Int) =
 @Composable
 internal fun ActionTile(a: Ask, size: Dp = 36.dp) {
     val c = if (a.critical) Warning else AppAccent
-    Box(Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(c.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-        Icon(actionIcon(a.action), contentDescription = stringResource(askLabel(a)), tint = c, modifier = Modifier.size(size * 0.58f))
+    Box(Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(AppAccent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+        Icon(actionIcon(a.action), contentDescription = stringResource(askLabel(a)), tint = if (a.critical) AppAccent else c, modifier = Modifier.size(size * 0.56f))
     }
 }
 
-/** One action: icon, label, the author's reason (≤ 80 characters), hosts, "Critical", and "new in this version" when [new]. */
+/** One action: green-tinted icon, bold label, amber Critical pill if critical, clean subtitle & hosts. */
 @Composable
 internal fun ActionRow(a: Ask, new: Boolean = false) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-        ActionTile(a)
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+    Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+        ActionTile(a, size = 36.dp)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(askLabel(a)), color = if (a.critical) Warning else AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                Text(stringResource(askLabel(a)), color = AppText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (a.critical) { androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)); ExtPill(stringResource(R.string.action_critical), Color.Black, Warning) }
+                if (a.critical) { androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp)); ExtPill(stringResource(R.string.action_critical), Color.Black, Warning) }
                 if (new) { androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)); ExtPill(stringResource(R.string.extensions_prompt_new), AppAccent, AppAccent.copy(alpha = 0.15f)) }
             }
-            Text(a.why.ifBlank { stringResource(R.string.action_no_why) }, color = AppMuted, fontSize = 12.sp)
-            if (a.hosts.isNotEmpty() && a.hosts != listOf("*")) Text(a.hosts.joinToString(), color = AppMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text(a.why.ifBlank { stringResource(R.string.action_no_why) }, color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
+            if (a.hosts.isNotEmpty() && a.hosts != listOf("*")) Text(a.hosts.joinToString(), color = AppMuted.copy(alpha = 0.78f), fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -509,10 +578,26 @@ internal fun Page(
     navController: NavController,
     title: String? = null,
     onSearch: (() -> Unit)? = null,
+    headerGradient: Boolean = false,
+    showTopTitle: Boolean = true,
     top: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill)) {
+    val bgBrush = if (headerGradient) {
+        androidx.compose.ui.graphics.Brush.verticalGradient(
+            0f to Color(0xFF0E3A20),
+            0.34f to com.music.spotui.ui.theme.PageFill,
+            1f to com.music.spotui.ui.theme.PageFill,
+        )
+    } else null
+    Column(
+        Modifier
+            .fillMaxSize()
+            .then(
+                if (bgBrush != null) Modifier.background(bgBrush)
+                else Modifier.background(com.music.spotui.ui.theme.PageFill),
+            ),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -526,15 +611,17 @@ internal fun Page(
             ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
             }
-            Text(
-                text = title ?: stringResource(titleRes!!),
-                color = AppText,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
-            )
+            if (showTopTitle) {
+                Text(
+                    text = title ?: stringResource(titleRes!!),
+                    color = AppText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
+                )
+            }
             if (onSearch != null) {
                 IconButton(
                     onClick = onSearch,

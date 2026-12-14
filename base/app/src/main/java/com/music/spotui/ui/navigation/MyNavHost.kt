@@ -124,6 +124,13 @@ fun MyNavHost(
             com.music.spotui.ui.screens.RecapScreen(navHostController)
         }
 
+        page("${Routes.StatsDetail.route}/{mode}", arguments = listOf(navArgument("mode") { defaultValue = "artists" })) { entry ->
+            com.music.spotui.ui.screens.StatsDetailScreen(
+                navController = navHostController,
+                mode = entry.arguments?.getString("mode").orEmpty(),
+            )
+        }
+
         page(Routes.Friends.route) {
             com.music.spotui.ui.screens.FriendActivityScreen(navHostController)
         }

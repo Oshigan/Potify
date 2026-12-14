@@ -55,6 +55,7 @@ import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -246,9 +247,14 @@ class Media3DrmPlayer(
     private suspend fun loadNow(media: PlayableMedia, positionMs: Long, playWhenReady: Boolean, licence: LicenceChannel) {
         this.licence = licence
         val item = items.getOrPut(uriOf(media)) { CdnItem(media, http, log) }
-        // For a cold item, let the data source own the startup request. Starting a competing
-        // prefetch here can leave the loader stuck on a redundant request for the same bytes.
-        ensureCertificate(licence)
+        val coldStartup = !preloads.containsKey(media.fileId) && positionMs == 0L && item.prefixAt(0L) == null
+        // Overlap CDN startup range fetch and licence-url lookup with application-certificate fetch so
+        // cold starts and un-preloaded skips do not stack four HTTP round trips serially.
+        if (coldStartup) item.ensurePrefetch(scope)
+        coroutineScope {
+            if (coldStartup) launch { runCatching { licence.warm() } }
+            ensureCertificate(licence)
+        }
         withContext(appDispatcher) { holdDrm() }
         withContext(appDispatcher) {
             val preloaded = preloads.containsKey(media.fileId)
@@ -278,10 +284,10 @@ class Media3DrmPlayer(
         this.licence = licence
         scope.launch {
             val item = items.getOrPut(uriOf(media)) { CdnItem(media, http, log) }
-            val job = async { item.prefetch() }
-            item.prefetchJob = job
+            val job = item.ensurePrefetch(scope)
             runCatching { job.await() }.onFailure { log("preload ${media.trackUri}: CDN failed: ${it.message}") }
             ensureCertificate(licence)
+            runCatching { licence.warm() }
             withContext(appDispatcher) { holdDrm() }
             val pssh = item.peekInit()?.let(::widevinePssh) ?: media.widevinePssh
             if (pssh == null) return@launch log("preload ${media.trackUri}: no pssh, licence at load")

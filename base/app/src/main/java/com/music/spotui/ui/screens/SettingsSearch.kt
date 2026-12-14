@@ -28,6 +28,7 @@ internal object SettingsSearch {
         SettingsEntry(R.string.settings_liked_sync_title, R.string.settings_liked_sync_detail, "7"),
         SettingsEntry(R.string.settings_local_files_shown, R.string.settings_local_files_shown_detail, "7"),
         SettingsEntry(R.string.hidden_songs_title, R.string.hidden_songs_detail, "7"),
+        SettingsEntry(R.string.settings_music_transfer_title, R.string.settings_music_transfer_detail, "7"),
         SettingsEntry(R.string.settings_section_library, 0, "7"),
         SettingsEntry(R.string.energy_saver_title, R.string.energy_saver_summary, "0"),
         SettingsEntry(R.string.data_saver_title, R.string.data_saver_summary, "0"),

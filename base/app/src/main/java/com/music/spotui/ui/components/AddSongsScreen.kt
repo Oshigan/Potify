@@ -31,7 +31,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -52,6 +51,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -133,7 +133,7 @@ fun AddSongsScreen(page: ContextPageModel, onClose: (added: Boolean) -> Unit) {
                 modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(44.dp)
                     .clip(RoundedCornerShape(8.dp)).background(tone(0xFF2A2A2A)).padding(horizontal = 12.dp),
             ) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = AppMuted, modifier = Modifier.size(22.dp))
+                Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, tint = AppMuted, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) Text(stringResource(R.string.add_songs_search_hint), color = AppMuted, fontSize = 15.sp)
@@ -204,8 +204,17 @@ private fun AddSongRow(song: SongsModel, added: Boolean, onPlay: () -> Unit, onA
             }
         }
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !added, onClick = onAdd)) {
-            if (added) Icon(Icons.Default.CheckCircle, contentDescription = stringResource(R.string.add_songs_added), tint = Green, modifier = Modifier.size(26.dp))
-            else Icon(Icons.Outlined.AddCircleOutline, contentDescription = stringResource(R.string.recommended_songs_add), tint = AppText, modifier = Modifier.size(26.dp))
+            AnimatedAddCheckIcon(
+                added = added,
+                addedIcon = Icons.Default.CheckCircle,
+                unaddedIcon = Icons.Outlined.AddCircleOutline,
+                addedContentDescription = stringResource(R.string.add_songs_added),
+                unaddedContentDescription = stringResource(R.string.recommended_songs_add),
+                addedTint = Green,
+                unaddedTint = AppText,
+                size = 26.dp,
+                itemKey = song.spotifyTrackId.ifBlank { song.url },
+            )
         }
     }
 }

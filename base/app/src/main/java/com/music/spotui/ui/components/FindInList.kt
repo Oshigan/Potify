@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +29,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -127,7 +127,7 @@ fun FindInListField(query: String, onQuery: (String) -> Unit, hint: String, modi
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0x33FFFFFF)).padding(horizontal = 12.dp),
     ) {
-        Icon(Icons.Default.Search, contentDescription = null, tint = AppText, modifier = Modifier.size(18.dp))
+        Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, tint = AppText, modifier = Modifier.size(18.dp))
         BasicTextField(
             value = query,
             onValueChange = onQuery,

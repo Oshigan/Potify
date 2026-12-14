@@ -11,6 +11,17 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.runtime.remember
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -143,19 +154,44 @@ class MainActivity : AppCompatActivity() {
                             signedIn, accountChosen, com.music.spotui.data.preferences.AccountProviderPref.id,
                             setupNeeded, connecting, choosingAccount, tv,
                         )
-                        when {
-                            entry == com.music.spotui.ui.screens.Entry.SETUP -> com.music.spotui.ui.screens.SetupScreen(
-                                onDone = { setupNeeded = false },
-                            )
-                            entry == com.music.spotui.ui.screens.Entry.APP -> if (tv) com.music.spotui.ui.tv.TvApp() else App()
-                            entry == com.music.spotui.ui.screens.Entry.CONNECTING -> ConnectingScreen()
-                            entry == com.music.spotui.ui.screens.Entry.ACCOUNT -> com.music.spotui.ui.screens.AccountChoiceScreen(
-                                onBack = { choosingAccount = false },
-                                onDone = { accountDone() },
-                            )
-                            else -> WelcomeScreen(onLogin = {
-                                if (com.music.spotui.ui.screens.Onboarding.welcomeChoosesAccount(tv)) choosingAccount = true else showLogin()
-                            })
+                        val reduceMotion = com.music.spotui.ui.look.rememberReduceMotion()
+                        fun entryOrder(e: com.music.spotui.ui.screens.Entry) = when (e) {
+                            com.music.spotui.ui.screens.Entry.WELCOME -> 0
+                            com.music.spotui.ui.screens.Entry.ACCOUNT -> 1
+                            com.music.spotui.ui.screens.Entry.CONNECTING -> 2
+                            com.music.spotui.ui.screens.Entry.SETUP -> 3
+                            com.music.spotui.ui.screens.Entry.APP -> 4
+                        }
+                        AnimatedContent(
+                            targetState = entry,
+                            transitionSpec = {
+                                if (reduceMotion || targetState == com.music.spotui.ui.screens.Entry.APP && initialState == com.music.spotui.ui.screens.Entry.WELCOME) {
+                                    fadeIn(tween(260)) togetherWith fadeOut(tween(200))
+                                } else {
+                                    val forward = entryOrder(targetState) >= entryOrder(initialState)
+                                    val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                                    (slideInHorizontally(tween(380, easing = ease)) { if (forward) it / 4 else -it / 4 } +
+                                        fadeIn(tween(320, easing = ease))) togetherWith
+                                        (slideOutHorizontally(tween(300, easing = ease)) { if (forward) -it / 5 else it / 5 } +
+                                            fadeOut(tween(220)))
+                                }
+                            },
+                            label = "onboardingEntry",
+                        ) { stage ->
+                            when (stage) {
+                                com.music.spotui.ui.screens.Entry.SETUP -> com.music.spotui.ui.screens.SetupScreen(
+                                    onDone = { setupNeeded = false },
+                                )
+                                com.music.spotui.ui.screens.Entry.APP -> if (tv) com.music.spotui.ui.tv.TvApp() else App()
+                                com.music.spotui.ui.screens.Entry.CONNECTING -> ConnectingScreen()
+                                com.music.spotui.ui.screens.Entry.ACCOUNT -> com.music.spotui.ui.screens.AccountChoiceScreen(
+                                    onBack = { choosingAccount = false },
+                                    onDone = { accountDone() },
+                                )
+                                com.music.spotui.ui.screens.Entry.WELCOME -> WelcomeScreen(onLogin = {
+                                    if (com.music.spotui.ui.screens.Onboarding.welcomeChoosesAccount(tv)) choosingAccount = true else showLogin()
+                                })
+                            }
                         }
                         // The sign-in page opening (the app's own screen, never a white page) or not coming (an
                         // error with Try again, never a page that stays blank): over whatever is under it.
@@ -699,7 +735,7 @@ class MainActivity : AppCompatActivity() {
 
     /** `https://open.spotify.com/intl-fr/album/{id}?si=…` -> `spotify:album:{id}`. */
     private fun spotifyUri(link: String): String? {
-        val m = Regex("(?:open|www|play)\\.spotify\\.com/(?:intl-[a-z-]+/)?(track|album|playlist|artist|show|episode|audiobook)/([A-Za-z0-9]{22})").find(link) ?: return null
+        val m = Regex("(?:(?:open|www|play)\\.)?spotify\\.com/(?:intl-[a-z-]+/)?(track|album|playlist|artist|show|episode|audiobook)/([A-Za-z0-9]{22})").find(link) ?: return null
         return "spotify:${m.groupValues[1]}:${m.groupValues[2]}"
     }
 }

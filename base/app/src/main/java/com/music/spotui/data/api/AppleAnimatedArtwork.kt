@@ -6,8 +6,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.text.Normalizer
 import java.util.Base64
@@ -71,9 +69,22 @@ object AppleAnimatedArtwork {
     @Volatile private var cachedJwtExpMs: Long = 0L
     private val tokenLock = Any()
 
+    private fun cacheKey(title: String, artist: String, album: String): String {
+        val primaryArtist = artist.substringBefore(",").trim()
+        return "${LyricsApi.matchKey(primaryArtist)}|${LyricsApi.matchKey(album)}|${LyricsApi.matchKey(title)}"
+    }
+
+    /** Non-null Pair(true, urlOrNull) if freshly cached; null if uncached and network lookup is needed. */
+    fun cached(title: String, artist: String, album: String): Pair<Boolean, String?>? {
+        val key = cacheKey(title, artist, album)
+        val entry = cache[key] ?: return null
+        val ttl = if (entry.url != null) HIT_TTL_MS else MISS_TTL_MS
+        return if (System.currentTimeMillis() - entry.atMs < ttl) true to entry.url else null
+    }
+
     suspend fun resolve(title: String, artist: String, album: String): String? = withContext(Dispatchers.IO) {
         val primaryArtist = artist.substringBefore(",").trim()
-        val key = "${LyricsApi.matchKey(primaryArtist)}|${LyricsApi.matchKey(album)}|${LyricsApi.matchKey(title)}"
+        val key = cacheKey(title, artist, album)
         if (key == "||" || (primaryArtist.isBlank() && title.isBlank())) return@withContext null
 
         val now = System.currentTimeMillis()
@@ -420,20 +431,14 @@ object AppleAnimatedArtwork {
         headers: Map<String, String> = emptyMap(),
     ): Pair<Int, String?> = runCatching {
         DataSaver.check()
-        val conn = (URL(spec).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            setRequestProperty("User-Agent", UA)
-            setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) return@runCatching code to null
-            code to conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
+        val req = okhttp3.Request.Builder()
+            .url(spec)
+            .header("User-Agent", UA)
+            .header("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        AppHttp.client(timeoutMs = timeoutMs.toLong()).newCall(req).execute().use { r ->
+            if (!r.isSuccessful) r.code to null else r.code to r.body.string()
         }
     }.getOrDefault(0 to null)
 }

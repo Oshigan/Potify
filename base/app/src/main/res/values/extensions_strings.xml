@@ -81,6 +81,17 @@
     <string name="extensions_move_down">Move down</string>
     <string name="extension_off">Off</string>
     <string name="extension_changelog">What\'s new</string>
+    <string name="extension_about">About</string>
+    <string name="extension_details_links">Details &amp; Links</string>
+    <string name="extension_visit_link">Visit %1$s →</string>
+    <string name="extension_visit_homepage">Visit homepage →</string>
+    <string name="extension_report_full">Report extension</string>
+    <string name="extension_not_working">This extension isn\'t working right now</string>
+    <string name="extension_unavailable_package">Extension package is unavailable</string>
+    <string name="extension_translate">Translate description</string>
+    <string name="extension_show_original">Show original</string>
+    <string name="extension_translated_note">Translated</string>
+    <string name="extension_author_short">by %1$s · %2$s</string>
     <string name="extension_update_from">Update available: %1$s → %2$s</string>
     <string name="extension_not_listed">This extension is not in your repositories (or they are still loading).</string>
     <string name="extension_details">Details</string>

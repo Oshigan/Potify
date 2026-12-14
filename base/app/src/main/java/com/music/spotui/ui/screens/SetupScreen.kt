@@ -160,13 +160,17 @@ fun SetupScreen(onDone: () -> Unit) {
                     current = index,
                 )
             }
-            // One step slides away to the left as the next comes in from the right.
+            // Smooth directional slide between setup steps (forward right-to-left, back left-to-right).
             AnimatedContent(
                 targetState = index,
                 transitionSpec = {
                     if (reduce) EnterTransition.None togetherWith ExitTransition.None
-                    else (slideInHorizontally(tween(420, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(420))) togetherWith
-                        (slideOutHorizontally(tween(420, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(250)))
+                    else {
+                        val forward = targetState >= initialState
+                        val ease = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                        (slideInHorizontally(tween(360, easing = ease)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(320))) togetherWith
+                            (slideOutHorizontally(tween(300, easing = ease)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(220)))
+                    }
                 },
                 label = "setupStep",
                 modifier = Modifier.weight(1f),
@@ -247,18 +251,6 @@ private fun AccountStep(onNext: () -> Unit, beforeSignIn: Boolean = false, modif
                 .padding(vertical = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(30.dp).clip(CircleShape).background(accent),
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_potify_widget_logo),
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(Color.Black),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
                 Text(
                     com.music.spotui.ui.components.accountProviderLabel(spotifyId),
                     color = AppText,
@@ -326,22 +318,33 @@ private fun StepHeader(showBack: Boolean, onBack: () -> Unit, count: Int, curren
 /** Segmented step pills matching onboarding progress bars: current and prior steps are bright green. */
 @Composable
 private fun StepDots(count: Int, current: Int, modifier: Modifier = Modifier) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        val reduce = com.music.spotui.ui.look.rememberReduceMotion()
         for (i in 0 until count) {
-            val reduce = com.music.spotui.ui.look.rememberReduceMotion()
-            val c by animateColorAsState(if (i <= current) AppAccent else tone(0xFF2B2F2B), if (reduce) snap() else tween(350), label = "dotColor")
-            Box(Modifier.height(5.dp).width(28.dp).clip(RoundedCornerShape(50)).background(c))
+            val c by animateColorAsState(if (i <= current) AppAccent else tone(0xFF2B2F2B), if (reduce) snap() else tween(320), label = "dotColor")
+            val w by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (i == current) 34.dp else 22.dp,
+                animationSpec = if (reduce) snap() else androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 420f),
+                label = "dotWidth",
+            )
+            Box(Modifier.height(5.dp).width(w).clip(RoundedCornerShape(50)).background(c))
         }
     }
 }
 
-/** Each part rising into place a beat after the one above it. */
+/** Smooth subtle rise entrance for setup elements. */
 @Composable
 private fun Modifier.riseIn(index: Int): Modifier {
     val a = remember { Animatable(0f) }
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
-    LaunchedEffect(Unit) { if (reduce) a.snapTo(1f) else { delay(80L + index * 70L); a.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) } }
-    return graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 18.dp.toPx() }
+    LaunchedEffect(Unit) {
+        if (reduce) a.snapTo(1f)
+        else {
+            delay(35L + index * 40L)
+            a.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 360f))
+        }
+    }
+    return graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 14.dp.toPx() }
 }
 
 @Composable

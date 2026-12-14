@@ -128,10 +128,21 @@ class ContextViewModel(
         }.let { java.util.Collections.synchronizedMap(it) }
 
         /** Signed out: the pages shown belong to the old account. */
-        fun clearCache() { recent.clear(); inflight.values.forEach { it.cancel() }; inflight.clear() }
+        fun clearCache() {
+            recent.clear()
+            inflight.values.forEach { it.job.cancel(); it.firstSignal.cancel() }
+            inflight.clear()
+        }
+
+        private class InflightPage(
+            val job: kotlinx.coroutines.Deferred<Unit>,
+            val state: MutableStateFlow<Response<ContextPageModel>> = MutableStateFlow(Response.Loading()),
+            val firstSignal: kotlinx.coroutines.CompletableDeferred<Unit> = kotlinx.coroutines.CompletableDeferred(),
+        )
 
         // Look-ups started by a touch (see pressHint), joined by the page when it opens.
-        private val inflight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Unit>>()
+        private val inflight = java.util.concurrent.ConcurrentHashMap<String, InflightPage>()
+        private val activeLoads = java.util.concurrent.atomic.AtomicInteger(0)
         private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
         /** A playlist up to this long is prefetched whole, longer ones by their first page. */
@@ -141,10 +152,11 @@ class ContextViewModel(
         fun prefetchSoon(pages: List<Pair<String, String>>) {
             prefetchScope.launch {
                 kotlinx.coroutines.delay(1_000)
-                // One after the other: they must not slow down what is on screen.
+                // One after the other: yield while the user is actively opening a page.
                 for ((type, id) in pages) {
+                    while (activeLoads.get() > 0) kotlinx.coroutines.delay(250)
                     prefetch(type, id)
-                    inflight["$type:$id"]?.await()
+                    inflight["$type:$id"]?.job?.await()
                 }
             }
         }
@@ -154,7 +166,9 @@ class ContextViewModel(
             if (id.isBlank() && type != "liked") return
             val key = "$type:$id"
             if (recent[key] is Response.Success || inflight.containsKey(key)) return
-            inflight[key] = prefetchScope.async {
+            val entryState = MutableStateFlow<Response<ContextPageModel>>(Response.Loading())
+            val firstSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val job = prefetchScope.async {
                 try {
                     val api = Graph.api
                     val flow = when (type) {
@@ -162,16 +176,25 @@ class ContextViewModel(
                         "liked" -> api.getLikedPage()
                         else -> api.getPlaylistPage(id)
                     }
-                    // The first page of tracks; a playlist of 200 songs or fewer is waited for whole (as
-                    // PagePrefetch does), so it opens complete rather than cut after its first 100.
+                    // Publish Page 1 as soon as it lands so opening the screen never waits behind
+                    // remaining pages; keep updating recent up to WHOLE_PLAYLIST_MAX.
                     var first: Response<ContextPageModel>? = null
                     val settled = flow.first { r ->
                         if (r is Response.Loading) return@first false
-                        if (first == null) first = r
+                        if (first == null) {
+                            first = r
+                            entryState.value = r
+                            if (r is Response.Success) recent[key] = r
+                            firstSignal.complete(Unit)
+                        } else if (r is Response.Success) {
+                            entryState.value = r
+                            recent[key] = r
+                        }
                         r !is Response.Success || type != "playlist" || r.data.complete || r.data.tracks.size > WHOLE_PLAYLIST_MAX
                     }
                     val shown = (settled as? Response.Success)?.takeIf { it.data.complete } ?: first
                     if (shown is Response.Success) {
+                        entryState.value = shown
                         recent[key] = shown
                         // The hearts are known before the page opens.
                         val p = shown.data
@@ -180,14 +203,19 @@ class ContextViewModel(
                         // The header's cover (the big one) is on storage before the page draws it.
                         if (p.coverUri.startsWith("http") && !com.music.spotui.data.DataSaver.metered)
                             runCatching { com.bumptech.glide.Glide.with(Graph.app).downloadOnly().load(p.coverUri).submit() }
+                    } else if (settled is Response.Error) {
+                        entryState.value = settled
                     }
                 } catch (t: kotlinx.coroutines.CancellationException) {
+                    firstSignal.cancel()
                     throw t
                 } catch (_: Throwable) {
                 } finally {
+                    if (!firstSignal.isCompleted) firstSignal.complete(Unit)
                     inflight.remove(key)
                 }
             }
+            inflight[key] = InflightPage(job, entryState, firstSignal)
         }
     }
     private val _page = MutableStateFlow<Response<ContextPageModel>>(Response.Loading())
@@ -261,92 +289,124 @@ class ContextViewModel(
     }
 
     private var warmedFor = ""
+    private var loadJob: kotlinx.coroutines.Job? = null
 
     fun load(type: String, id: String) {
         lastType = type; lastId = id
-        if (key == "$type:$id") return
+        if (key == "$type:$id" && (loadJob?.isActive == true || _page.value !is Response.Loading)) return
         key = "$type:$id"
         // A page seen recently is on screen from the first frame (no blank, then pop,
         // in the middle of the slide); the network still refreshes it behind.
         recent[key]?.let { _page.value = it }
         val pending = inflight[key]
-        viewModelScope.launch(Dispatchers.IO) {
-            // Touched a moment ago: join that look-up instead of sending a second one.
-            if (pending != null && _page.value !is Response.Success) {
-                runCatching { pending.await() }
-                recent[key]?.let { _page.value = it }
-            }
-            // Fetched ahead (PagePrefetch) or opened before, on storage: shown whole at once.
-            var fromDisk = false
-            // A list downloaded as a whole opens offline: its kept page, the network refreshing it behind.
-            val offlineUri = when (type) { "album", "playlist" -> "spotify:$type:$id"; "liked" -> "spotify:collection:tracks"; else -> null }
-            if (_page.value !is Response.Success && offlineUri != null)
-                com.music.spotui.data.offline.OfflineCollections.offlinePage(offlineUri)?.let { fromDisk = true; _page.value = Response.Success(it) }
-            if (_page.value !is Response.Success && type == "playlist")
-                com.music.spotui.data.api.ScreenCache.page(id).read()?.let { fromDisk = true; _page.value = Response.Success(it) }
-            val force = fresh.also { fresh = false }
-            val flow = when (type) {
-                "album" -> api.getAlbumPage(id)
-                "liked" -> api.getLikedPage(full = force)
-                // id: "<artist id>|<artist name>"
-                "liked-artist" -> api.getLikedByArtistPage(id.substringBefore('|'), id.substringAfter('|', ""))
-                else -> api.getPlaylistPage(id, force = force)
-            }
-            // Liked Songs: a like or unlike anywhere puts the list right at once.
-            if (type == "liked") {
-                fun show(songs: List<SongsModel>) {
-                    val current = (_page.value as? Response.Success)?.data ?: return
-                    val updated = Response.Success(current.copy(
-                        tracks = songs,
-                        metaLine = Graph.app.resources.getQuantityString(R.plurals.liked_songs_header_metadata_text, songs.size, songs.size),
-                    ))
-                    _page.value = updated
-                    recent[key!!] = updated
-                }
-                // An unlike leaves the list on the tap, before Spotify has answered (reported: slow).
-                viewModelScope.launch(Dispatchers.IO) {
-                    SongPlayer.likedTaps.collect { (id, liked) ->
-                        if (liked) return@collect
-                        val current = (_page.value as? Response.Success)?.data ?: return@collect
-                        if (current.tracks.any { it.spotifyTrackId == id }) show(current.tracks.filterNot { it.spotifyTrackId == id })
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch(Dispatchers.IO) {
+            activeLoads.incrementAndGet()
+            try {
+                // Touched a moment ago: wait only for the first page signal so we render at once.
+                if (pending != null && _page.value !is Response.Success) {
+                    runCatching { pending.firstSignal.await() }
+                    val first = (pending.state.value as? Response.Success) ?: (recent[key] as? Response.Success)
+                    if (first != null) {
+                        _page.value = first
+                        recent[key!!] = first
+                        val p = first.data
+                        if ((savedChecked == 0 && p.tracks.isNotEmpty()) || (p.complete && savedChecked < 2)) {
+                            savedChecked = if (p.complete) 2 else 1
+                            refreshSaved(p)
+                        }
                     }
                 }
-                // Once Spotify took it, the newest songs are read again: at once, then once more
-                // in case the first read still had the old list.
-                viewModelScope.launch(Dispatchers.IO) {
-                    SongPlayer.likedChanges.drop(1).collectLatest {
-                        api.mergeLikedHead()?.let(::show)
-                        kotlinx.coroutines.delay(2_500)
-                        api.mergeLikedHead()?.let(::show)
+                // Fetched ahead (PagePrefetch) or opened before, on storage: shown whole at once.
+                var fromDisk = false
+                // A list downloaded as a whole opens offline: its kept page, the network refreshing it behind.
+                val offlineUri = when (type) { "album", "playlist" -> "spotify:$type:$id"; "liked" -> "spotify:collection:tracks"; else -> null }
+                if (_page.value !is Response.Success && offlineUri != null)
+                    com.music.spotui.data.offline.OfflineCollections.offlinePage(offlineUri)?.let { fromDisk = true; _page.value = Response.Success(it) }
+                if (_page.value !is Response.Success && type == "playlist")
+                    com.music.spotui.data.api.ScreenCache.page(id).read()?.let { fromDisk = true; _page.value = Response.Success(it) }
+                val force = fresh.also { fresh = false }
+                if (pending != null && !force) {
+                    runCatching { pending.job.await() }
+                    val settled = (pending.state.value as? Response.Success) ?: (recent[key] as? Response.Success)
+                    if (settled != null) {
+                        _page.value = settled
+                        recent[key!!] = settled
+                        val p = settled.data
+                        if (p.complete) {
+                            if (warmedFor != p.uri) { warmedFor = p.uri; viewModelScope.launch { runCatching { com.music.spotui.extensions.ExtensionAudio.warm(p.tracks) } } }
+                            if (type == "playlist") com.music.spotui.data.api.PagePrefetch.refreshed(id, p)
+                            if (savedChecked < 2) { savedChecked = 2; refreshSaved(p) }
+                            return@launch
+                        }
                     }
                 }
+                val flow = when (type) {
+                    "album" -> api.getAlbumPage(id)
+                    "liked" -> api.getLikedPage(full = force)
+                    // id: "<artist id>|<artist name>"
+                    "liked-artist" -> api.getLikedByArtistPage(id.substringBefore('|'), id.substringAfter('|', ""))
+                    else -> api.getPlaylistPage(id, force = force)
+                }
+                // Liked Songs: a like or unlike anywhere puts the list right at once.
+                if (type == "liked") {
+                    fun show(songs: List<SongsModel>) {
+                        val current = (_page.value as? Response.Success)?.data ?: return
+                        val updated = Response.Success(current.copy(
+                            tracks = songs,
+                            metaLine = Graph.app.resources.getQuantityString(R.plurals.liked_songs_header_metadata_text, songs.size, songs.size),
+                        ))
+                        _page.value = updated
+                        recent[key!!] = updated
+                    }
+                    // An unlike leaves the list on the tap, before Spotify has answered (reported: slow).
+                    viewModelScope.launch(Dispatchers.IO) {
+                        SongPlayer.likedTaps.collect { (id, liked) ->
+                            if (liked) return@collect
+                            val current = (_page.value as? Response.Success)?.data ?: return@collect
+                            if (current.tracks.any { it.spotifyTrackId == id }) show(current.tracks.filterNot { it.spotifyTrackId == id })
+                        }
+                    }
+                    // Once Spotify took it, the newest songs are read again: at once, then once more
+                    // in case the first read still had the old list.
+                    viewModelScope.launch(Dispatchers.IO) {
+                        SongPlayer.likedChanges.drop(1).collectLatest {
+                            api.mergeLikedHead()?.let(::show)
+                            kotlinx.coroutines.delay(2_500)
+                            api.mergeLikedHead()?.let(::show)
+                        }
+                    }
+                }
+                flow.collect { r ->
+                    if (r is Response.Loading && _page.value is Response.Success) return@collect
+                    // Offline or refused: the page already on screen stays rather than an error.
+                    if (r is Response.Error && fromDisk && _page.value is Response.Success) return@collect
+                    // The fuller list on screen (a refresh, a page kept on storage, or one opened a moment
+                    // ago and kept in memory) stays until the new one is complete: the first page alone
+                    // cut a long playlist short and lost the place in it, the list then growing back page
+                    // by page (reported: the playlist one is in reloads and changes).
+                    if (r is Response.Success && !r.data.complete &&
+                        (_page.value as? Response.Success)?.data?.let { it.uri == r.data.uri && it.tracks.size > r.data.tracks.size } == true) return@collect
+                    _page.value = r
+                    if (r is Response.Success) {
+                        recent[key!!] = r
+                        val p = r.data
+                        // Its first songs are made ready, so a tap plays at once (an audio-source extension).
+                        if (warmedFor != p.uri) { warmedFor = p.uri; viewModelScope.launch { runCatching { com.music.spotui.extensions.ExtensionAudio.warm(p.tracks) } } }
+                        if (type == "playlist" && p.complete) com.music.spotui.data.api.PagePrefetch.refreshed(id, p)
+                        // Picked while it was still loading: the queue the extensions play gets the rest.
+                        if (p.complete) viewModelScope.launch { runCatching { com.music.spotui.extensions.ExtensionAudio.listGrew(p.uri, playedSort.apply(p.tracks)) } }
+                        // Check saved state on the first page and again once complete.
+                        if ((savedChecked == 0 && p.tracks.isNotEmpty()) || (p.complete && savedChecked < 2)) {
+                            savedChecked = if (p.complete) 2 else 1
+                            refreshSaved(p)
+                        }
+                    }
+                }
+            } finally {
+                refreshing.value = false
+                activeLoads.decrementAndGet()
             }
-            try { flow.collect { r ->
-                if (r is Response.Loading && _page.value is Response.Success) return@collect
-                // Offline or refused: the page already on screen stays rather than an error.
-                if (r is Response.Error && fromDisk && _page.value is Response.Success) return@collect
-                // The fuller list on screen (a refresh, a page kept on storage, or one opened a moment
-                // ago and kept in memory) stays until the new one is complete: the first page alone
-                // cut a long playlist short and lost the place in it, the list then growing back page
-                // by page (reported: the playlist one is in reloads and changes).
-                if (r is Response.Success && !r.data.complete &&
-                    (_page.value as? Response.Success)?.data?.let { it.uri == r.data.uri && it.tracks.size > r.data.tracks.size } == true) return@collect
-                _page.value = r
-                if (r is Response.Success) {
-                    recent[key!!] = r
-                    val p = r.data
-                    // Its first songs are made ready, so a tap plays at once (an audio-source extension).
-                    if (warmedFor != p.uri) { warmedFor = p.uri; viewModelScope.launch { runCatching { com.music.spotui.extensions.ExtensionAudio.warm(p.tracks) } } }
-                    if (type == "playlist" && p.complete) com.music.spotui.data.api.PagePrefetch.refreshed(id, p)
-                    // Picked while it was still loading: the queue the extensions play gets the rest.
-                    if (p.complete) viewModelScope.launch { runCatching { com.music.spotui.extensions.ExtensionAudio.listGrew(p.uri, playedSort.apply(p.tracks)) } }
-                    // Check saved state on the first page and again once complete.
-                    if ((savedChecked == 0 && p.tracks.isNotEmpty()) || (p.complete && savedChecked < 2)) {
-                        savedChecked = if (p.complete) 2 else 1
-                        refreshSaved(p)
-                    }
-                }
-            } } finally { refreshing.value = false }
         }
     }
 
@@ -603,8 +663,10 @@ class ContextViewModel(
 @Composable
 fun ContextScreen(navController: NavController, type: String, id: String) {
     val vm: ContextViewModel = viewModel(key = "$type:$id")
-    // During composition, so a cached page is there for the very first frame.
+    // During composition, so a cached page is there for the very first frame;
+    // LaunchedEffect ensures loading starts even if an initial composition pass is discarded.
     remember(type, id) { vm.load(type, id) }
+    LaunchedEffect(type, id) { vm.load(type, id) }
     val resp by vm.page.collectAsState()
     // The page fades in over its placeholder instead of replacing it in one frame.
     com.music.spotui.ui.components.LoadedFade(resp is Response.Loading, Modifier.fillMaxSize().background(PageBackground)) { loading ->

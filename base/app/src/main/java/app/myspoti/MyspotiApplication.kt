@@ -88,6 +88,7 @@ class MyspotiApplication : Application() {
             val api = com.music.spotui.data.api.Api()
             launch { runCatching { api.getLibraryRoot().collect {} } }
             launch { runCatching { api.getLikedPage().collect {} } }
+            launch { runCatching { com.music.spotui.data.api.EditablePlaylists.loadPage(folderUri = null, flat = false, offset = 0) } }
         }
     }
 }

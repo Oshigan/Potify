@@ -174,6 +174,7 @@ internal class Licences(private val sp: SpClient, private val env: Environment, 
 
     fun channel(): LicenceChannel = object : LicenceChannel {
         override suspend fun serviceCertificate() = certificate()
+        override suspend fun warm() { licenceUrl() }
         override suspend fun licence(challenge: ByteArray) = this@Licences.licence(challenge)
     }
 }

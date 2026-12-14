@@ -547,6 +547,21 @@ fun SettingsScreen(navController: NavController) {
                     detail = stringResource(R.string.hidden_songs_detail),
                     onClick = { navController.navigate(com.music.spotui.ui.navigation.Routes.HiddenSongs.route) },
                 )
+                SettingsCardDivider()
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_music_transfer_title),
+                    detail = stringResource(R.string.settings_music_transfer_detail),
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://www.tunemymusic.com/features/transfer"),
+                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                )
             }
             val syncEnabled by com.music.spotui.data.sync.LikedMusicSync.enabled.collectAsStateWithLifecycle()
             val syncBusy by com.music.spotui.data.sync.LikedMusicSync.busy.collectAsStateWithLifecycle()

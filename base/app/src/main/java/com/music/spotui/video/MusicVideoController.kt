@@ -128,6 +128,8 @@ object MusicVideoController {
     // A failed look-up (network, decoding) waits 30 s before the next try, also after a skip and a return.
     private val failedUntil = HashMap<String, Long>()
 
+    fun hasCached(trackId: String): Boolean = recentAnswer(trackId) != null
+
     private fun recentAnswer(trackId: String): State? = synchronized(cacheLock) {
         val r = recent[trackId] ?: return@synchronized null
         if (r.state is State.Unavailable && System.currentTimeMillis() - r.at >= NONE_TTL_MS) { recent.remove(trackId); null } else r.state
@@ -242,7 +244,7 @@ object MusicVideoController {
 
     /** Resolve and cache a track's video in the background, without touching the UI state. */
     fun prefetch(trackId: String, title: String, artist: String, durationMs: Long) {
-        if (com.music.spotui.data.DataSaver.active || !com.music.spotui.data.preferences.MusicVideoPref.on || !appVisible || !EnergySettings.state.value.policy.allowBackgroundLookups || trackId.isBlank() || trackId == currentTrackId) return
+        if (com.music.spotui.data.DataSaver.active || !com.music.spotui.data.preferences.MusicVideoPref.on || !appVisible || !EnergySettings.state.value.policy.allowBackgroundLookups || com.music.spotui.data.api.AppHttp.isPowerSave(app) || trackId.isBlank() || trackId == currentTrackId) return
         if (trackId == settledId && SystemClock.elapsedRealtime() < settledUntil) return
         // Already answered (or failed a moment ago): nothing to look up, nothing to read.
         if (recentAnswer(trackId) != null || SystemClock.elapsedRealtime() < (failedUntil[trackId] ?: 0L)) return
@@ -607,7 +609,7 @@ object MusicVideoController {
      */
     fun warm() {
         val s = state.value as? State.Ready ?: return
-        if (SongPlayer.activeDevice.value != null || !EnergySettings.state.value.policy.allowBackgroundLookups) return
+        if (SongPlayer.activeDevice.value != null || !EnergySettings.state.value.policy.allowBackgroundLookups || com.music.spotui.data.api.AppHttp.isPowerSave(app)) return
         preloadStream(s.videoUrl) {
             if (!appVisible || !EnergySettings.state.value.policy.allowBackgroundLookups || SongPlayer.activeDevice.value != null || warmedFor == s.videoUrl || on.value || s.trackId != currentTrackId) return@preloadStream
             val vs = freshSource(s.videoUrl) ?: return@preloadStream

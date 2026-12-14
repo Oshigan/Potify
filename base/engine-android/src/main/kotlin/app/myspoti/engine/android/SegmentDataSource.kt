@@ -13,7 +13,9 @@ import androidx.media3.datasource.DataSpec
 import app.myspoti.engine.Http
 import app.myspoti.engine.HttpRequest
 import app.myspoti.engine.PlayableMedia
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -46,6 +48,7 @@ internal class CdnItem(val media: PlayableMedia, private val http: Http, private
     private val prefixEnd = if (length == C.LENGTH_UNSET.toLong()) 0L else bounds[minOf(2, bounds.lastIndex)]
         .takeIf { it in 1L..MAX_PREFETCH_BYTES } ?: 0L
     @Volatile private var readyPrefix: ByteArray? = null
+    private val prefetchLock = Any()
     @Volatile var prefetchJob: Deferred<Unit>? = null
     @Volatile private var urlIndex = 0
 
@@ -61,6 +64,13 @@ internal class CdnItem(val media: PlayableMedia, private val http: Http, private
         if (length == C.LENGTH_UNSET.toLong()) return position..Long.MAX_VALUE
         val i = bounds.indexOfLast { it <= position }.coerceIn(0, bounds.size - 2)
         return bounds[i] until bounds[i + 1]
+    }
+
+    /** Single-flight startup prefetch shared across preload, cold load, and SegmentDataSource open. */
+    fun ensurePrefetch(scope: CoroutineScope): Deferred<Unit> = synchronized(prefetchLock) {
+        val existing = prefetchJob
+        if (existing != null && (!existing.isCompleted || readyPrefix != null)) return existing
+        scope.async { prefetch() }.also { prefetchJob = it }
     }
 
     /** The init chunk and first fragment, for a switch that needs no CDN round trip. */
@@ -200,10 +210,9 @@ internal class SegmentDataSource(private val items: (Uri) -> CdnItem?) : BaseDat
                 // Let the foreground loader own a cold startup instead of racing itself.
                 runBlocking { it.prefetch() }
             } else if (it.mayPrefetch(position) && it.prefixAt(position) == null) {
-                // Do not inherit the entire deadline of a speculative combined fetch. A seek past
-                // its range is never related to it, and a cold startup can fetch the small init alone.
+                val waitMs = if (position == 0L) PREFETCH_STARTUP_HANDOFF_MS else PREFETCH_HANDOFF_MS
                 it.prefetchJob?.let { job -> if (job.isActive) runBlocking {
-                    withTimeoutOrNull(PREFETCH_HANDOFF_MS) { job.join() }
+                    withTimeoutOrNull(waitMs) { job.join() }
                 } }
             }
             it.prefixAt(position)?.let { bytes -> buffer = bytes; bufferAt = position.toInt(); return }
@@ -251,6 +260,7 @@ internal class SegmentDataSource(private val items: (Uri) -> CdnItem?) : BaseDat
 
     private companion object {
         const val PREFETCH_HANDOFF_MS = 150L
+        const val PREFETCH_STARTUP_HANDOFF_MS = 1_500L
     }
 }
 

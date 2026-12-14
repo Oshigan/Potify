@@ -375,9 +375,10 @@ private fun HomeOfflineSection(navController: NavController) {
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 14.dp),
         ) {
             Text(
                 text = stringResource(R.string.home_offline_title),
@@ -386,13 +387,17 @@ private fun HomeOfflineSection(navController: NavController) {
                 lineHeight = 26.sp,
                 letterSpacing = (-0.45).sp,
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = stringResource(R.string.home_offline_subtitle),
                 color = AppMuted,
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
         if (offlineCards.isNotEmpty()) {
@@ -881,20 +886,13 @@ private fun SpotlightSaveButton(uri: String) {
         }
     }
     val saved = SongPlayer.library[uri] == true
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .border(1.5.dp, if (saved) AppAccent else AppText.copy(alpha = 0.7f), CircleShape)
-            .background(if (saved) AppAccent else Color.Transparent)
-            .pressable(0.9f) { if (uri.isNotBlank()) SongPlayer.setSaved(uri, !saved) },
+    LikeButton(
+        liked = saved,
+        size = 28.dp,
+        touch = 34.dp,
+        trackKey = uri,
     ) {
-        if (saved) {
-            Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(17.dp))
-        } else {
-            Icon(painterResource(R.drawable.ic_add), contentDescription = null, tint = AppText, modifier = Modifier.size(28.dp))
-        }
+        if (uri.isNotBlank()) SongPlayer.setSaved(uri, !saved)
     }
 }
 
@@ -1448,13 +1446,30 @@ private fun formatHumanDuration(durationMs: Long): String {
 @Composable
 internal fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
     val isArtist = item is HomeItem.Artist
+    val playlistTypeLabel = stringResource(R.string.assisted_curation_search_playlist)
+    val playlistDescription = (item as? HomeItem.Playlist)?.let { playlist ->
+        playlist.description.takeIf { it.isNotBlank() && !it.equals(playlist.name, ignoreCase = true) }
+            ?: playlist.subtitle
+                .removePrefix("$playlistTypeLabel • ")
+                .trim()
+                .takeIf {
+                    it.isNotBlank() &&
+                        !it.equals(playlistTypeLabel, ignoreCase = true) &&
+                        !it.equals("Spotify", ignoreCase = true) &&
+                        !it.equals("Playlist • Spotify", ignoreCase = true) &&
+                        !it.equals(playlist.owner, ignoreCase = true)
+                }
+    }.orEmpty()
     val subtitle = when (item) {
         is HomeItem.Song -> item.song.singer
         is HomeItem.Album -> item.subtitle
-        is HomeItem.Playlist -> item.subtitle
+        is HomeItem.Playlist -> playlistDescription.ifBlank {
+            item.owner.takeUnless { it.isBlank() || it.equals("Spotify", ignoreCase = true) }.orEmpty()
+        }
         is HomeItem.Artist -> stringResource(R.string.artist_subtitle)
         is HomeItem.Show -> item.subtitle
     }
+    val hidePlaylistTitle = item is HomeItem.Playlist && playlistDescription.isNotBlank()
     Column(
         horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
         modifier = Modifier.pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onClick() }
@@ -1477,25 +1492,29 @@ internal fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
                 com.music.spotui.ui.components.NewEpisodeDot(item.id, AppAccent, Modifier.align(Alignment.TopEnd).padding(8.dp))
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = item.name,
-            color = AppText,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
-        )
-        // Always two lines tall: a long artist mix no longer makes one card taller than its row.
-        Text(
-            text = subtitle,
-            color = AppMuted,
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
-            minLines = 2,
-            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
-        )
+        Spacer(modifier = Modifier.height(8.dp))
+        if (!hidePlaylistTitle) {
+            Text(
+                text = item.name,
+                color = AppText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+            )
+        }
+        if (subtitle.isNotBlank() || !hidePlaylistTitle) {
+            // Always two lines tall: a long artist mix no longer makes one card taller than its row.
+            Text(
+                text = subtitle,
+                color = AppMuted,
+                fontSize = if (hidePlaylistTitle) 12.sp else 11.sp,
+                lineHeight = if (hidePlaylistTitle) 16.sp else 14.sp,
+                minLines = 2,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+            )
+        }
     }
 }
 

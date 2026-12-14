@@ -304,4 +304,43 @@ class ExtensionRegistryTest {
         assertEquals(mapOf("lyrics" to listOf("a.b.a")), r.priority)
         assertEquals(emptyMap<String, List<String>>(), r.remove("a.b.a").priority)
     }
+
+    @Test fun excludesYouTubeAccountExtensionsWhileKeepingYouTubeAudioSources() {
+        assertFalse(
+            ExtensionStore.isYouTubeAccountExtension(
+                "io.github.prakha194.melzo.upgrade",
+                "Melzo Upgrade",
+                "Streams and downloads high-quality audio from YouTube Music.",
+                listOf("youtube-music", "audio"),
+                listOf(ActionRequest("audio.source", "Plays track from YouTube Music")),
+            ),
+        )
+        assertFalse(
+            ExtensionStore.isYouTubeAccountExtension(
+                "net.yexe.myspoti.youtubemusic",
+                "YouTube Music Download Helper",
+                "Saves original AAC/M4A audio from YouTube Music without an account.",
+                emptyList(),
+                listOf(ActionRequest("download.source", "Find download audio")),
+            ),
+        )
+        assertTrue(
+            ExtensionStore.isYouTubeAccountExtension(
+                "dev.example.ytmaccount",
+                "YouTube Music Account",
+                "Sign in to your YouTube Music account and sync library",
+                listOf("youtube", "account"),
+                listOf(ActionRequest("webview.auth", "Sign in to YouTube Music", hosts = listOf("accounts.google.com"))),
+            ),
+        )
+    }
+
+    @Test fun detectsOnlyNonEnglishExtensionDescriptions() {
+        assertTrue(com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish("Audio di SolidSnake: gateway, JioSaavn, NetEase e altre fonti."))
+        assertTrue(com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish("Ton catalogue musical personnel."))
+        assertTrue(com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish("Adattamento delle novità Mornye con ricerca lossless."))
+        assertTrue(com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish("日本語の歌詞を表示します"))
+        assertFalse(com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish("Streams and downloads high-quality audio from YouTube Music. Get the app: https://example.com"))
+        assertFalse(com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish("Writes lyrics in Japanese, Korean and Cyrillic scripts in Latin letters, offline."))
+    }
 }

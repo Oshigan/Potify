@@ -159,7 +159,7 @@
     <string name="include_taste">Συμπερίληψη στο προφίλ γούστου σου</string>
     <string name="playback_speed">Ταχύτητα αναπαραγωγής</string>
     <string name="recommended_songs">Προτεινόμενα τραγούδια</string>
-    <string name="jam_title">Jam</string>
+    <string name="jam_title">Room</string>
     <string name="jam_leave">Αποχώρηση από το Jam</string>
     <string name="jam_members">%1$d άτομα ακούνε</string>
     <string name="jam_start">Έναρξη Jam</string>

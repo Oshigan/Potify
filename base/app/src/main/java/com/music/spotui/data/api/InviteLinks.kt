@@ -40,15 +40,22 @@ object InviteLinks {
     /** The Blend invitation opened, shown as a sheet over the app until answered (see BlendInviteSheet). */
     val blend = MutableStateFlow<BlendLink?>(null)
 
+    /** A Room invitation (`open.spotify.com/socialsession/<token>`), opened over the app. */
+    class RoomLink(val rawUrl: String, val token: String)
+
+    /** Pending Room invitation link to confirm via RoomJoinPromptSheet. */
+    val room = MutableStateFlow<RoomLink?>(null)
+
     /** A shared playlist / album / artist / podcast link: its page, opened by App.kt (not played). */
     val page = MutableStateFlow<String?>(null)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val http by lazy { okhttp3.OkHttpClient.Builder().followRedirects(true).build() }
 
-    private val PLAYLIST = Regex("""(?:open|www|play)\.spotify\.com/(?:intl-[a-z-]+/)?playlist/([A-Za-z0-9]{22})([^\s"'<>]*)""")
+    private val PLAYLIST = Regex("""(?:(?:open|www|play)\.)?spotify\.com/(?:intl-[a-z-]+/)?playlist/([A-Za-z0-9]{22})([^\s"'<>]*)""")
     private val TOKEN = Regex("""[?&]pt=([A-Za-z0-9_-]+)""")
     private val BLEND = Regex("""spotify\.com/(?:intl-[a-z-]+/)?blend/(?:taste-match|invitation)/([A-Za-z0-9]+)""")
+    private val ROOM = Regex("""(?:(?:open|www|play)\.)?spotify\.com/(?:intl-[a-z-]+/)?socialsession/([A-Za-z0-9_-]+)""")
     private val SHORT = Regex("""https?://(?:spotify\.link|spoti\.fi)/[^\s"'<>]+""")
 
     /** The invitation inside [link] (a playlist link carrying `pt`), or null. */
@@ -66,12 +73,14 @@ object InviteLinks {
     fun handle(link: String): Boolean {
         parse(link)?.let { pending.value = it; return true }
         BLEND.find(link)?.let { blend.value = BlendLink(it.groupValues[1]); return true }
+        ROOM.find(link)?.let { room.value = RoomLink(link, it.groupValues[1]); return true }
         val short = SHORT.find(link)?.value ?: return false
         scope.launch {
             val target = resolve(short) ?: return@launch
             val invite = parse(target)
             if (invite != null) { pending.value = invite; return@launch }
             BLEND.find(target)?.let { blend.value = BlendLink(it.groupValues[1]); return@launch }
+            ROOM.find(target)?.let { room.value = RoomLink(target, it.groupValues[1]); return@launch }
             // Not an invitation: the item the short link leads to is played, as a direct link is.
             val m = Regex("""spotify\.com/(?:intl-[a-z-]+/)?(track|album|playlist|artist|show|episode|audiobook)/([A-Za-z0-9]{22})""").find(target) ?: return@launch
 
@@ -95,10 +104,12 @@ object InviteLinks {
         runCatching {
             http.newCall(okhttp3.Request.Builder().url(link).header("user-agent", "Mozilla/5.0").build()).execute().use { r ->
                 val final = r.request.url.toString()
-                if (PLAYLIST.containsMatchIn(final) && TOKEN.containsMatchIn(final) || BLEND.containsMatchIn(final)) final
+                if (PLAYLIST.containsMatchIn(final) && TOKEN.containsMatchIn(final) || BLEND.containsMatchIn(final) || ROOM.containsMatchIn(final)) final
                 else {
                     val body = r.body.string().replace("\\/", "/")
-                    PLAYLIST.find(body.replace("&amp;", "&").replace("\\u0026", "&"))?.value?.let { "https://$it" } ?: final
+                    PLAYLIST.find(body.replace("&amp;", "&").replace("\\u0026", "&"))?.value?.let { "https://$it" }
+                        ?: ROOM.find(body)?.value?.let { "https://$it" }
+                        ?: final
                 }
             }
         }.onFailure { Log.w(TAG, "short link not resolved: ${it.message}") }.getOrNull()

@@ -157,6 +157,8 @@ class PlayableMedia(
 interface LicenceChannel {
     /** Widevine service certificate (application-certificate), for privacy mode; cached by the core. */
     suspend fun serviceCertificate(): ByteArray
+    /** Warms licence routing metadata (like the license URL) without waiting on a CDM challenge. */
+    suspend fun warm() {}
     /** Sends the CDM's licence challenge and returns the licence response (raw Widevine messages). */
     suspend fun licence(challenge: ByteArray): ByteArray
 }

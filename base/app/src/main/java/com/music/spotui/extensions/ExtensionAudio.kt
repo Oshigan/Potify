@@ -121,7 +121,8 @@ object ExtensionAudio {
                 val keep = order.takeLast(MAX)
                 p.edit().apply {
                     order.dropLast(MAX).forEach { remove("a:$it") }
-                    putString("a:$trackId", json); putString("order", keep.joinToString(","))
+                    putString("a:$trackId", com.music.spotui.data.offline.SecureStorage.encrypt(json))
+                    putString("order", keep.joinToString(","))
                 }.apply()
             }
         }
@@ -133,7 +134,8 @@ object ExtensionAudio {
             runCatching {
                 val p = prefs
                 for (id in p.getString("order", "").orEmpty().split(',').filter { it.isNotBlank() }) {
-                    val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(p.getString("a:$id", null) ?: continue) as kotlinx.serialization.json.JsonObject }.getOrNull() ?: continue
+                    val decrypted = com.music.spotui.data.offline.SecureStorage.decrypt(p.getString("a:$id", null) ?: continue) ?: continue
+                    val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(decrypted) as kotlinx.serialization.json.JsonObject }.getOrNull() ?: continue
                     fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
                     fun num(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull()
                     val headers = (o["headers"] as? kotlinx.serialization.json.JsonObject)?.mapValues { (it.value as kotlinx.serialization.json.JsonPrimitive).content }.orEmpty()

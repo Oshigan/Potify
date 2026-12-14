@@ -176,15 +176,17 @@ fun SongOptionsSheet(
             HorizontalDivider(color = tone(0xFF3E3E3E), thickness = 0.5.dp)
             Spacer(Modifier.height(8.dp))
 
-            MenuRow(
-                icon = if (liked) null else Icons.Outlined.AddCircleOutline,
-                label = stringResource(if (liked) R.string.collection_liked_songs_title else R.string.aligned_curation_context_menu_item_add_to_liked_songs),
-                enabled = hasId,
-                leading = if (liked) ({ LikedBadge() }) else null,
-            ) {
-                SongPlayer.setTrackSaved(song.spotifyTrackId, !liked)
-                toast(context.getString(if (liked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs))
-                onDismiss()
+            if (!nowPlaying) {
+                MenuRow(
+                    icon = if (liked) null else Icons.Outlined.AddCircleOutline,
+                    label = stringResource(if (liked) R.string.collection_liked_songs_title else R.string.aligned_curation_context_menu_item_add_to_liked_songs),
+                    enabled = hasId,
+                    leading = if (liked) ({ LikedBadge() }) else null,
+                ) {
+                    SongPlayer.setTrackSaved(song.spotifyTrackId, !liked)
+                    toast(context.getString(if (liked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs))
+                    onDismiss()
+                }
             }
             MenuRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_playlist), enabled = hasId) { showSavedIn = true }
             // Only where a playlist is on screen (A11): the row disappears at once, the
@@ -200,15 +202,10 @@ fun SongOptionsSheet(
                     SongQueue.add(context, song, next = true)
                     onDismiss()
                 }
-                MenuRow(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.context_menu_add_to_queue), enabled = SongQueue.canQueue(song)) {
-                    SongQueue.add(context, song)
-                    onDismiss()
-                }
-            } else if (onOpenQueue != null) {
-                MenuRow(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.context_menu_go_to_queue), enabled = !isRadio) {
-                    onDismiss()
-                    onOpenQueue()
-                }
+            }
+            MenuRow(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.context_menu_add_to_queue), enabled = !isRadio && SongQueue.canQueue(song)) {
+                SongQueue.add(context, song)
+                onDismiss()
             }
             val offline = com.music.spotui.data.offline.OfflineStore.statusOf(downloadKey)
             when {

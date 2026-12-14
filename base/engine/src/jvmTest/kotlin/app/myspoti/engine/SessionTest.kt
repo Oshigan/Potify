@@ -897,6 +897,109 @@ class SessionTest {
         assertEquals("requeued-state-id", rig.http.statePuts().last()["state_ref"]!!.jsonObject["state_id"]!!.jsonPrimitive.content)
     }
 
+    @Test
+    fun passive_queue_replace_state_while_play_for_other_track_pending_does_not_restart_track_or_consume_play() = runTest {
+        val rig = playing(this)
+        rig.player.calls.clear()
+        rig.http.requests.clear()
+        val targetUri = rig.trackUriOf(3)
+        val playJob = launch { rig.engine.play(targetUri, targetUri) }
+        runCurrent()
+
+        val updatedState = kotlinx.serialization.json.JsonObject(
+            rig.states[2].jsonObject + ("state_id" to kotlinx.serialization.json.JsonPrimitive("queued-while-switching"))
+        )
+        val states = kotlinx.serialization.json.JsonArray(rig.states.mapIndexed { i, el -> if (i == 2) updatedState else el })
+        val sm = kotlinx.serialization.json.JsonObject(
+            rig.machine + mapOf(
+                "state_machine_id" to kotlinx.serialization.json.JsonPrimitive("ChTrequeuePending"),
+                "states" to states,
+            )
+        )
+        val passiveFrame = kotlinx.serialization.json.JsonObject(
+            mapOf(
+                "type" to kotlinx.serialization.json.JsonPrimitive("message"),
+                "uri" to kotlinx.serialization.json.JsonPrimitive("hm://track-playback/v1/command"),
+                "payloads" to kotlinx.serialization.json.JsonArray(
+                    listOf(
+                        kotlinx.serialization.json.JsonObject(
+                            rig.payload + mapOf(
+                                "state_machine" to sm,
+                                "state_ref" to kotlinx.serialization.json.buildJsonObject {
+                                    put("state_index", kotlinx.serialization.json.JsonPrimitive(2))
+                                    put("paused", kotlinx.serialization.json.JsonPrimitive(false))
+                                    put("active_alias", kotlinx.serialization.json.JsonNull)
+                                },
+                                "seek_to" to kotlinx.serialization.json.JsonNull,
+                            )
+                        )
+                    )
+                ),
+            )
+        ).toString()
+
+        rig.engine.handleDealerFrame(passiveFrame)
+        runCurrent()
+
+        assertTrue(rig.player.calls.none { it.startsWith("load ") }, "pending play must not restart outgoing track: ${rig.player.calls}")
+        assertEquals(rig.trackUriOf(2), rig.engine.now.value?.uri)
+
+        rig.engine.handleDealerFrame(rig.replaceState(3, paused = false, seekTo = 0))
+        playJob.join()
+        runCurrent()
+        assertEquals(targetUri, rig.player.loaded?.trackUri)
+    }
+
+    @Test
+    fun ad_command_failure_advances_forward_not_to_earlier_state() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.start()
+        val raw = EngineJson.parseToJsonElement(rig.replaceState(2, paused = false)).jsonObject
+        val payload = raw["payloads"]!!.jsonArray[0].jsonObject
+        val sm = payload["state_machine"]!!.jsonObject
+        val adTrackIdx = rig.states[2].jsonObject["track"]!!.jsonPrimitive.content.toInt()
+        val tracks = sm["tracks"]!!.jsonArray.mapIndexed { i, t ->
+            if (i == adTrackIdx) kotlinx.serialization.json.JsonObject(t.jsonObject + ("content_type" to kotlinx.serialization.json.JsonPrimitive("AD"))) else t
+        }
+        val frame = kotlinx.serialization.json.JsonObject(
+            raw + ("payloads" to kotlinx.serialization.json.JsonArray(
+                listOf(
+                    kotlinx.serialization.json.JsonObject(
+                        payload + ("state_machine" to kotlinx.serialization.json.JsonObject(sm + ("tracks" to kotlinx.serialization.json.JsonArray(tracks))))
+                    )
+                )
+            ))
+        ).toString()
+
+        rig.http.failNext("/player/command/", 500)
+        rig.engine.handleDealerFrame(frame)
+        runCurrent()
+
+        assertEquals(rig.trackUriOf(3), rig.player.loaded?.trackUri)
+    }
+
+    @Test
+    fun put_state_stale_updated_state_ref_keeps_current_state_index() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.start()
+        val wrongIndexAnswer = kotlinx.serialization.json.buildJsonObject {
+            put("state_machine", rig.machine)
+            put(
+                "updated_state_ref",
+                kotlinx.serialization.json.buildJsonObject {
+                    put("state_index", kotlinx.serialization.json.JsonPrimitive(0))
+                    put("paused", kotlinx.serialization.json.JsonPrimitive(false))
+                },
+            )
+        }
+        rig.http.answerNext("/state", wrongIndexAnswer.toString())
+        rig.engine.handleDealerFrame(rig.replaceState(2, paused = false, seekTo = 0))
+        rig.engine.handlePlayerEvent(PlayerEvent.Playing(0))
+        rig.playFor(0, 1_000)
+        runCurrent()
+        assertEquals(rig.trackUriOf(rig.advanceOf(2)), rig.player.preloaded.single().trackUri)
+    }
+
     /** A rig playing state 2 from 0, 10 s in (started_playing sent, next track preloaded). */
     private suspend fun playing(scope: kotlinx.coroutines.test.TestScope): Rig {
         val rig = Rig(scope.backgroundScope)

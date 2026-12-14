@@ -204,7 +204,7 @@
     <string name="include_taste">Включить в музыкальный профиль</string>
     <string name="playback_speed">Скорость воспроизведения</string>
     <string name="recommended_songs">Рекомендуемые треки</string>
-    <string name="jam_title">Jam</string>
+    <string name="jam_title">Room</string>
     <string name="jam_leave">Выйти из Jam</string>
     <string name="jam_members">Слушают: %1$d</string>
     <string name="jam_start">Запустить Jam</string>

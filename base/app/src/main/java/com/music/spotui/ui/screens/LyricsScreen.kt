@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -63,6 +64,7 @@ import androidx.compose.material.icons.rounded.Abc
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,10 +79,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
@@ -91,7 +95,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -351,8 +354,8 @@ private fun LyricLineText(
     }
     val color by animateColorAsState(target, tween(240), label = "lyricColor")
     val amBlur by animateDpAsState(
-        targetValue = if (!amStyle || reduce || state == 2 || state == 0 || unblur) 0.dp else (lineDistance.coerceIn(1, 3) * 0.85f).dp,
-        animationSpec = tween(260),
+        targetValue = if (!amStyle || reduce || state == 2 || state == 0 || unblur) 0.dp else (lineDistance.coerceIn(1, 4) * 0.9f).dp,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "amBlur",
     )
     // Explained by Genius: a light dotted line under each row of the text.
@@ -396,8 +399,8 @@ private fun LyricLineText(
     val words = line.words
     // Keep font scale and inner glow room uniform across every line in AM mode so adjacent lines never
     // shrink, swell, or wrap-shift when the active line advances.
-    val amModifier = if (amStyle && state != 2 && amBlur > 0.dp) {
-        lineModifier.blur(amBlur)
+    val amModifier = if (amStyle && state != 2 && amBlur > 0.01.dp) {
+        lineModifier.blur(amBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
     } else lineModifier
     Column(amModifier) {
         if (amStyle && words != null && swept.isWordSynced && amClock != null && state != 2) {
@@ -703,7 +706,29 @@ fun LyricsScreen(
                         withFrameMillis { amClock.longValue = (position() + LINE_LEAD_MS).coerceAtLeast(0L) }
                     }
                 }
-                val isScrolling = listState.isScrollInProgress
+                // Only unblur neighboring lines during manual finger drags, never during AutoFollow's
+                // programmatic scroll — otherwise advancing lines briefly flash unblurred.
+                var userDragging by remember(listState) { mutableStateOf(false) }
+                var userScrolling by remember(listState) { mutableStateOf(false) }
+                LaunchedEffect(listState) {
+                    listState.interactionSource.interactions.collect { interaction ->
+                        when (interaction) {
+                            is DragInteraction.Start -> {
+                                userDragging = true
+                                userScrolling = true
+                            }
+                            is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                                userDragging = false
+                            }
+                        }
+                    }
+                }
+                LaunchedEffect(userDragging) {
+                    if (!userDragging && userScrolling) {
+                        delay(2400L)
+                        userScrolling = false
+                    }
+                }
                 // Lines near the current one rise in one after the other, the first just
                 // above it; the rest of the screen's lines have no visible entrance.
                 val staggerBase = remember(l) { (active - 4).coerceAtLeast(0) }
@@ -744,7 +769,10 @@ fun LyricsScreen(
                                 // Picking lines: a tap selects instead of seeking.
                                 onTap = if (selecting) ({ _ ->
                                     if (!vm.pick(i)) android.widget.Toast.makeText(context, context.getString(R.string.lyrics_select_max, LyricsViewModel.MAX_SHARED_LINES), android.widget.Toast.LENGTH_SHORT).show()
-                                }) else if (l.synced) ({ jumpTo(it) }) else null,
+                                }) else if (l.synced) ({
+                                    userScrolling = false
+                                    jumpTo(it)
+                                }) else null,
                                 annotated = i in notes,
                                 // A line Genius explains opens its note; any other starts picking lines to share.
                                 onHold = if (selecting) null else notes[i]?.let { n -> {
@@ -760,7 +788,7 @@ fun LyricsScreen(
                                 amClock = amClock,
                                 nextLineMs = l.lines.getOrNull(i + 1)?.timeMs,
                                 lineDistance = if (active >= 0) kotlin.math.abs(i - active) else 0,
-                                unblur = selecting || isScrolling,
+                                unblur = selecting || userScrolling,
                                 modifier = Modifier.revealIn(reveal, 0.35f + 0.045f * (i - staggerBase).coerceIn(0, 8), 22f),
                             )
                         }
@@ -820,16 +848,28 @@ private fun LyricsMenu(
     val context = LocalContext.current
     var extra by remember(expanded) { mutableStateOf(isLyricsExtraSources(context)) }
     var words by remember(expanded) { mutableStateOf(com.music.spotui.data.preferences.isLyricsWordSync(context)) }
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        // Word by word (karaoke) or line by line: the app then picks the source by itself.
+    val dividerColor = Color.White.copy(alpha = 0.08f)
+    val accent = com.music.spotui.ui.theme.AppAccent
+
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = com.music.spotui.ui.theme.tone(0xFF1F1F1F),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.widthIn(min = 270.dp),
+    ) {
         DropdownMenuItem(
             text = {
-                Column {
-                    Text(stringResource(R.string.lyrics_word_sync_title))
-                    Text(stringResource(if (words) R.string.lyrics_word_sync_on else R.string.lyrics_word_sync_off), fontSize = 12.sp, color = Color.Gray)
+                Column(Modifier.padding(vertical = 2.dp)) {
+                    Text(stringResource(R.string.lyrics_word_sync_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        stringResource(if (words) R.string.lyrics_word_sync_on else R.string.lyrics_word_sync_off),
+                        fontSize = 12.sp,
+                        color = Color(0xFFB3B3B3),
+                    )
                 }
             },
-            trailingIcon = { if (words) Icon(Icons.Default.Check, contentDescription = null) },
+            trailingIcon = { if (words) Icon(Icons.Default.Check, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp)) },
             onClick = {
                 words = !words
                 com.music.spotui.data.preferences.setLyricsWordSync(context, words)
@@ -839,64 +879,114 @@ private fun LyricsMenu(
                 onReload()
             },
         )
-        if (canTranslate) DropdownMenuItem(
-            text = { Text(stringResource(if (translating) R.string.lyrics_hide_translation else R.string.lyrics_fullscreen_context_menu_main_page_translate_lyrics_action)) },
-            onClick = { onDismiss(); onTranslate() },
-        )
-        // The lines in Latin letters, when the lyrics have them.
-        if (canRomanize) DropdownMenuItem(
-            text = { Text(stringResource(R.string.lyrics_romanization)) },
-            trailingIcon = { if (romanizing) Icon(Icons.Default.Check, contentDescription = null) },
-            onClick = { onDismiss(); onRomanize() },
-        )
-        // Pick lines of the song and send them as text.
-        if (canShare) DropdownMenuItem(
-            text = { Text(stringResource(R.string.lyrics_share)) },
-            onClick = { onDismiss(); onShare() },
-        )
+        if (canTranslate) {
+            HorizontalDivider(color = dividerColor)
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(if (translating) R.string.lyrics_hide_translation else R.string.lyrics_fullscreen_context_menu_main_page_translate_lyrics_action),
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                },
+                trailingIcon = { if (translating) Icon(Icons.Default.Check, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp)) },
+                onClick = { onDismiss(); onTranslate() },
+            )
+        }
+        if (canRomanize) {
+            HorizontalDivider(color = dividerColor)
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.lyrics_romanization), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
+                trailingIcon = { if (romanizing) Icon(Icons.Default.Check, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp)) },
+                onClick = { onDismiss(); onRomanize() },
+            )
+        }
+        if (canShare) {
+            HorizontalDivider(color = dividerColor)
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.lyrics_share), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
+                onClick = { onDismiss(); onShare() },
+            )
+        }
+        HorizontalDivider(color = dividerColor)
         DropdownMenuItem(
             text = {
-                Column {
-                    Text(stringResource(R.string.lyrics_extra_title))
-                    Text(stringResource(R.string.lyrics_extra_summary), fontSize = 12.sp, color = Color.Gray)
+                Column(Modifier.padding(vertical = 2.dp)) {
+                    Text(stringResource(R.string.lyrics_extra_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.lyrics_extra_summary), fontSize = 12.sp, color = Color(0xFFB3B3B3))
                 }
             },
-            trailingIcon = { if (extra) Icon(Icons.Default.Check, contentDescription = null) },
+            trailingIcon = { if (extra) Icon(Icons.Default.Check, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp)) },
             onClick = {
                 extra = !extra
                 setLyricsExtraSources(context, extra)
                 LyricsApi.extraSources = extra
-                // Turned off by hand: Genius is no longer asked even when nothing else has the song.
                 LyricsApi.extraSourcesOff = !extra
                 LyricsApi.forgetAll()
                 onDismiss()
                 onReload()
             },
         )
-        if (canPickSource) DropdownMenuItem(text = { Text(stringResource(R.string.lyrics_other_source)) }, onClick = { onDismiss(); onPickSource() })
+        if (canPickSource) {
+            HorizontalDivider(color = dividerColor)
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.lyrics_other_source), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
+                onClick = { onDismiss(); onPickSource() },
+            )
+        }
+        HorizontalDivider(color = dividerColor)
         val isAm = com.music.spotui.data.preferences.LyricsAnimationPref.style == com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC
-        DropdownMenuItem(
-            text = {
-                Column {
-                    Text(stringResource(R.string.settings_lyrics_animation_title))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(
+                stringResource(R.string.settings_lyrics_animation_title),
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(com.music.spotui.ui.theme.tone(0xFF2B2B2B))
+                    .padding(3.dp),
+            ) {
+                listOf(
+                    true to "Apple Music",
+                    false to "Spotify",
+                ).forEach { (amOption, label) ->
+                    val active = isAm == amOption
                     Text(
-                        stringResource(if (isAm) R.string.settings_lyrics_animation_am else R.string.settings_lyrics_animation_classic),
-                        fontSize = 12.sp,
-                        color = Color.Gray,
+                        text = label,
+                        color = if (active) Color.Black else Color(0xFFB3B3B3),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (active) accent else Color.Transparent)
+                            .clickable {
+                                com.music.spotui.data.preferences.LyricsAnimationPref.set(
+                                    context,
+                                    if (amOption) com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC
+                                    else com.music.spotui.data.preferences.LyricsAnimationPref.Style.SPOTIFY,
+                                )
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
-            },
-            trailingIcon = { if (isAm) Icon(Icons.Default.Check, contentDescription = null) },
-            onClick = {
-                com.music.spotui.data.preferences.LyricsAnimationPref.set(
-                    context,
-                    if (isAm) com.music.spotui.data.preferences.LyricsAnimationPref.Style.SPOTIFY
-                    else com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC,
-                )
-                onDismiss()
-            },
+            }
+        }
+        HorizontalDivider(color = dividerColor)
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.lyrics_reload), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
+            onClick = { onDismiss(); onReload() },
         )
-        DropdownMenuItem(text = { Text(stringResource(R.string.lyrics_reload)) }, onClick = { onDismiss(); onReload() })
     }
 }
 

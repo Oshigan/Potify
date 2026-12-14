@@ -2,22 +2,34 @@ package com.music.spotui.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -70,48 +82,158 @@ import kotlinx.serialization.json.jsonPrimitive
 @Composable
 internal fun authorLine(author: String, repo: String?): String {
     val owner = repo?.let { app.myspoti.extensions.GitHubRepo.parse(it)?.owner }
-    return if (owner != null) stringResource(R.string.update_author_owner, author, owner) else stringResource(R.string.update_author_unverified, author)
+    return if (owner != null) stringResource(R.string.extension_author_short, author, owner) else stringResource(R.string.update_author_unverified, author)
 }
 
 /** Updates from the repository are refused: its host ids changed (re-registered or transferred). */
 @Composable
 internal fun RepoChangedWarning() {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(Warning.copy(alpha = 0.10f)).padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(Warning.copy(alpha = 0.10f)).padding(12.dp)) {
         Text(stringResource(R.string.update_repo_changed_title), color = Warning, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text(stringResource(R.string.update_repo_changed_body), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
-/** Icon, name, author, version and category: the top of both detail pages. */
+/** Icon, name, author, version, category, and optional downloads/rating row matching extension detail redesign. */
 @Composable
-private fun Header(id: String, name: String, author: String, repo: String?, version: String, category: app.myspoti.extensions.Category, iconUrl: String?, iconBytes: ByteArray?) {
+private fun Header(
+    id: String,
+    name: String,
+    author: String,
+    repo: String?,
+    version: String,
+    category: app.myspoti.extensions.Category,
+    iconUrl: String?,
+    iconBytes: ByteArray?,
+    downloadsCount: Long? = null,
+    rating: app.myspoti.extensions.Rating? = null,
+) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
         ExtIcon(id, name, iconUrl, iconBytes, 72.dp)
-        Column(Modifier.padding(start = 16.dp)) {
+        Column(Modifier.padding(start = 16.dp).weight(1f)) {
             Text(name, color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-            Text(authorLine(author, repo), color = AppMuted, fontSize = 13.sp, maxLines = 1)
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                VersionPill(version)
-                ExtPill(stringResource(categoryLabel(category)), AppAccent, AppAccent.copy(alpha = 0.15f))
+            Text(authorLine(author, repo), color = Color(0xFFB8C4BC), fontSize = 13.5.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                val versionLabel = if (version.startsWith("v")) version else "v$version"
+                ExtPill(versionLabel, Color(0xFFD4D4D4), tone(0xFF282828))
+                ExtPill(stringResource(categoryLabel(category)), Color(0xFFD4D4D4), tone(0xFF282828))
+                downloadsCount?.takeIf { it > 0 }?.let { d ->
+                    val formatted = remember(d) { java.text.NumberFormat.getIntegerInstance().format(d) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = AppMuted, modifier = Modifier.size(14.dp))
+                        Text(stringResource(R.string.extension_downloads, formatted), color = AppMuted, fontSize = 11.5.sp, maxLines = 1)
+                    }
+                }
+            }
+            if (rating != null && rating.votes > 0) {
+                Text(
+                    stringResource(R.string.extension_rating, "%.1f".format(app.myspoti.extensions.Ranking.stars(rating)), rating.votes),
+                    color = AppMuted,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
     }
 }
 
-/** Its actions as icons with the author's reasons, critical ones first and highlighted; the warning when there is one. */
+/** Circular share button paired beside the primary extension CTA. */
+@Composable
+private fun ShareExtensionButton(name: String, homepage: String?, repo: String?) {
+    val ctx = LocalContext.current
+    val url = homepage?.takeIf { it.startsWith("https://") }
+        ?: repo?.let { "https://github.com/$it" }
+    OutlinedButton(
+        onClick = {
+            val text = if (url != null) "$name\n$url" else name
+            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+            runCatching { ctx.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        },
+        shape = CircleShape,
+        contentPadding = PaddingValues(0.dp),
+        border = BorderStroke(1.dp, tone(0xFF3E3E3E)),
+        modifier = Modifier.size(46.dp),
+    ) {
+        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = stringResource(R.string.action_share_label), tint = AppText, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** About section with inline link formatting and a translate toggle shown ONLY for non-English descriptions. */
+@Composable
+private fun AboutSection(description: String, homepage: String?) {
+    if (description.isBlank() && homepage.isNullOrBlank()) return
+    val ctx = LocalContext.current
+    val tr = rememberDescriptionTranslation(description)
+    val urlInDesc = remember(description) { Regex("""https?://[^\s)]+""").find(description)?.value }
+    val linkUrl = homepage?.takeIf { it.startsWith("https://") } ?: urlInDesc
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+    ) {
+        Text(stringResource(R.string.extension_about), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        TranslateDescriptionIcon(tr, iconSize = 19.dp)
+    }
+    if (tr.text.isNotBlank()) {
+        Text(
+            tr.text,
+            color = AppText.copy(alpha = 0.88f),
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+        )
+    }
+    if (!linkUrl.isNullOrBlank()) {
+        val shortHost = remember(linkUrl) {
+            linkUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')
+        }
+        Text(
+            text = stringResource(R.string.extension_visit_link, shortHost),
+            color = AppAccent,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl))) } }
+                .padding(vertical = 2.dp),
+        )
+    }
+}
+
+/** Its actions as icons with the author's reasons, critical ones first; warning box if any are critical. */
 @Composable
 private fun ActionsList(asks: List<Ask>) {
+    if (asks.isEmpty()) return
     ExtSection(R.string.actions_title)
     Column(Modifier.padding(horizontal = 20.dp)) { asks.sortedByDescending { it.critical }.forEach { ActionRow(it) } }
-    if (asks.any { it.critical }) Text(stringResource(R.string.actions_critical_warning), color = Warning, fontSize = 12.sp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(10.dp)).background(Warning.copy(alpha = 0.10f)).padding(12.dp))
+    if (asks.any { it.critical }) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF241A0B))
+                .border(1.dp, Warning.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+        ) {
+            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Warning, modifier = Modifier.size(18.dp).padding(top = 1.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(R.string.actions_critical_warning), color = Color(0xFFE5B475), fontSize = 12.5.sp, lineHeight = 18.sp)
+        }
+    }
 }
 
 @Composable
 private fun Detail(label: Int, value: String, mono: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 3.dp)) {
-        Text(stringResource(label), color = AppMuted, fontSize = 12.sp, modifier = Modifier.width(110.dp))
-        Text(value, color = AppText, fontSize = 12.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default)
+        Text(stringResource(label), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.width(116.dp))
+        Text(value, color = AppText.copy(alpha = 0.85f), fontSize = 12.5.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default)
     }
 }
 
@@ -119,8 +241,26 @@ private fun Detail(label: Int, value: String, mono: Boolean = false) {
 @Composable
 internal fun Tags(tags: List<String>) {
     if (tags.isEmpty()) return
-    FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        tags.forEach { ExtPill("#$it", AppMuted, tone(0xFF2A2A2A)) }
+    FlowRow(
+        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tags.forEach { raw ->
+            val label = remember(raw) {
+                raw.replace('-', ' ').replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+            Text(
+                label,
+                color = Color(0xFFD2D2D2),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(tone(0xFF262626))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
     }
 }
 
@@ -128,9 +268,16 @@ internal fun Tags(tags: List<String>) {
 private fun HomepageButton(url: String?) {
     val ctx = LocalContext.current
     url?.takeIf { it.startsWith("https://") }?.let {
-        TextButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text(stringResource(R.string.extension_homepage), color = AppAccent)
-        }
+        Text(
+            stringResource(R.string.extension_visit_homepage),
+            color = AppAccent,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -148,7 +295,7 @@ fun ExtensionEntryScreen(navController: NavController, id: String) {
     LaunchedEffect(registry.repositories) { ExtensionStore.refresh(registry.repositories) }
     val found = Store.newest(ExtensionStore.read())[id]
 
-    Page(null, navController, title = found?.second?.name ?: id) {
+    Page(null, navController, title = found?.second?.name ?: id, headerGradient = found != null, showTopTitle = found == null) {
         if (found == null) {
             Text(stringResource(R.string.extension_not_listed), color = AppMuted, modifier = Modifier.padding(20.dp))
             return@Page
@@ -157,38 +304,49 @@ fun ExtensionEntryScreen(navController: NavController, id: String) {
         val installed = registry.find(id)
         val action = Store.action(e, installed?.versionCode, appVersion)
         val m = e.preview()
-        Header(e.id, e.name, e.author, e.repo, e.version, e.category(), iconOf(repo, e), installed?.let { Extensions.pkg(id)?.icon })
-        if (e.repo != null) {
-            LaunchedEffect(e.repo) { ExtensionStore.loadDownloads(e.repo!!) }
-            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                RatingLine(e.repo?.let { ratings[it] })
-                e.repo?.let { downloads[it] }?.let { Text("  ·  " + stringResource(R.string.extension_downloads, it.toString()), color = AppMuted, fontSize = 11.sp) }
+        e.repo?.let { r -> LaunchedEffect(r) { ExtensionStore.loadDownloads(r) } }
+        Header(
+            id = e.id,
+            name = e.name,
+            author = e.author,
+            repo = e.repo,
+            version = e.version,
+            category = e.category(),
+            iconUrl = iconOf(repo, e),
+            iconBytes = installed?.let { Extensions.pkg(id)?.icon },
+            downloadsCount = e.repo?.let { downloads[it] },
+            rating = e.repo?.let { ratings[it] },
+        )
+        e.repo?.let { RateButtons(it) }
+        if (action == StoreAction.INCOMPATIBLE) Text(incompatibleLine(e), color = Warning, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        if (action == StoreAction.UPDATE && installed != null) Text(stringResource(R.string.extension_update_from, installed.version, e.version), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Box(Modifier.weight(1f)) {
+                StateButton(action, id in busy, large = true,
+                    onInstall = { scope.launch { installFromStore(ctx, repo, e) } },
+                    onOpen = { navController.navigate(installedRoute(id)) })
             }
-            RateButtons(e.repo!!)
+            ShareExtensionButton(e.name, e.homepage, e.repo)
         }
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-            if (action == StoreAction.INCOMPATIBLE) Text(incompatibleLine(e), color = Warning, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
-            if (action == StoreAction.UPDATE && installed != null) Text(stringResource(R.string.extension_update_from, installed.version, e.version), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
-            StateButton(action, id in busy, large = true,
-                onInstall = { scope.launch { installFromStore(ctx, repo, e) } },
-                onOpen = { navController.navigate(installedRoute(id)) })
-        }
-        if (e.description.isNotBlank()) Text(e.description, color = AppText, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        AboutSection(e.description, e.homepage)
         Tags(e.tags)
         if (e.changelog.isNotBlank()) {
             ExtSection(R.string.extension_changelog)
-            Text(e.changelog, color = AppText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            Text(e.changelog, color = AppText.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
         }
-        incompatibleWith(e, registry)?.let { Text(it, color = Warning, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
+        incompatibleWith(e, registry)?.let { Text(it, color = Warning, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         ActionsList(m.asksShown())
         ExtDivider()
-        ExtSection(R.string.extension_details)
+        ExtSection(R.string.extension_details_links)
         e.updatedAt?.let { Detail(R.string.extension_detail_updated, it.take(10)) }
         e.minAppVersion?.let { Detail(R.string.extension_detail_min_app, it) }
         if (e.size > 0) Detail(R.string.extension_detail_size, "${(e.size + 1023) / 1024} KB")
-        // What the package will be checked against when it is downloaded (the rest is on the store's list and, once installed, here).
         if (e.sha256.isNotBlank()) Detail(R.string.extension_detail_sha, e.sha256.take(16) + "…", mono = true)
-        Row(Modifier.padding(horizontal = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             HomepageButton(e.homepage)
             ReportButton(e.id, e.version, e.repo, e.sha256.ifBlank { null })
         }
@@ -210,6 +368,8 @@ fun ExtensionScreen(navController: NavController, id: String) {
     val repos by ExtensionStore.repos.collectAsState()
     val busy by ExtensionStore.busy.collectAsState()
     val checking by ExtensionUpdates.checking.collectAsState()
+    val ratings by ExtensionStore.ratings.collectAsState()
+    val downloads by ExtensionStore.downloads.collectAsState()
     LaunchedEffect(registry.repositories) { ExtensionStore.refresh(registry.repositories) }
     val e = registry.find(id)
     val pkg = remember(id, e?.sha256) { Extensions.pkg(id) }
@@ -218,16 +378,54 @@ fun ExtensionScreen(navController: NavController, id: String) {
     var uninstall by remember { mutableStateOf(false) }
     val enable = rememberEnabler()
 
-    Page(null, navController, title = e?.name ?: id) {
+    Page(null, navController, title = e?.name ?: id, headerGradient = e != null && m != null, showTopTitle = e == null || m == null) {
         if (e == null || m == null) {
             Text(stringResource(R.string.extensions_none), color = AppMuted, modifier = Modifier.padding(20.dp))
             return@Page
         }
-        Header(e.id, e.name, e.author, e.origin?.repo, e.version, m.category(), null, pkg.icon)
+        e.origin?.repo?.let { r -> LaunchedEffect(r) { ExtensionStore.loadDownloads(r) } }
+        Header(
+            id = e.id,
+            name = e.name,
+            author = e.author,
+            repo = e.origin?.repo,
+            version = e.version,
+            category = m.category(),
+            iconUrl = null,
+            iconBytes = pkg.icon,
+            downloadsCount = e.origin?.repo?.let { downloads[it] },
+            rating = e.origin?.repo?.let { ratings[it] },
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        ) {
+            if (Extensions.hasPage(id)) {
+                androidx.compose.material3.Button(
+                    onClick = { navController.navigate(extensionPageRoute(id)) },
+                    shape = RoundedCornerShape(50),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = Color.Black),
+                    modifier = Modifier.weight(1f).height(46.dp),
+                ) {
+                    Text(stringResource(R.string.ext_open_page), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { uninstall = true },
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, Warning.copy(alpha = 0.6f)),
+                    modifier = Modifier.weight(1f).height(46.dp),
+                ) {
+                    Text(stringResource(R.string.extension_uninstall), color = Warning, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            ShareExtensionButton(e.name, m.homepage, e.origin?.repo)
+        }
         if (e.updateBlocked != null || ExtensionStore.identityChanged(e)) RepoChangedWarning()
 
         if (e.sourceGone) Text(stringResource(R.string.extension_source_gone), color = Warning, fontSize = 12.sp,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Warning.copy(alpha = 0.10f)).padding(12.dp))
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Warning.copy(alpha = 0.10f)).padding(12.dp))
         // A GitHub update that asks more than the user accepted: what it changes, Accept / Keep current.
         // Unticked actions left from before installs granted everything: paused until one OK.
         val refused = Grants.refused(e, m)
@@ -243,7 +441,7 @@ fun ExtensionScreen(navController: NavController, id: String) {
             val (repo, entry) = listed
             val action = Store.action(entry, e.versionCode, appVersion)
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(AppAccent.copy(alpha = 0.10f)).padding(12.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(AppAccent.copy(alpha = 0.10f)).padding(12.dp),
             ) {
                 Text(stringResource(R.string.extension_update_from, e.version, entry.version), color = AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 if (entry.changelog.isNotBlank()) Text(entry.changelog, color = AppMuted, fontSize = 12.sp, maxLines = 4, modifier = Modifier.padding(top = 2.dp))
@@ -261,18 +459,15 @@ fun ExtensionScreen(navController: NavController, id: String) {
             e.enabled,
             detailColor = state?.second ?: AppMuted,
         ) { enable(id, it) }
-        if (m.description.isNotBlank()) Text(m.description, color = AppText, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+        AboutSection(m.description, m.homepage)
         Tags(m.tags)
         if (m.changelog.isNotBlank()) {
             ExtSection(R.string.extension_changelog)
-            Text(m.changelog, color = AppText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            Text(m.changelog, color = AppText.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
         }
         ExtDivider()
 
-        if (Extensions.hasPage(id)) OutlinedButton(onClick = { navController.navigate(extensionPageRoute(id)) }, border = BorderStroke(1.dp, AppAccent.copy(alpha = 0.6f)),
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) { Text(stringResource(R.string.ext_open_page), color = AppAccent) }
-        ExtSection(R.string.actions_title)
-        Column(Modifier.padding(horizontal = 20.dp)) { m.asksShown().sortedByDescending { it.critical }.forEach { a -> ActionRow(a) } }
+        ActionsList(m.asksShown())
         // Writes allowed for good from a confirmation ("Always"): each one revocable here.
         if (e.rawGrants.isNotEmpty()) {
             Text(stringResource(R.string.ext_grants_title), color = AppText, fontSize = 14.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp))
@@ -290,7 +485,7 @@ fun ExtensionScreen(navController: NavController, id: String) {
             m.settings.forEach { s -> networkEditors(id, s).forEach { SettingEditor(id, it) } }
         }
         ExtDivider()
-        ExtSection(R.string.extension_details)
+        ExtSection(R.string.extension_details_links)
         Detail(R.string.extension_detail_id, e.id, mono = true)
         Detail(R.string.extension_detail_source, e.source)
         e.origin?.let { o ->
@@ -302,27 +497,31 @@ fun ExtensionScreen(navController: NavController, id: String) {
             if (e.origin != null) TextButton(enabled = id !in checking, onClick = {
                 scope.launch {
                     val r = ExtensionUpdates.check(id, manual = true)
-                    android.widget.Toast.makeText(ctx, ctx.getString(checkResult(r)), android.widget.Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, ctx.getString(checkResult(r)), Toast.LENGTH_SHORT).show()
                 }
             }) { Text(stringResource(R.string.extension_check_updates), color = AppAccent) }
             e.previous?.let { prev ->
                 TextButton(onClick = {
                     scope.launch {
                         runCatching { ExtensionUpdates.revert(id) }
-                            .onSuccess { android.widget.Toast.makeText(ctx, ctx.getString(R.string.extension_reverted, prev.version), android.widget.Toast.LENGTH_SHORT).show() }
+                            .onSuccess { Toast.makeText(ctx, ctx.getString(R.string.extension_reverted, prev.version), Toast.LENGTH_SHORT).show() }
                             .onFailure { toastError(ctx, it) }
                     }
                 }) { Text(stringResource(R.string.extension_revert, prev.version), color = AppAccent) }
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
+            HomepageButton(m.homepage)
             ReportButton(e.id, e.version, e.origin?.repo, e.sha256)
         }
         Row(Modifier.padding(horizontal = 12.dp)) {
-            HomepageButton(m.homepage)
             if (listed != null) TextButton(onClick = { navController.navigate(storeRoute(id)) }) { Text(stringResource(R.string.extension_see_in_store), color = AppAccent) }
             TextButton(onClick = pickFile) { Text(stringResource(R.string.extension_update_file), color = AppAccent) }
         }
-        OutlinedButton(onClick = { uninstall = true }, border = BorderStroke(1.dp, Warning.copy(alpha = 0.6f)), modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-            Text(stringResource(R.string.extension_uninstall), color = Warning)
+        if (Extensions.hasPage(id)) {
+            OutlinedButton(onClick = { uninstall = true }, border = BorderStroke(1.dp, Warning.copy(alpha = 0.6f)), modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                Text(stringResource(R.string.extension_uninstall), color = Warning)
+            }
         }
         ExtDivider()
 
@@ -562,9 +761,16 @@ private fun ChangeRow(c: app.myspoti.extensions.Change) {
 @Composable
 private fun ReportButton(id: String, version: String, repo: String?, sha256: String?) {
     val ctx = LocalContext.current
-    TextButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.myspoti.extensions.GitHub.reportUrl(id, version, repo, sha256)))) } }) {
-        Text(stringResource(R.string.extension_report), color = Warning)
-    }
+    Text(
+        stringResource(R.string.extension_report_full),
+        color = AppMuted,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.myspoti.extensions.GitHub.reportUrl(id, version, repo, sha256)))) } }
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+    )
 }
 
 /** 👍 / 👎 on the extension's ratings issue; hidden while the GitHub OAuth app is not set ([app.myspoti.extensions.GitHubAuth.enabled]). */

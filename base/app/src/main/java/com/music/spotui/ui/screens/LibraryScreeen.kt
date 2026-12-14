@@ -47,7 +47,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -259,7 +258,7 @@ fun LibraryScreen(navController: NavController) {
                     .background(tone(0xFF252525))
                     .padding(horizontal = 12.dp),
             ) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF888888), modifier = Modifier.size(18.dp))
+                Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, tint = Color(0xFF888888), modifier = Modifier.size(18.dp))
                 val searchFocus = remember { FocusRequester() }
                 BasicTextField(
                     value = searchQuery,
@@ -448,7 +447,17 @@ fun SumUpLibraryScreen(
     var itemMenu by remember { mutableStateOf<LibraryEntry?>(null) }
     itemMenu?.let { LibraryItemSheet(it, onDismiss = { itemMenu = null }, onChanged = onChanged) }
     if (entries.isEmpty() && followedArtists.isEmpty() && note == null) {
-        Box(modifier = Modifier.padding(20.dp, 40.dp)) { Snackbar(showMessage = stringResource(R.string.library_empty)) }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.library_empty),
+                color = AppMuted,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
         return
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -696,7 +705,17 @@ fun LibraryGridScreen(
     onRetry: (() -> Unit)? = null,
 ) {
     if (entries.isEmpty() && followedArtists.isEmpty() && note == null) {
-        Box(modifier = Modifier.padding(20.dp, 40.dp)) { Snackbar(showMessage = stringResource(R.string.library_empty)) }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.library_empty),
+                color = AppMuted,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
         return
     }
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()

@@ -552,11 +552,17 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     /** Keeps the Wi-Fi out of power save while a network stream loads (see [PlaybackLocks]). */
+    @Suppress("DEPRECATION")
     private fun holdWifi(on: Boolean) {
         runCatching {
             if (on) {
+                val mode = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
                 val wifi = wifiLock ?: applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-                    .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Myspoti:playback")
+                    .createWifiLock(mode, "Myspoti:playback")
                     .apply { setReferenceCounted(false) }.also { wifiLock = it }
                 if (!wifi.isHeld) wifi.acquire()
             } else {

@@ -46,7 +46,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Equalizer
@@ -63,7 +68,11 @@ import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -94,6 +103,7 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.screens.ExplicitBadge
+import com.music.spotui.ui.theme.AppSans
 
 private val Green: Color get() = com.music.spotui.ui.theme.AppAccent
 private val SheetColor: androidx.compose.ui.graphics.Color get() = tone(0xFF282828)
@@ -202,63 +212,198 @@ private fun deviceIcon(type: String): ImageVector = when (type.uppercase()) {
 @Composable
 fun DevicesSheet(onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     var devices by remember { mutableStateOf<List<SongPlayer.ConnectDevice>?>(null) }
     var quality by remember { mutableStateOf(false) }
+    var joinPromptRaw by remember { mutableStateOf<String?>(null) }
+    val jam = app.myspoti.host.android.MyspotiRuntime.api.jam
+    val jamSession by jam.session.collectAsState()
     LaunchedEffect(Unit) { devices = SongPlayer.devices() }
     val remote = SongPlayer.activeDevice.value
+    val castDevice = com.music.spotui.cast.CastPlayback.device.value
     val route = rememberAudioRoute()
     val headphones = remote == null && route.kind != AudioRoute.Kind.SPEAKER
     if (quality) QualitySheet(onDismiss = { quality = false })
-    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = SheetColor) {
-        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
-            Text(
-                stringResource(R.string.listen_on),
-                color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
-            // The output playing now, the song, and its quality (tap: what plays, and change it).
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(16.dp)).background(tone(0xFF333333)).padding(16.dp),
+    joinPromptRaw?.let { raw ->
+        RoomJoinPromptSheet(
+            joinInput = raw,
+            onJoined = {
+                joinPromptRaw = null
+                onDismiss()
+                RoomUi.open.value = true
+            },
+            onDismiss = { joinPromptRaw = null },
+        )
+    }
+    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF121212)) {
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterEnd)) {
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
+                }
+            }
+            // Top "Current device" container card with Start a Room button matching Spotify's Connect drawer (img3).
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0f to Color(0xFF162C1D),
+                            0.55f to tone(0xFF212422),
+                            1f to tone(0xFF1F211F),
+                        ),
+                    )
+                    .padding(16.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(activeDeviceLabel(), color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (remote == null) Text(
-                            stringResource(streamingLabel(com.music.spotui.data.preferences.getStreamingQuality(context, com.music.spotui.data.DataSaver.metered))),
-                            color = Color(0xFFDDDDDD), fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF4A4A4A))
-                                .clickable { quality = true }.padding(horizontal = 6.dp, vertical = 2.dp),
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                when {
+                                    castDevice != null -> Icons.Default.Cast
+                                    remote != null -> deviceIcon(remote.type)
+                                    headphones -> Icons.Default.Headphones
+                                    else -> Icons.Default.Smartphone
+                                },
+                                contentDescription = null,
+                                tint = Green,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.room_current_device),
+                                color = AppText,
+                                fontFamily = AppSans,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Text(
+                            text = activeDeviceLabel(),
+                            color = AppMuted,
+                            fontFamily = AppSans,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp),
                         )
                     }
-                    val title = Graph.currentSongState.title.value
-                    if (title.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                        Icon(Icons.Default.Equalizer, null, tint = Green, modifier = Modifier.size(16.dp))
-                        Text("$title — ${Graph.currentSongState.singer.value}", color = Green, fontSize = 14.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+                    if (remote == null) {
+                        Text(
+                            stringResource(streamingLabel(com.music.spotui.data.preferences.getStreamingQuality(context, com.music.spotui.data.DataSaver.metered))),
+                            color = AppText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable { quality = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
                     }
                 }
-                Icon(
-                    when {
-                        com.music.spotui.cast.CastPlayback.device.value != null -> Icons.Default.Cast
-                        remote != null -> deviceIcon(remote.type)
-                        headphones -> Icons.Default.Headphones
-                        else -> Icons.Default.Smartphone
-                    },
-                    contentDescription = null, tint = Green, modifier = Modifier.padding(start = 12.dp).size(40.dp),
+                HorizontalDivider(
+                    color = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier.padding(vertical = 14.dp),
                 )
+                val activeRoom = jamSession
+                if (activeRoom != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (activeRoom.members.isNotEmpty()) {
+                            RoomAvatarCluster(members = activeRoom.members, avatarSize = 28.dp)
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.jam_title), color = AppText, fontFamily = AppSans, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.jam_members, activeRoom.members.size), color = Green, fontFamily = AppSans, fontSize = 12.sp)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Green)
+                                .clickable {
+                                    onDismiss()
+                                    RoomUi.open.value = true
+                                }
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                        ) {
+                            Icon(Icons.Default.GraphicEq, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.room_open), color = Color.Black, fontFamily = AppSans, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Green)
+                                .clickable {
+                                    com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context).startScan()
+                                        .addOnSuccessListener { code ->
+                                            val raw = code.rawValue.orEmpty()
+                                            launchRoomJoinFromInput(context, scope, raw, emptyRes = R.string.room_invalid_link) { joinPromptRaw = it }
+                                        }
+                                        .addOnFailureListener {
+                                            android.widget.Toast.makeText(context, context.getString(R.string.jam_failed), android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color.Black, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(stringResource(R.string.jam_scan), color = Color.Black, fontFamily = AppSans, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .clickable {
+                                    val clip = context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
+                                    val raw = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    launchRoomJoinFromInput(context, scope, raw) { joinPromptRaw = it }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.ContentPaste, contentDescription = null, tint = AppText, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.jam_paste_link), color = AppText, fontFamily = AppSans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.height(4.dp))
+
+            Spacer(Modifier.height(18.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.room_select_device),
+                    color = AppText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (devices == null) {
+                    Spacer(Modifier.width(10.dp))
+                    CircularProgressIndicator(color = AppMuted, strokeWidth = 1.8.dp, modifier = Modifier.size(14.dp))
+                }
+            }
+
             val list = devices
             val self = list?.firstOrNull { it.isSelf }
-            // This phone's speaker: from headphones (the system's output picker), or back from a Connect device.
             if (remote != null || headphones) DeviceRow(Icons.Default.Smartphone, stringResource(R.string.connect_phone_is_self), null) {
                 if (remote != null) self?.let { SongPlayer.transferTo(it) } else AudioRoute.pickOutput(context)
                 onDismiss()
             }
-            // The headphones this phone plays into, while a Connect device has the music.
             if (remote != null && route.kind != AudioRoute.Kind.SPEAKER || headphones) DeviceRow(
                 Icons.Default.Headphones,
                 if (route.kind == AudioRoute.Kind.BLUETOOTH) route.name.ifBlank { stringResource(R.string.label_bluetooth) } else stringResource(R.string.headphones),
@@ -268,32 +413,58 @@ fun DevicesSheet(onDismiss: () -> Unit) {
                 if (remote != null) self?.let { SongPlayer.transferTo(it) } else AudioRoute.pickOutput(context)
                 onDismiss()
             }
-            if (list == null) {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Green, modifier = Modifier.size(28.dp))
-                }
-            } else {
+            if (list != null) {
                 list.filter { !it.isSelf && !it.isActive }.forEach { d ->
                     DeviceRow(deviceIcon(d.type), d.name, null) { SongPlayer.transferTo(d); onDismiss() }
                 }
                 if (list.none { !it.isSelf } && !headphones && remote == null && com.music.spotui.cast.CastDiscovery.devices.isEmpty() &&
-                    com.music.spotui.connect.LanDiscovery.devices.isEmpty() && com.music.spotui.cast.CastPlayback.device.value == null)
-                    Text(stringResource(R.string.no_devices), color = AppText.copy(alpha = 0.7f), modifier = Modifier.padding(20.dp))
+                    com.music.spotui.connect.LanDiscovery.devices.isEmpty() && castDevice == null) {
+                    Text(stringResource(R.string.no_devices), color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                }
             }
-            // Spotify Connect devices of the network that are not logged in to the account yet.
             com.music.spotui.connect.LanDeviceRows()
-            // Cast devices, for Myspoti's own songs (Spotify's go through Spotify Connect above).
             com.music.spotui.cast.CastDeviceRows(onDismiss)
-            JamSection(onDismiss)
-            // Bluetooth: pair or pick headphones and speakers in the system settings.
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(12.dp)).background(tone(0xFF333333))
-                    .clickable { AudioRoute.openBluetooth(context) }.padding(14.dp),
+            DeviceRow(Icons.Default.Bluetooth, stringResource(R.string.room_bluetooth_fallback), null) {
+                AudioRoute.openBluetooth(context)
+            }
+
+            // Bottom device volume slider matching img3.
+            val audioManager = remember(context) { context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+            val maxSysVol = remember(audioManager) { audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+            var sliderVol by remember(remote, castDevice) {
+                mutableStateOf(
+                    when {
+                        castDevice != null -> com.music.spotui.cast.CastPlayback.volume.floatValue
+                        remote != null -> (SongPlayer.remoteVolume / 100f).coerceIn(0f, 1f)
+                        else -> (audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxSysVol).coerceIn(0f, 1f)
+                    },
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 20.dp, top = 8.dp),
             ) {
-                Icon(Icons.Default.Bluetooth, null, tint = Green, modifier = Modifier.size(26.dp))
-                Text(stringResource(R.string.label_bluetooth), color = Green, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = AppMuted, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Slider(
+                    value = sliderVol,
+                    onValueChange = { v ->
+                        sliderVol = v
+                        when {
+                            castDevice != null -> com.music.spotui.cast.CastPlayback.setVolume(v)
+                            remote != null -> SongPlayer.setRemoteVolume((v * 100).toInt())
+                            else -> runCatching {
+                                audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (v * maxSysVol).toInt().coerceIn(0, maxSysVol), 0)
+                            }
+                        }
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Green,
+                        inactiveTrackColor = tone(0xFF3E3E3E),
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
@@ -389,130 +560,10 @@ internal fun codecName(mime: String): String = when {
     else -> mime.substringBefore(';').substringAfter('/').uppercase()
 }
 
-/** Standalone modal sheet for Spotify Jam ("Listen Together"), opened from the sidebar drawer. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Standalone modal sheet for Room ("Listen Together"), opened from the sidebar drawer or device picker. */
 @Composable
 fun JamSheet(onDismiss: () -> Unit) {
-    LookSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = tone(0xFF282828),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(Modifier.windowInsetsPadding(WindowInsets.navigationBars))
-                .padding(bottom = 16.dp),
-        ) {
-            JamSection(onDismiss)
-        }
-    }
-}
-
-/** Spotify Jam: listen together. Free accounts can join (Spotify keeps starting one to Premium). */
-@Composable
-private fun JamSection(onDismiss: () -> Unit) {
-    val jam = app.myspoti.host.android.MyspotiRuntime.api.jam
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val session by jam.session.collectAsState()
-    val availability by androidx.compose.runtime.produceState<app.myspoti.api.JamAvailability?>(null) {
-        value = runCatching { jam.refresh(); jam.availability() }.getOrDefault(app.myspoti.api.JamAvailability.UNKNOWN)
-    }
-    fun failed() = android.widget.Toast.makeText(context, context.getString(R.string.jam_failed), android.widget.Toast.LENGTH_SHORT).show()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Text(stringResource(R.string.jam_title), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        val s = session
-        if (s != null) {
-            Text(stringResource(R.string.jam_members, s.members.size), color = Green, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-            // A member: where the music plays, as Spotify let this phone in (see JamSession.listensHere).
-            if (!s.isHost) Text(stringResource(if (s.listensHere) R.string.jam_plays_here else R.string.jam_plays_on_host),
-                color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
-            Text(stringResource(R.string.jam_invite), color = AppText, fontSize = 15.sp,
-                modifier = Modifier.fillMaxWidth().clickable {
-                    scope.launch {
-                        val url = runCatching { jam.inviteLink() }.getOrNull() ?: return@launch failed()
-                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, url)
-                        context.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
-                }.padding(vertical = 10.dp))
-            Text(stringResource(R.string.jam_leave), color = AppText, fontSize = 15.sp,
-                modifier = Modifier.fillMaxWidth().clickable {
-                    scope.launch { runCatching { if (s.isHost) jam.end() else jam.leave() }; onDismiss() }
-                }.padding(vertical = 10.dp))
-            return@Column
-        }
-        if (availability == app.myspoti.api.JamAvailability.AVAILABLE) Text(stringResource(R.string.jam_start), color = Green, fontSize = 15.sp,
-            modifier = Modifier.fillMaxWidth().clickable {
-                scope.launch { if (runCatching { jam.start() }.isFailure) failed() }
-            }.padding(vertical = 10.dp))
-        // Spotify refuses to start a Jam on a free account (FREE_USER_NOT_ALLOWED); joining one works.
-        if (availability == app.myspoti.api.JamAvailability.RESTRICTED && session == null) Text(stringResource(R.string.jam_start_premium),
-            color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
-        // Join: scan the QR code another phone shows in its Jam.
-        Text(stringResource(R.string.jam_scan), color = Green, fontSize = 15.sp,
-            modifier = Modifier.fillMaxWidth().clickable {
-                com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context).startScan()
-                    .addOnSuccessListener { code ->
-                        val raw = code.rawValue.orEmpty()
-                        joinJam(context, raw, onDismiss)
-                    }
-                    // No scanner on this phone (Play services missing or too old): say so.
-                    .addOnFailureListener { failed() }
-            }.padding(vertical = 10.dp))
-        // Join: an invite link copied from a message.
-        Text(stringResource(R.string.jam_paste_link), color = Green, fontSize = 15.sp,
-            modifier = Modifier.fillMaxWidth().clickable {
-                val clip = context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
-                val raw = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                joinJam(context, raw, onDismiss)
-            }.padding(vertical = 10.dp))
-    }
-}
-
-/**
- * Joins the Jam of the invite [raw] (a link, a QR code's text) on the app's scope, not the sheet's.
- * Reported: "Spotify refused the Jam" while the phone was in it: the sheet closes as soon as the
- * Jam's device shows up, which cancelled the join still waiting on the page, and that cancellation
- * was shown as a failure. Only an answer Spotify refused (or a link that is not one) says so now.
- */
-private fun joinJam(context: android.content.Context, raw: String, onDismiss: () -> Unit) {
-    fun failed() = android.widget.Toast.makeText(context.applicationContext, context.getString(R.string.jam_failed), android.widget.Toast.LENGTH_SHORT).show()
-    onDismiss()
-    app.myspoti.host.android.MyspotiRuntime.scope.launch {
-        // A short link (spotify.link) is followed to its token first.
-        val token = JamLinks.token(raw)
-            ?: return@launch kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { failed() }
-        val error = runCatching { app.myspoti.host.android.MyspotiRuntime.api.jam.join(token) }.exceptionOrNull()
-        if (error != null && error !is kotlinx.coroutines.CancellationException) {
-            AppLog.d("jam: join failed: ${error.message}")
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { failed() }
-        }
-    }
-}
-
-/** Jam invite codes: `open.spotify.com/socialsession/<token>`, or a spotify.link short link to it. */
-private object JamLinks {
-    private val http = okhttp3.OkHttpClient.Builder().followRedirects(true).build()
-
-    suspend fun token(raw: String): String? {
-        val url = if (raw.contains("spotify.link") || raw.contains("spoti.fi")) resolve(raw) ?: raw else raw
-        Regex("socialsession/([A-Za-z0-9_-]+)").find(url)?.let { return it.groupValues[1] }
-        Regex("spotify:socialsession:([A-Za-z0-9_-]+)").find(url)?.let { return it.groupValues[1] }
-        return null
-    }
-
-    /** Where a short link leads (its final URL after redirects). */
-    private suspend fun resolve(link: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        runCatching {
-            http.newCall(okhttp3.Request.Builder().url(link).header("user-agent", "Mozilla/5.0").build()).execute().use { r ->
-                val final = r.request.url.toString()
-                // Some short links answer with a page that holds the target in a meta refresh / link.
-                if (final.contains("socialsession")) final
-                else Regex("https://open\\.spotify\\.com/socialsession/[A-Za-z0-9_-]+").find(r.body.string())?.value ?: final
-            }
-        }.getOrNull()
-    }
+    RoomSheet(onDismiss = onDismiss)
 }
 
 // ── Sleep timer ──

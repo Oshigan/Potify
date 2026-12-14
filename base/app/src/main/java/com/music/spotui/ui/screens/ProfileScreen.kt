@@ -10,6 +10,7 @@ import com.music.spotui.ui.theme.tone
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,12 +24,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -241,8 +245,11 @@ fun ProfileScreen(navController: NavController, userId: String, userName: String
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (me) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                            .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 14.dp),
                     ) {
                         if (me) {
                             ProfilePillButton(stringResource(R.string.stats_listening_stats)) {
@@ -251,39 +258,26 @@ fun ProfileScreen(navController: NavController, userId: String, userName: String
                             ProfilePillButton(stringResource(R.string.extensions_title)) {
                                 navController.navigate(Routes.Extensions.route)
                             }
-                            var selfMenu by remember { mutableStateOf(false) }
-                            Box {
-                                Icon(
-                                    Icons.Default.MoreVert,
-                                    stringResource(R.string.profile_more_options),
-                                    tint = AppMuted,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .pressable(0.95f) { selfMenu = true }
-                                        .padding(8.dp)
-                                        .size(22.dp),
-                                )
-                                DropdownMenu(
-                                    expanded = selfMenu,
-                                    onDismissRequest = { selfMenu = false },
-                                    containerColor = tone(0xFF282828),
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.settings_title), color = AppText) },
-                                        onClick = {
-                                            selfMenu = false
-                                            navController.navigate(Routes.Settings.route)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.share_link), color = AppText) },
-                                        onClick = {
-                                            selfMenu = false
-                                            shareProfileLink(context, "https://open.spotify.com/user/$userId")
-                                        },
-                                    )
-                                }
-                            }
+                            Icon(
+                                Icons.Outlined.Settings,
+                                stringResource(R.string.settings_title),
+                                tint = AppText.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .pressable(0.95f) { navController.navigate(Routes.Settings.route) }
+                                    .padding(8.dp)
+                                    .size(22.dp),
+                            )
+                            Icon(
+                                Icons.Outlined.Share,
+                                stringResource(R.string.share_link),
+                                tint = AppText.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .pressable(0.95f) { shareProfileLink(context, "https://open.spotify.com/user/$userId") }
+                                    .padding(8.dp)
+                                    .size(22.dp),
+                            )
                         } else {
                             val f = following
                             if (f != null && blocked != true) {
@@ -475,6 +469,8 @@ private fun ProfilePillButton(
         color = AppText,
         fontSize = 13.5.sp,
         fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .border(1.dp, borderColor, RoundedCornerShape(50))

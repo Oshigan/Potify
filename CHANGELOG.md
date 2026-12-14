@@ -2,6 +2,14 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.1
+
+- **Room (Listen Together)**: Added Room listening sessions inside Devices & Connect, allowing you to scan a QR code or paste an invite link to join friends, with clearer error notices when a link is invalid.
+- **Redesigned Listening Stats**: Refreshed **Listening stats** with sleek pill tabs (`On Spotify` and `On this phone`), updated **Weeks**, **Months**, and **Past year** ranges with clean summary cards and track/artist chart views, and unified **Month**, **Year**, and **All time** breakdowns for on-device listening.
+- **Faster Playlists & Navigation**: Fixed an issue where opening a playlist for the first time could stay stuck on a loading screen, sped up playlist pickers with a smoother loading animation, and reduced wasted background work during rapid song skipping to save battery.
+- **Player, Lyrics & Search Polish**: Redesigned the lyrics options menu with inline **Apple Music / Spotify** animation switching, fixed brief line blur glitches while lyrics advance, let single-tapping a liked song remove it (and long-pressing open playlists), simplified **Settings -> Lyrics**, and unified Spotify's search icon across playlists and in-app search bars.
+- **Profile, Extensions & Onboarding**: Moved **Settings** and **Share** buttons directly beside **Extensions** on your profile, refreshed extension detail pages with inline translation for non-English descriptions and clearer status for incompatible add-ons, centered empty offline screens cleanly, and upgraded first-time onboarding with four distinct animated album columns inside a rounded backdrop.
+
 ## 1.4.0
 
 - **Redesigned App Experience**: Cleaner, modern layouts across Home, Settings, Extensions, Profiles, Search categories, and first-time setup, with unified typography throughout the app.

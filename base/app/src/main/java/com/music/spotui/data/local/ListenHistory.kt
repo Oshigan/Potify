@@ -121,7 +121,15 @@ object ListenHistory {
     /** The account [key] is removed from the phone: its history put aside goes with it. */
     fun forget(key: String) = synchronized(lock) { parked(key)?.delete(); Unit }
 
-    data class Ranked(val name: String, val subtitle: String, val cover: String, val count: Int, val minutes: Long)
+    data class Ranked(
+        val name: String,
+        val subtitle: String,
+        val cover: String,
+        val count: Int,
+        val minutes: Long,
+        val weeksInTop10: Int = 0,
+        val rankDelta: Int = 0,
+    )
 
     data class Recap(
         val listens: Int,
@@ -130,10 +138,30 @@ object ListenHistory {
         val topTracks: List<Ranked>,
         val topArtists: List<Ranked>,
         val topAlbums: List<Ranked>,
+        val uniqueArtists: Int = topArtists.size,
+        val uniqueTracks: Int = topTracks.size,
     )
 
     /** One calendar week of listening: its first day (local midnight, epoch ms) and the minutes played in it. */
     data class Week(val startMs: Long, val minutes: Long)
+
+    /** One calendar month of listening: its 1st day (local midnight, epoch ms) and minutes played in it. */
+    data class Month(val startMs: Long, val minutes: Long)
+
+    /** One calendar year of listening: the year number and minutes played in it. */
+    data class Year(val year: Int, val startMs: Long, val minutes: Long)
+
+    /** Summary of one completed/current calendar week for "Past weeks" rows. */
+    data class WeekSummary(
+        val startMs: Long,
+        val endMs: Long,
+        val minutes: Long,
+        val listens: Int,
+        val topTrack: Ranked?,
+        val topArtist: Ranked?,
+        val uniqueArtists: Int,
+        val uniqueTracks: Int,
+    )
 
     /** Minutes per week over the last [weeks] calendar weeks, oldest first, the current week last. */
     fun weekly(weeks: Int = 8, nowMs: Long = System.currentTimeMillis()): List<Week> = weekly(all(), weeks, nowMs)
@@ -168,29 +196,212 @@ object ListenHistory {
         }
     }
 
+    /** Minutes per calendar month over the last [months] months, oldest first, current month last. */
+    fun monthly(
+        months: Int = 12,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): List<Month> {
+        val listens = all()
+        val cal = java.util.Calendar.getInstance(zone).apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val starts = (0 until months).map { i ->
+            if (i > 0) cal.add(java.util.Calendar.MONTH, -1)
+            cal.timeInMillis
+        }.reversed()
+        val ends = starts.drop(1) + Long.MAX_VALUE
+        return starts.indices.map { i ->
+            val ms = listens.filter { it.atMs >= starts[i] && it.atMs < ends[i] && it.atMs <= nowMs }.sumOf { it.playedMs }
+            Month(starts[i], ms / 60_000)
+        }
+    }
+
+    /** Minutes per calendar year over recorded listens (up to [maxYears]), oldest first, current year last. */
+    fun yearly(
+        maxYears: Int = 6,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): List<Year> {
+        val listens = all().filter { it.atMs <= nowMs }
+        val cal = java.util.Calendar.getInstance(zone).apply { timeInMillis = nowMs }
+        val currentYear = cal.get(java.util.Calendar.YEAR)
+        val yearsPresent = listens.map { l ->
+            cal.timeInMillis = l.atMs
+            cal.get(java.util.Calendar.YEAR)
+        }.distinct().sorted()
+        val minYear = (yearsPresent.firstOrNull() ?: currentYear).coerceAtLeast(currentYear - maxYears + 1)
+        val range = (minYear..currentYear).toList()
+        return range.map { yr ->
+            val start = java.util.Calendar.getInstance(zone).apply {
+                set(yr, java.util.Calendar.JANUARY, 1, 0, 0, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val end = java.util.Calendar.getInstance(zone).apply {
+                set(yr + 1, java.util.Calendar.JANUARY, 1, 0, 0, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val ms = listens.filter { it.atMs >= start && it.atMs < end }.sumOf { it.playedMs }
+            Year(yr, start, ms / 60_000)
+        }
+    }
+
+    /** Completed recent weeks (newest first, excluding current week) for the "Past weeks" breakdown. */
+    fun pastWeekSummaries(
+        count: Int = 4,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): List<WeekSummary> = pastWeekSummariesFor(all(), count, nowMs, zone)
+
+    internal fun pastWeekSummariesFor(
+        list: List<Listen>,
+        count: Int = 4,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): List<WeekSummary> {
+        val firstDay = java.util.Calendar.getInstance(zone).firstDayOfWeek
+        val cal = java.util.Calendar.getInstance(zone).apply {
+            this.firstDayOfWeek = firstDay
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+            while (get(java.util.Calendar.DAY_OF_WEEK) != firstDay) add(java.util.Calendar.DAY_OF_MONTH, -1)
+        }
+        val summaries = ArrayList<WeekSummary>(count)
+        for (i in 1..count) {
+            val endInclusive = cal.timeInMillis - 1L
+            val endExclusive = cal.timeInMillis
+            cal.add(java.util.Calendar.WEEK_OF_YEAR, -1)
+            val start = cal.timeInMillis
+            val slice = list.filter { it.atMs >= start && it.atMs < endExclusive }
+            val topTrack = slice.groupBy { it.title + "\u0000" + it.artist }
+                .filterKeys { !it.startsWith("\u0000") }
+                .map { (k, l) -> Ranked(k.substringBefore('\u0000'), l.first().artist, l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
+                .maxWithOrNull(compareBy<Ranked> { it.count }.thenBy { it.minutes })
+            val topArtist = rankArtists(slice, limit = 1).firstOrNull()
+            val uniqueArtists = slice.flatMap { it.artists }.filter { it.isNotBlank() }.distinct().size
+            val uniqueTracks = slice.map { it.title + "\u0000" + it.artist }.filter { !it.startsWith("\u0000") }.distinct().size
+            summaries += WeekSummary(
+                startMs = start,
+                endMs = endInclusive,
+                minutes = slice.sumOf { it.playedMs } / 60_000,
+                listens = slice.size,
+                topTrack = topTrack,
+                topArtist = topArtist,
+                uniqueArtists = uniqueArtists,
+                uniqueTracks = uniqueTracks,
+            )
+        }
+        return summaries
+    }
+
+    /** Remote play metadata (e.g. Spotify Recently Played) merged into in-memory stats without duplicating phone listens. */
+    data class RemotePlay(
+        val playedDayMs: Long,
+        val key: String,
+        val title: String,
+        val artist: String,
+        val cover: String,
+        val durationMs: Long,
+    )
+
+    internal fun mergeWithRemote(
+        local: List<Listen>,
+        remote: List<RemotePlay>,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): List<Listen> {
+        if (remote.isEmpty()) return local
+        fun dayBucket(ms: Long): Long {
+            val cal = java.util.Calendar.getInstance(zone).apply {
+                timeInMillis = ms
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            return cal.timeInMillis
+        }
+        val remainingLocal = HashMap<Pair<Long, String>, Int>()
+        for (l in local) {
+            if (l.source != Source.SPOTIFY) continue
+            val k = dayBucket(l.atMs) to l.title.trim().lowercase(java.util.Locale.ROOT)
+            remainingLocal[k] = (remainingLocal[k] ?: 0) + 1
+        }
+        val extra = ArrayList<Listen>(remote.size)
+        for (r in remote) {
+            if (r.title.isBlank() || r.durationMs < MIN_PLAYED_MS || r.playedDayMs <= 0L) continue
+            val k = dayBucket(r.playedDayMs) to r.title.trim().lowercase(java.util.Locale.ROOT)
+            val seen = remainingLocal[k] ?: 0
+            if (seen > 0) {
+                remainingLocal[k] = seen - 1
+                continue
+            }
+            val noonClamped = minOf(r.playedDayMs + 43_200_000L, nowMs)
+            val artists = r.artist.split(", ").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { emptyList() }
+            extra += Listen(
+                atMs = noonClamped,
+                key = r.key,
+                title = r.title,
+                artist = r.artist,
+                album = "",
+                cover = r.cover,
+                playedMs = r.durationMs,
+                source = Source.SPOTIFY,
+                artists = artists,
+            )
+        }
+        return if (extra.isEmpty()) local else local + extra
+    }
+
     /** Every credited artist of a listen counts it, not only the first one on the line. */
-    internal fun rankArtists(list: List<Listen>): List<Ranked> = list
+    internal fun rankArtists(list: List<Listen>, limit: Int = 10): List<Ranked> = list
         .flatMap { l -> l.artists.filter { it.isNotBlank() }.map { it to l } }
         .groupBy({ it.first }, { it.second })
         .map { (name, l) -> Ranked(name, "", l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
         .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
-        .take(10)
+        .take(limit)
 
     /** Totals and top lists for listens since [sinceMs]. */
-    fun recap(sinceMs: Long): Recap {
-        val list = all().filter { it.atMs >= sinceMs }
-        fun rank(group: (Listen) -> String, subtitle: (Listen) -> String) = list.groupBy(group)
-            .filterKeys { it.isNotBlank() }
-            .map { (name, l) -> Ranked(name, subtitle(l.first()), l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
-            .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
-            .take(10)
+    fun recap(sinceMs: Long): Recap = recapBetween(sinceMs, Long.MAX_VALUE, limit = 10)
+
+    /** Totals and extended top lists (up to [limit] items + unique counts) between [sinceMs] and [untilMs]. */
+    fun recapBetween(sinceMs: Long, untilMs: Long = Long.MAX_VALUE, limit: Int = 50): Recap =
+        recapBetweenFor(all(), sinceMs, untilMs, limit)
+
+    internal fun recapBetweenFor(
+        sourceList: List<Listen>,
+        sinceMs: Long,
+        untilMs: Long = Long.MAX_VALUE,
+        limit: Int = 50,
+    ): Recap {
+        val list = sourceList.filter { it.atMs >= sinceMs && it.atMs < untilMs }
+        fun rank(group: (Listen) -> String, subtitle: (Listen) -> String): Pair<List<Ranked>, Int> {
+            val grouped = list.groupBy(group).filterKeys { it.isNotBlank() }
+            val ranked = grouped
+                .map { (name, l) -> Ranked(name, subtitle(l.first()), l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
+                .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
+                .take(limit)
+            return ranked to grouped.size
+        }
+        val (tracks, trackTotal) = rank({ it.title + "\u0000" + it.artist }, { it.artist })
+        val artistGrouped = list
+            .flatMap { l -> l.artists.filter { it.isNotBlank() }.map { it to l } }
+            .groupBy({ it.first }, { it.second })
+        val topArtists = rankArtists(list, limit = limit)
+        val (albums, _) = rank({ it.album }, { it.artist })
         return Recap(
             listens = list.size,
             minutes = list.sumOf { it.playedMs } / 60_000,
             bySource = list.groupBy { it.source }.mapValues { (_, l) -> l.sumOf { it.playedMs } / 60_000 },
-            topTracks = rank({ it.title + "\u0000" + it.artist }, { it.artist }).map { it.copy(name = it.name.substringBefore('\u0000')) },
-            topArtists = rankArtists(list),
-            topAlbums = rank({ it.album }, { it.artist }),
+            topTracks = tracks.map { it.copy(name = it.name.substringBefore('\u0000')) },
+            topArtists = topArtists,
+            topAlbums = albums,
+            uniqueArtists = artistGrouped.size,
+            uniqueTracks = trackTotal,
         )
     }
 }

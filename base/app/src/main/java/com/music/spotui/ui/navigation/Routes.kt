@@ -36,6 +36,7 @@ sealed class Routes(
     object Episodes : Routes(0, "Episodes", "episodes")
     object NewEpisodes : Routes(0, "NewEpisodes", "newepisodes")
     object Recap : Routes(0, "Recap", "recap")
+    object StatsDetail : Routes(0, "StatsDetail", "statsdetail")
     object Recent : Routes(0, "Recent", "recent")
     /** The "What's New" feed behind the bell on Home. */
     object WhatsNew : Routes(0, "WhatsNew", "whatsnew")
@@ -47,6 +48,10 @@ sealed class Routes(
     object ExtensionEntry : Routes(0, "ExtensionEntry", "extension-store")
     object Profile : Routes(0, "Profile", "profile")
 }
+
+/** Detailed "Top artists" or "Top songs" drilldown inside Listening stats. */
+fun statsDetailRoute(mode: String): String =
+    "${Routes.StatsDetail.route}/${android.net.Uri.encode(mode)}"
 
 /** A Spotify user's profile, by user id (the part after spotify:user:). */
 fun profileRoute(userId: String, name: String = ""): String =

@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Mic
@@ -294,7 +293,7 @@ fun SumUpSearchScreen(
                                 .pressable(0.96f) { searchViewModel.search(q) }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
-                            Icon(androidx.compose.material.icons.Icons.Default.Search, null, tint = AppMuted, modifier = Modifier.size(14.dp))
+                            Icon(painterResource(R.drawable.ic_search_big), null, tint = AppMuted, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(q, color = AppText, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
@@ -614,7 +613,7 @@ fun SearchSongRow(
 
 com.music.spotui.ui.screens.AddButton(song = { song }, liked = isLiked, size = 22.dp) {
                     // Spotify library, per track (not the now-playing like state).
-                    com.music.spotui.di.SongPlayer.setTrackSaved(song.spotifyTrackId, true)
+                    com.music.spotui.di.SongPlayer.setTrackSaved(song.spotifyTrackId, !isLiked)
         }
     }
 }
@@ -750,19 +749,49 @@ private data class BrowseTile(val key: String, val title: String, val color: Col
 @Composable
 fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
     val newReleases = stringResource(R.string.browse_new_releases)
-    // Spotify's real categories (the Web Player's "Browse all"), New releases first.
-    val tiles by androidx.compose.runtime.produceState<List<BrowseTile>?>(initialValue = null, newReleases) {
+    var retryTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // Spotify's real categories (the Web Player's "Browse all"), New releases first when all categories are available.
+    val tiles by androidx.compose.runtime.produceState<List<BrowseTile>?>(initialValue = null, newReleases, retryTick) {
+        value = null
+        val cached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.music.spotui.data.api.ScreenCache.browseCategories.read().orEmpty()
+        }
+        fun toTiles(raw: List<com.music.spotui.data.api.CachedBrowseCategory>): List<BrowseTile> {
+            val filtered = raw.filter {
+                com.music.spotui.data.api.Features.PODCASTS || !it.title.contains("odcast", ignoreCase = true)
+            }
+            if (filtered.isEmpty()) return emptyList()
+            return listOf(BrowseTile(NEW_RELEASES_GENRE, newReleases, Color(0xFFE8115B), "")) +
+                filtered.map { c ->
+                    val color = runCatching { Color(android.graphics.Color.parseColor(c.color ?: "#333333")) }
+                        .getOrDefault(tone(0xFF333333))
+                    BrowseTile(c.uri, c.title, color, c.image)
+                }
+        }
+        // Show cached categories right away so offline mode still shows the full grid when available.
+        if (cached.isNotEmpty()) value = toTiles(cached)
+
         var categories = emptyList<app.myspoti.api.Category>()
         for (attempt in 0 until 3) {
             categories = runCatching { app.myspoti.host.android.MyspotiRuntime.api.home.categories() }.getOrDefault(emptyList())
             if (categories.isNotEmpty()) break
-            if (attempt < 2) kotlinx.coroutines.delay(if (attempt == 0) 800L else 1500L)
+            if (attempt < 2) kotlinx.coroutines.delay(if (attempt == 0) 600L else 1200L)
         }
-        value = listOf(BrowseTile(NEW_RELEASES_GENRE, newReleases, Color(0xFFE8115B), "")) +
-            categories.filter { com.music.spotui.data.api.Features.PODCASTS || !it.title.contains("odcast", ignoreCase = true) }.map { c ->
-                val color = runCatching { Color(android.graphics.Color.parseColor(c.color ?: "#333333")) }.getOrDefault(tone(0xFF333333))
-                BrowseTile(c.uri, c.title, color, c.images.firstOrNull()?.url.orEmpty())
+        if (categories.isNotEmpty()) {
+            val mapped = categories.map { c ->
+                com.music.spotui.data.api.CachedBrowseCategory(
+                    uri = c.uri,
+                    title = c.title,
+                    color = c.color,
+                    image = c.images.firstOrNull()?.url.orEmpty(),
+                )
             }
+            com.music.spotui.data.api.ScreenCache.browseCategories.write(mapped)
+            value = toTiles(mapped)
+        } else if (cached.isEmpty()) {
+            // Never show a lone full-width "New releases" card when categories failed or device is offline.
+            value = emptyList()
+        }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -781,23 +810,55 @@ fun BrowseAllSection(onCategoryClick: (genre: String, title: String) -> Unit) {
                 animationSpec = tween(220),
                 label = "browse_all_grid",
             ) { currentTiles ->
-                if (currentTiles == null) {
-                    com.music.spotui.ui.components.SkeletonBrowseGrid(cols = cols, rows = 5)
-                } else {
-                    Column(Modifier.fillMaxWidth()) {
-                        val effectiveCols = if (currentTiles.size == 1) 1 else cols
-                        currentTiles.chunked(effectiveCols).forEach { rowItems ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(8.dp, 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                when {
+                    currentTiles == null -> {
+                        com.music.spotui.ui.components.SkeletonBrowseGrid(cols = cols, rows = 5)
+                    }
+                    currentTiles.isEmpty() -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.browse_error_title),
+                                color = AppText,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = AppText,
+                                modifier = Modifier.pressable(0.96f) { retryTick++ },
                             ) {
-                                rowItems.forEach { t ->
-                                    BrowseCategoryTile(t.title, t.color, t.image, Modifier.weight(1f)) { onCategoryClick(t.key, t.title) }
+                                Text(
+                                    text = stringResource(R.string.home_retry),
+                                    color = Color.Black,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Column(Modifier.fillMaxWidth()) {
+                            currentTiles.chunked(cols).forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(8.dp, 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    rowItems.forEach { t ->
+                                        BrowseCategoryTile(t.title, t.color, t.image, Modifier.weight(1f)) { onCategoryClick(t.key, t.title) }
+                                    }
+                                    // Keep the tiles' width on a last row that is not full.
+                                    repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                                 }
-                                // Keep the tiles' width on a last row that is not full.
-                                repeat(effectiveCols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }

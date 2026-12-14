@@ -1,16 +1,78 @@
 package com.music.spotui.data.api
 
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 /** Translates lyric lines in one request through Google's public endpoint. */
 object LyricTranslate {
     private const val TAG = "LyricTranslate"
+    private val descCache = ConcurrentHashMap<String, String>()
 
     data class Result(val lines: List<String>, val sourceLanguage: String?)
+    data class TextTranslation(val text: String, val sourceLanguage: String?)
+
+    private val NON_EN_STOPWORDS = setOf(
+        // Italian
+        "di", "per", "con", "il", "la", "le", "lo", "gli", "del", "dei", "delle", "degli",
+        "tra", "tramite", "senza", "tuo", "tua", "tuoi", "brani", "brano", "cerca", "sorgente",
+        "fonti", "riproduzione", "scarica", "scaricare", "opzionale", "altre", "ogni",
+        // French
+        "de", "du", "des", "les", "une", "ton", "ta", "votre", "pour", "avec", "dans", "sur",
+        "sans", "personnel", "musique", "catalogue",
+        // Spanish / Portuguese
+        "para", "por", "los", "las", "una", "uno", "su", "tu", "canciones", "busca", "reproducción",
+        "do", "da", "dos", "das", "em", "com", "seu", "sua", "música", "músicas",
+        // German / Dutch
+        "und", "für", "mit", "der", "die", "ein", "eine", "nicht", "oder", "aus", "über",
+        "het", "een", "van", "met", "voor", "uit", "naar",
+    )
+
+    private val EN_STOPWORDS = setOf(
+        "the", "and", "for", "with", "from", "your", "you", "this", "that", "into", "through",
+        "using", "between", "when", "only", "while", "where", "never", "also", "about", "each",
+        "tracks", "songs", "plays", "streams", "downloads", "music", "source", "account", "official",
+        "allows", "made", "adds", "offline", "works", "extension",
+    )
+
+    private val urlRegex = Regex("https?://\\S+")
+    private val wordRegex = Regex("[\\p{L}]+")
+
+    /** True only when [text] is clearly written in a non-English language (so English prose stays clean). */
+    fun isLikelyNonEnglish(text: String): Boolean {
+        val cleaned = urlRegex.replace(text, " ").trim()
+        if (cleaned.isBlank()) return false
+        var accentedLatin = 0
+        for (ch in cleaned) {
+            if (!ch.isLetter()) continue
+            if (Character.UnicodeScript.of(ch.code) != Character.UnicodeScript.LATIN) return true
+            if (ch.code > 0x007F) accentedLatin++
+        }
+        val words = wordRegex.findAll(cleaned.lowercase(java.util.Locale.ROOT)).map { it.value }.toList()
+        if (words.isEmpty()) return false
+        val nonEnHits = words.count { it in NON_EN_STOPWORDS }
+        val enHits = words.count { it in EN_STOPWORDS }
+        if (nonEnHits > enHits && nonEnHits >= 1) return true
+        return accentedLatin >= 1 && enHits <= 1
+    }
+
+    /** Translates free prose (such as an extension description) with per-text in-memory caching. */
+    suspend fun translateDescription(text: String, targetLang: String = "en"): TextTranslation? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        val key = "${translatorTag(targetLang)}|$clean"
+        descCache[key]?.let { return TextTranslation(it, null) }
+        return withContext(Dispatchers.IO) {
+            translateText(clean, targetLang)?.let {
+                descCache[key] = it.text
+                TextTranslation(it.text, it.sourceLanguage)
+            }
+        }
+    }
 
     fun detectLanguage(lines: List<String>, targetLang: String): String? {
         val candidates = lines.asSequence()
@@ -68,16 +130,13 @@ object LyricTranslate {
         com.music.spotui.data.DataSaver.check()
         val q = URLEncoder.encode(text, "UTF-8")
         val tl = URLEncoder.encode(translatorTag(targetLang), "UTF-8")
-        val conn = (URL(
-            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$tl&dt=t&q=$q"
-        ).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12_000
-            readTimeout = 12_000
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-        }
-        try {
-            if (conn.responseCode !in 200..299) return null
-            val responseBody = conn.inputStream.bufferedReader().use { it.readText() }
+        val req = Request.Builder()
+            .url("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$tl&dt=t&q=$q")
+            .header("User-Agent", "Mozilla/5.0")
+            .build()
+        AppHttp.client(timeoutMs = 12_000L).newCall(req).execute().use { r ->
+            if (!r.isSuccessful) return null
+            val responseBody = r.body.string()
             val root = JSONArray(responseBody)
             val chunks = root.optJSONArray(0)
                 ?: return null
@@ -88,8 +147,6 @@ object LyricTranslate {
                 }
             }.ifBlank { return null }
             Response(translated, root.optString(2).ifBlank { null })
-        } finally {
-            conn.disconnect()
         }
     }.getOrElse {
         Log.e(TAG, "translate failed", it)

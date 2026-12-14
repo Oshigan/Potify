@@ -8,6 +8,11 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -116,23 +121,25 @@ fun AddToPlaylistSheet(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
             val list = playlists
-            when {
-                list == null -> Text(
-                    stringResource(R.string.loading_playlists),
-                    color = androidx.compose.ui.graphics.Color.Gray, fontSize = 14.sp,
-                    modifier = Modifier.padding(20.dp, 12.dp),
-                )
-                shown.isEmpty() && !pager.hasMore -> Text(
-                    stringResource(if (list.isEmpty()) R.string.add_to_playlist_empty else R.string.add_to_playlist_no_match, query.trim()),
-                    color = androidx.compose.ui.graphics.Color.Gray, fontSize = 14.sp,
-                    modifier = Modifier.padding(20.dp, 12.dp),
-                )
-                else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
-                    items(shown.size, key = { shown[it].id }) { i ->
-                        val pl = shown[i]
-                        PickRow(pl) { addTo(pl) }
+            AnimatedContent(
+                targetState = list == null,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                label = "addToPlaylistLoading",
+            ) { loading ->
+                when {
+                    loading -> PlaylistPickerSkeleton(rows = 5)
+                    shown.isEmpty() && !pager.hasMore -> Text(
+                        stringResource(if (list.isNullOrEmpty()) R.string.add_to_playlist_empty else R.string.add_to_playlist_no_match, query.trim()),
+                        color = androidx.compose.ui.graphics.Color.Gray, fontSize = 14.sp,
+                        modifier = Modifier.padding(20.dp, 12.dp),
+                    )
+                    else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
+                        items(shown.size, key = { shown[it].id }) { i ->
+                            val pl = shown[i]
+                            PickRow(pl) { addTo(pl) }
+                        }
+                        item(key = "paging-footer") { PagingFooter(pager.loadingMore) }
                     }
-                    item(key = "paging-footer") { PagingFooter(pager.loadingMore) }
                 }
             }
             Spacer(Modifier.height(16.dp))

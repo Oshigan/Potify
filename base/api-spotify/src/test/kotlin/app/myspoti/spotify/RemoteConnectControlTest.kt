@@ -37,9 +37,11 @@ class RemoteConnectControlTest {
         override val on: Boolean = true
         override val deviceId: String = "local-native-device"
         override var holdsPlayback: Boolean = false
+        var failPlayWith: Throwable? = null
         val localCalls = CopyOnWriteArrayList<String>()
 
         override suspend fun play(contextUri: String, trackUri: String?, index: Int?, positionMs: Long?, order: List<String>?, shuffle: Boolean?) {
+            failPlayWith?.let { throw it }
             localCalls += "play"
         }
 
@@ -130,5 +132,18 @@ class RemoteConnectControlTest {
 
         assertEquals(listOf("next", "pause", "resume", "seek", "previous"), audio.localCalls)
         assertEquals(0, host.calls.count { it.startsWith("player.") })
+    }
+
+    @Test
+    fun `cancelled native play does not fall back to web player play`() = time.test {
+        readyWithTrack(paused = false)
+        audio.failPlayWith = kotlinx.coroutines.CancellationException("superseded")
+
+        val thrown = runCatching {
+            player.play("spotify:track:target1", trackUri = "spotify:track:target1")
+        }.exceptionOrNull()
+
+        assertEquals(true, thrown is kotlinx.coroutines.CancellationException)
+        assertEquals(0, host.calls.count { it == "player.play" })
     }
 }

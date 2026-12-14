@@ -1,10 +1,24 @@
 package com.music.spotui.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,10 +31,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import com.music.spotui.data.api.EditablePlaylist
 import com.music.spotui.data.api.EditablePlaylists
 import com.music.spotui.ui.theme.AppAccent
+import com.music.spotui.ui.theme.tone
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -113,5 +131,44 @@ internal fun PagingFooter(visible: Boolean) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
     ) {
         CircularProgressIndicator(color = AppAccent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** Smooth sweeping shimmer skeleton matching playlist picker rows while playlists load. */
+@Composable
+internal fun PlaylistPickerSkeleton(rows: Int = 5) {
+    val transition = rememberInfiniteTransition(label = "playlistPickerShimmer")
+    val sweep by transition.animateFloat(
+        initialValue = -220f,
+        targetValue = 760f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmerX",
+    )
+    val base = tone(0xFF282828)
+    val hi = tone(0xFF3A3A3A)
+    val brush = Brush.linearGradient(
+        colors = listOf(base, hi, base),
+        start = Offset(sweep, 0f),
+        end = Offset(sweep + 260f, 120f),
+    )
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp)) {
+        repeat(rows) { i ->
+            val titleWidth = if (i % 2 == 0) 0.56f else 0.42f
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Box(Modifier.size(50.dp).clip(RoundedCornerShape(6.dp)).background(brush))
+                Column(Modifier.weight(1f).padding(start = 14.dp, end = 12.dp)) {
+                    Box(Modifier.fillMaxWidth(titleWidth).height(14.dp).clip(RoundedCornerShape(4.dp)).background(brush))
+                    Spacer(Modifier.height(7.dp))
+                    Box(Modifier.fillMaxWidth(0.28f).height(11.dp).clip(RoundedCornerShape(4.dp)).background(brush))
+                }
+                Box(Modifier.size(22.dp).clip(CircleShape).background(brush))
+            }
+        }
     }
 }

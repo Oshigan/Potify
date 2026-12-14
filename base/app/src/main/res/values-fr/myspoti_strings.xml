@@ -194,7 +194,7 @@
     <string name="include_taste">Inclure dans votre profil d\'écoute</string>
     <string name="playback_speed">Vitesse de lecture</string>
     <string name="recommended_songs">Titres recommandés</string>
-    <string name="jam_title">Jam</string>
+    <string name="jam_title">Room</string>
     <string name="jam_leave">Quitter le Jam</string>
     <string name="jam_members">%1$d personnes écoutent</string>
     <string name="jam_start">Lancer un Jam</string>

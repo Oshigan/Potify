@@ -7,6 +7,11 @@ import com.music.spotui.ui.theme.AppMuted
 import androidx.compose.ui.res.stringResource
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -197,17 +202,22 @@ fun SavedInSheet(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
 
-            when {
-                playlists == null -> Text(stringResource(R.string.loading_playlists), color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp))
-                playlists.isEmpty() -> Text(
-                    stringResource(R.string.add_to_playlist_empty),
-                    color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
-                )
-                shown.isEmpty() && !pager.hasMore -> Text(
-                    stringResource(R.string.add_to_playlist_no_match, query.trim()),
-                    color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
-                )
-                else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
+            AnimatedContent(
+                targetState = playlists == null,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                label = "savedInLoading",
+            ) { loading ->
+                when {
+                    loading -> PlaylistPickerSkeleton(rows = 5)
+                    playlists.isNullOrEmpty() -> Text(
+                        stringResource(R.string.add_to_playlist_empty),
+                        color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
+                    )
+                    shown.isEmpty() && !pager.hasMore -> Text(
+                        stringResource(R.string.add_to_playlist_no_match, query.trim()),
+                        color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
+                    )
+                    else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
                     items(shown.size, key = { shown[it].folderUri ?: shown[it].id }) { i ->
                         val pl = shown[i]
                         if (pl.isFolder) {
@@ -263,6 +273,7 @@ fun SavedInSheet(
                         }
                     }
                     item(key = "paging-footer") { PagingFooter(pager.loadingMore) }
+                }
                 }
             }
             // Spotify's own "Done": closes the sheet once the changes are made.
@@ -327,10 +338,16 @@ private fun SavedInRow(
                 Text(subtitle, color = Color.Gray, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
-        if (saved) {
-            Icon(Icons.Default.CheckCircle, contentDescription = stringResource(R.string.curation_button_saved_text), tint = SpotifyGreen, modifier = Modifier.size(26.dp))
-        } else {
-            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_to_playlist_new_playlist_button_text), tint = AppMuted, modifier = Modifier.size(26.dp))
-        }
+        AnimatedAddCheckIcon(
+            added = saved,
+            addedIcon = Icons.Default.CheckCircle,
+            unaddedIcon = Icons.Default.Add,
+            addedContentDescription = stringResource(R.string.curation_button_saved_text),
+            unaddedContentDescription = stringResource(R.string.add_to_playlist_new_playlist_button_text),
+            addedTint = SpotifyGreen,
+            unaddedTint = AppMuted,
+            size = 26.dp,
+            itemKey = name,
+        )
     }
 }

@@ -381,7 +381,7 @@ object LocalPlayer {
         }
     }
 
-    private const val AHEAD_DELAY_MS = 10_000L
+    private const val AHEAD_DELAY_MS = 2_000L
 
     /**
      * The audio-source extensions changed (see SongPlayer.audioSourcesChanged): the next song is

@@ -222,8 +222,17 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
         ?: d.str("title")
         ?: browseCard?.str("title.transformedLabel")
         ?: return null
-    val desc = (d.str("description") ?: d.str("identityTrait.description"))
+    val desc = (
+        d.str("description")
+            ?: d.str("identityTrait.description")
+            ?: browseCard?.str("description.transformedLabel")
+            ?: browseCard?.str("subtitle.transformedLabel")
+        )
         ?.replace(Regex("<[^>]+>"), "")
+        ?.replace("&amp;", "&")
+        ?.replace("&#39;", "'")
+        ?.replace("&#x27;", "'")
+        ?.replace("&quot;", "\"")
         ?.trim()
         ?.ifBlank { null }
     val count = d.int("content.totalCount")

@@ -19,4 +19,24 @@ class ListenHistoryArtistsTest {
         assertEquals(2, top.first().count)
         assertEquals(setOf("A", "B", "C"), top.map { it.name }.toSet())
     }
+
+    @Test
+    fun mergeWithRemoteDeduplicatesSameDayLocalSpotifyPlaysAndCountsRemotePlays() {
+        val zone = java.util.TimeZone.getTimeZone("UTC")
+        val dayMidnight = 1_765_584_000_000L // 2025-12-13 00:00:00 UTC
+        val local = listOf(
+            ListenHistory.Listen(dayMidnight + 3_600_000L, "spotify:track:1", "Babydoll", "Dominic Fike", "", "", 180_000L, ListenHistory.Source.SPOTIFY, listOf("Dominic Fike")),
+        )
+        val remote = listOf(
+            // Duplicate of same-day local Spotify play -> should NOT be double-counted
+            ListenHistory.RemotePlay(dayMidnight, "spotify:track:1", "Babydoll", "Dominic Fike", "", 180_000L),
+            // Play heard on another device -> SHOULD be added
+            ListenHistory.RemotePlay(dayMidnight, "spotify:track:2", "Am I Dreaming", "Metro Boomin", "", 240_000L),
+        )
+        val merged = ListenHistory.mergeWithRemote(local, remote, nowMs = dayMidnight + 50_000_000L, zone = zone)
+        assertEquals(2, merged.size)
+        val recap = ListenHistory.recapBetweenFor(merged, dayMidnight, dayMidnight + 86_400_000L, limit = 10)
+        assertEquals(7L, recap.minutes)
+        assertEquals(2, recap.listens)
+    }
 }

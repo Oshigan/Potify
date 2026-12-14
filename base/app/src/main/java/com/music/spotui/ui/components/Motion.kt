@@ -1,5 +1,8 @@
 package com.music.spotui.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
@@ -10,11 +13,21 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import app.myspoti.engine.R
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.VisibilityThreshold
@@ -35,6 +48,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 
 /**
  * Official-app press feedback: the control shrinks a little under the finger and
@@ -210,3 +224,124 @@ fun LazyItemScope.animatedRow(): Modifier = Modifier.animateItem(
         visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
     ),
 )
+
+internal class TogglePopState(
+    val scale: Float,
+    val burst: Float,
+    val reduceMotion: Boolean,
+)
+
+/**
+ * Tactile spring pop + expanding burst ring when [active] toggles on the same [itemKey]
+ * (like/add to playlist), suppressed when [itemKey] changes (track skip / recycled row).
+ */
+@Composable
+internal fun rememberTogglePop(active: Boolean, itemKey: Any? = null): TogglePopState {
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val scale = remember { Animatable(1f) }
+    val burst = remember { Animatable(0f) }
+    var initialized by remember { mutableStateOf(false) }
+    var prevKey by remember { mutableStateOf(itemKey) }
+    var prevActive by remember { mutableStateOf(active) }
+
+    LaunchedEffect(active, itemKey, reduce) {
+        if (!initialized || prevKey != itemKey) {
+            initialized = true
+            prevKey = itemKey
+            prevActive = active
+            scale.snapTo(1f)
+            burst.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (prevActive == active) return@LaunchedEffect
+        prevActive = active
+        if (reduce) {
+            scale.snapTo(1f)
+            burst.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (active) {
+            launch {
+                scale.animateTo(0.84f, tween(50, easing = FastOutLinearInEasing))
+                scale.animateTo(
+                    1f,
+                    spring(dampingRatio = 0.48f, stiffness = 480f),
+                    initialVelocity = 3.4f,
+                )
+            }
+            launch {
+                burst.snapTo(0f)
+                burst.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+                burst.snapTo(0f)
+            }
+        } else {
+            burst.snapTo(0f)
+            scale.animateTo(0.87f, tween(65, easing = FastOutLinearInEasing))
+            scale.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 550f))
+        }
+    }
+    return TogglePopState(scale = scale.value, burst = burst.value, reduceMotion = reduce)
+}
+
+/** Animated Add -> Check badge for playlist/queue rows (SavedInSheet, AddSongsScreen). */
+@Composable
+fun AnimatedAddCheckIcon(
+    added: Boolean,
+    addedIcon: ImageVector,
+    unaddedIcon: ImageVector,
+    addedContentDescription: String?,
+    unaddedContentDescription: String?,
+    addedTint: Color,
+    unaddedTint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 26.dp,
+    itemKey: Any? = null,
+) {
+    val pop = rememberTogglePop(active = added, itemKey = itemKey)
+    val progress by animateFloatAsState(
+        targetValue = if (added) 1f else 0f,
+        animationSpec = if (pop.reduceMotion) androidx.compose.animation.core.snap()
+        else if (added) spring(dampingRatio = 0.76f, stiffness = 620f)
+        else tween(150),
+        label = "addCheckProgress",
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer { scaleX = pop.scale; scaleY = pop.scale },
+    ) {
+        if (pop.burst > 0f && pop.burst < 1f) {
+            Canvas(Modifier.size(size * 1.5f)) {
+                val r = (size.toPx() * 0.44f) * (0.9f + 0.58f * pop.burst)
+                val a = (1f - pop.burst) * 0.45f
+                val sw = (2.dp.toPx() * (1f - 0.7f * pop.burst)).coerceAtLeast(0.5f)
+                drawCircle(color = addedTint.copy(alpha = a), radius = r, style = Stroke(width = sw))
+            }
+        }
+        val unaddedAlpha = (1f - progress * 2.4f).coerceIn(0f, 1f)
+        if (unaddedAlpha > 0.01f) {
+            val unaddedScale = 1f - 0.30f * progress
+            Icon(
+                unaddedIcon,
+                contentDescription = if (!added) unaddedContentDescription else null,
+                tint = unaddedTint,
+                modifier = Modifier
+                    .size(size)
+                    .graphicsLayer { scaleX = unaddedScale; scaleY = unaddedScale; alpha = unaddedAlpha },
+            )
+        }
+        val addedAlpha = ((progress - 0.14f) / 0.42f).coerceIn(0f, 1f)
+        if (addedAlpha > 0.01f) {
+            val addedScale = 0.52f + 0.48f * progress
+            Icon(
+                addedIcon,
+                contentDescription = if (added) addedContentDescription else null,
+                tint = addedTint,
+                modifier = Modifier
+                    .size(size)
+                    .graphicsLayer { scaleX = addedScale; scaleY = addedScale; alpha = addedAlpha },
+            )
+        }
+    }
+}

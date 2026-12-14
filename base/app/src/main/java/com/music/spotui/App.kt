@@ -85,6 +85,24 @@ fun App() {
         }
     }
 
+    // A Room invitation was opened (see InviteLinks.room): asks "Join <Host>'s Room?" and opens the Room sheet.
+    val roomLink by com.music.spotui.data.api.InviteLinks.room.collectAsState()
+    roomLink?.let { link ->
+        com.music.spotui.ui.components.RoomJoinPromptSheet(
+            joinInput = link.rawUrl.ifBlank { "https://open.spotify.com/socialsession/${link.token}" },
+            onJoined = {
+                if (com.music.spotui.data.api.InviteLinks.room.value === link) com.music.spotui.data.api.InviteLinks.room.value = null
+                com.music.spotui.ui.components.RoomUi.open.value = true
+            },
+            onDismiss = {
+                if (com.music.spotui.data.api.InviteLinks.room.value === link) com.music.spotui.data.api.InviteLinks.room.value = null
+            },
+        )
+    }
+    if (com.music.spotui.ui.components.RoomUi.open.value) {
+        com.music.spotui.ui.components.RoomSheet(onDismiss = { com.music.spotui.ui.components.RoomUi.open.value = false })
+    }
+
     // Genius's explanations of the song playing, read while it starts: ready when the lyrics open.
     val geniusLang = com.music.spotui.ui.components.readerLanguage()
     val playingUri = com.music.spotui.di.SongPlayer.nowPlaying.value.uri

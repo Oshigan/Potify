@@ -968,18 +968,17 @@ object SongPlayer {
         }
         val mv = com.music.spotui.video.MusicVideoController
         mv.onAudioBuffering(isBuffering, song.spotifyTrackId)
-        // Clip lookup only where it can pay off: video wanted, or the player screen
-        // is up (toggle then is instant). Looking up every track by default cost
-        // searches and full-audio alignment downloads for users who never watch.
-        if (!isBuffering && playing && mv.inForeground && (mv.wantVideo || mv.hasPlayerScreen) && song.spotifyTrackId.isNotBlank())
+        val lookups = app.myspoti.power.EnergySettings.state.value.policy.allowBackgroundLookups &&
+            !com.music.spotui.data.api.AppHttp.isPowerSave(Graph.app)
+        // Clip lookup only where it can pay off (and never while rapid-skip burst is still accumulating).
+        if (!isBuffering && playing && pendingSkips == 0 && mv.inForeground && (mv.wantVideo || mv.hasPlayerScreen) && song.spotifyTrackId.isNotBlank())
             com.music.spotui.video.MusicVideoController.prepare(song.spotifyTrackId, song.title, song.singer, durationMs)
-        val lookups = app.myspoti.power.EnergySettings.state.value.policy.allowBackgroundLookups
         // Lyrics are warmed in the background too (the next song's are there when it starts), but not on a metered network.
-        if (!isBuffering && playing && lookups && (mv.inForeground || !com.music.spotui.data.DataSaver.metered)) {
+        if (!isBuffering && playing && pendingSkips == 0 && lookups && (mv.inForeground || !com.music.spotui.data.DataSaver.metered)) {
             // The next song's once the playing one's are found: an extension answers one call at a time.
             com.music.spotui.data.api.LyricsApi.prefetch(lyricsTrack(song), then = _nowPlaying.value.next?.let { lyricsTrack(it) })
         }
-        if (!isBuffering && playing && mv.inForeground && lookups) {
+        if (!isBuffering && playing && pendingSkips == 0 && mv.inForeground && lookups) {
             // The next song's clip is looked up now, so its button is there when it starts. The
             // controller itself stays off under the data saver; a Spotify limit holds it too, as
             // it holds every other request. Only for someone who has the player open or wants
@@ -1466,6 +1465,7 @@ object SongPlayer {
             AppLog.d("audio: $it, Spotify plays $routedId")
         }
         routeAsk.incrementAndGet(); routingState.value = null
+        spotifyFallbackId = null; fallbackRest = null; fallbackWatch?.cancel()
         LocalPlayer.stop()
         cancelBurst()
         cancelPendingToggle()
@@ -1483,7 +1483,11 @@ object SongPlayer {
         }
         playedByHand = itemUri
         markPending(if (spoken) "" else trackId, itemUri)
-        transport(pullBack = _activeDevice.value == null, supersedeRunning = true) { isLatest ->
+        transport(
+            pullBack = _activeDevice.value == null,
+            checkAfter = NativeAudio.on && stateSeen && api.jam.session.value == null,
+            supersedeRunning = true,
+        ) { isLatest ->
             playChecked(itemUri, isLatest) {
                 Log.d(TAG, "playing $itemUri in ${ctx ?: "no context"}: ${queueTag()}")
                 if (ctx != null) {
@@ -1808,9 +1812,11 @@ object SongPlayer {
     internal fun hasSongAfter(): Boolean =
         _nowPlaying.value.next != null || (_queue.value.queued + _queue.value.nextUp).isNotEmpty()
 
-    internal fun playColdStepFromNative(forward: Boolean) {
+    internal fun playColdStepFromNative(forward: Boolean, expectedFromUri: String? = null) {
         main.post {
             val np = _nowPlaying.value
+            if (expectedFromUri != null && np.uri.isNotBlank() && np.uri != expectedFromUri) return@post
+            if (NativeAudio.on && NativeAudio.current.value?.now?.value != null) return@post
             val q = _queue.value
             val target = if (forward) {
                 np.next ?: (q.queued + q.nextUp).firstOrNull()?.song
@@ -1825,7 +1831,7 @@ object SongPlayer {
                 val key = target.url.takeIf { it.startsWith("spotify:") || it.startsWith("episode:") || it.startsWith("chapter:") }
                     ?: (if (target.spotifyTrackId.isNotBlank()) SPOTIFY_TRACK_PREFIX + target.spotifyTrackId else return@post)
                 playSong(key, contextUri = np.contextUri.ifBlank { null }, songs = upcomingSongs(target), askExtensions = false)
-            } else if (np.uri.isNotBlank()) {
+            } else if (!forward && np.uri.isNotBlank()) {
                 val key = if (np.uri.startsWith("spotify:episode:") || np.uri.startsWith("spotify:chapter:")) np.uri.removePrefix("spotify:") else np.uri
                 playSong(key, contextUri = np.contextUri.ifBlank { null }, askExtensions = false)
             }
@@ -2514,7 +2520,8 @@ object SongPlayer {
         durationMs = n.durationMs.toLong()
         val uri = SPOTIFY_TRACK_PREFIX + n.spotifyTrackId
         val liked = likedFor(uri, library[uri] ?: false)
-        pushNotification(n, liked)
+        // Single skip pushes notification at once; rapid bursts push once settled in sendSkips.
+        if (pendingSkips <= 1) pushNotification(n, liked)
         return token
     }
 
@@ -2564,6 +2571,9 @@ object SongPlayer {
         val target = burstUpcoming.getOrNull(burstTaps - 1)
         AppLog.d("next taps merged: $burstTaps skips${if (target != null) " in one jump to ${target.name}" else ", sent as a plain next"}")
         val shown = pendingSkip
+        if (burstTaps > 1) {
+            pushNotification(target?.let(::songOf), boundState?.likeState?.value ?: false)
+        }
         transport(waitReady = !stateSeen, checkAfter = true, pullBack = false, done = { ok -> skipDone(shown, ok) }) {
             if (target == null) api.player.next() else api.player.skipTo(target)
         }
@@ -2715,6 +2725,7 @@ object SongPlayer {
         }
         if (refusedWithoutAccountPlayer(songs.first().title, songs.first().spotifyTrackId)) return
         routeAsk.incrementAndGet(); routingState.value = null
+        spotifyFallbackId = null; fallbackRest = null; fallbackWatch?.cancel()
         LocalPlayer.stop()
         if (NativeAudio.on && _activeDevice.value == null) NativeAudio.suspendForSwitch()
         val ctx = contextRegistry[songs.first().url]
@@ -3711,6 +3722,7 @@ object SongPlayer {
     }
 
     private const val QUEUE_ECHO_MS = 2_500L
+    private const val QUEUE_SETTLE_MS = 3_500L
 
     /** Waits (at most [QUEUE_ECHO_MS]) for Spotify's queue to show [done]; the queue then, or null. */
     private suspend fun awaitQueue(done: (app.myspoti.api.Queue) -> Boolean): app.myspoti.api.Queue? =
@@ -3722,11 +3734,28 @@ object SongPlayer {
     private suspend fun awaitQueueReadyAndEnqueue(uris: List<String>, next: Boolean) {
         if (uris.isEmpty()) return
         if (!api.ready.value) kotlinx.coroutines.withTimeoutOrNull(QUEUE_READY_MS) { api.ready.first { it } }
+        // If a track switch (e.g. a search pick or skip) is still settling on Connect/WebView,
+        // wait briefly before mutating the queue so items land on the new song's queue instead
+        // of the outgoing track's dying context.
+        val settleDeadline = SystemClock.elapsedRealtime() + QUEUE_SETTLE_MS
+        while (SystemClock.elapsedRealtime() < settleDeadline) {
+            val expectedUri = pendingItemUri?.takeIf { isTrackOrEpisodeUri(it) }
+                ?: NativeAudio.current.value?.now?.value?.uri
+                    ?.takeIf { NativeAudio.on && _activeDevice.value == null && isTrackOrEpisodeUri(it) }
+            val nativeSwitching = NativeAudio.on && _activeDevice.value == null && NativeAudio.skipInFlight
+            val pageUri = api.player.state.value?.item?.uri
+            if (!nativeSwitching && (expectedUri == null || pageUri == expectedUri)) break
+            kotlinx.coroutines.delay(100)
+        }
         val before = api.player.queue.value
         if (next) api.player.playNext(uris) else api.player.addToQueue(uris)
-        val target = uris.lastOrNull()
-        if (target != null) awaitQueue { q -> q !== before && q.queued.any { it.uri == target } }
+        val target = uris.lastOrNull() ?: return
+        val confirmed = api.player.queue.value?.let { q -> q !== before && q.queued.any { it.uri == target } } == true
+        if (!confirmed) awaitQueue { q -> q !== before && q.queued.any { it.uri == target } }
     }
+
+    private fun isTrackOrEpisodeUri(uri: String): Boolean =
+        uri.startsWith(SPOTIFY_TRACK_PREFIX) || uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
 
     /** "Play next": first in the queue, right after the current track. */
     fun playNext(trackId: String) {

@@ -137,32 +137,56 @@
                 <data android:scheme="orpheon-pass" />
             </intent-filter>
             <!-- No autoVerify: these are Spotify's domains, verification can never
-                 pass for this app. spotify.link / spoti.fi short links (how the official
-                 apps share a collaborative playlist invitation) are offered too: the id and
-                 the invitation token (pt) are only in the redirect target, which the app
-                 resolves itself (InviteLinks). -->
+                 pass for this app. Each host has its own intent-filter with http and
+                 https so Android registers every domain cleanly; spotify.link / spoti.fi
+                 short links are resolved in InviteLinks. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="https"
-                    android:host="open.spotify.com" />
-                <data
-                    android:scheme="https"
-                    android:host="spotify.com" />
-                <data
-                    android:scheme="https"
-                    android:host="www.spotify.com" />
-                <data
-                    android:scheme="https"
-                    android:host="play.spotify.com" />
-                <data
-                    android:scheme="https"
-                    android:host="spotify.link" />
-                <data
-                    android:scheme="https"
-                    android:host="spoti.fi" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="open.spotify.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="spotify.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="www.spotify.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="play.spotify.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="spotify.link" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="spoti.fi" />
             </intent-filter>
         </activity>
 

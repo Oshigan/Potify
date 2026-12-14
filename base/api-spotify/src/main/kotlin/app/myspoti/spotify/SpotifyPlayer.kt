@@ -1783,7 +1783,10 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             // The shuffle goes with the play: a set_shuffling sent just before was undone by it.
             val shuffle = shuffleChosen ?: _state.value?.shuffle
             val played = runCatching { a.play(contextUri, trackUri, index, positionMs, order, shuffle) }
-                .onFailure { bridge.logger?.invoke("play outside the page failed (${it.message}): the page plays") }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    bridge.logger?.invoke("play outside the page failed (${it.message}): the page plays")
+                }
             if (played.isSuccess) return
         }
         playAsked(contextUri, trackUri, index, positionMs, order, origin = if (mirroring) "mirror" else "user")
@@ -2320,7 +2323,10 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             val order = ctx?.let { c -> lastOrder?.takeIf { it.first == c }?.second }
             val shuffle = shuffleChosen ?: _state.value?.shuffle
             val skipped = runCatching { a.skipTo(item, ctx, order, shuffle) }
-                .onFailure { bridge.logger?.invoke("skipTo outside the page failed (${it.message}): the page skips") }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    bridge.logger?.invoke("skipTo outside the page failed (${it.message}): the page skips")
+                }
             if (skipped.isSuccess) return
         }
         val base = lastWithSong()

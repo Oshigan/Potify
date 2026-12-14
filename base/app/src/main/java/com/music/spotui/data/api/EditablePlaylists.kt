@@ -4,6 +4,8 @@ import app.myspoti.api.LibraryFilter
 import app.myspoti.api.MediaKind
 import app.myspoti.api.best
 import app.myspoti.host.android.MyspotiRuntime
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -153,28 +155,39 @@ object EditablePlaylists {
         flat: Boolean = false,
         offset: Int = 0,
         limit: Int = PAGE_SIZE,
-    ): PlaylistPage {
+    ): PlaylistPage = coroutineScope {
         val api = MyspotiRuntime.api
-        val editableIds = ids()
+        val filter = if (flat) LibraryFilter.PLAYLISTS else LibraryFilter.ALL
+        val editableDeferred = async { ids() }
+        val profileDeferred = async { ProfileCache.id ?: ProfileCache.awaitId(com.music.spotui.di.Graph.app, 1_000L) }
+        val firstPageDeferred = if (!(flat && folderUri == null)) {
+            async { runCatching { api.library.items(filter = filter, folderUri = folderUri, offset = offset, limit = limit) }.getOrNull() }
+        } else null
+
+        val editableIds = editableDeferred.await()
         val editableKnown = idsLoaded
         if (flat && folderUri == null && editableKnown) {
+            profileDeferred.cancel()
             val allEditable = cachedEditableList.orEmpty()
             val slice = allEditable.drop(offset).take(limit)
             val next = (offset + slice.size).takeIf { slice.isNotEmpty() && it < allEditable.size }
             if (offset == 0) keep(ALL, slice)
-            return PlaylistPage(slice, next, next != null)
+            return@coroutineScope PlaylistPage(slice, next, next != null)
         }
-        val myId = ProfileCache.id ?: ProfileCache.awaitId(com.music.spotui.di.Graph.app, 2_500L)
+        val myId = profileDeferred.await()
         val myOwnerUri = myId?.takeIf { it.isNotBlank() }?.let { "spotify:user:$it" }
-        val filter = if (flat) LibraryFilter.PLAYLISTS else LibraryFilter.ALL
         val collected = ArrayList<EditablePlaylist>()
         var cursor: Int? = offset
         var fetchedPages = 0
 
         while (cursor != null && fetchedPages < 5) {
-            val page = runCatching {
-                api.library.items(filter = filter, folderUri = folderUri, offset = cursor, limit = limit)
-            }.getOrNull() ?: break
+            val page = if (fetchedPages == 0 && firstPageDeferred != null) {
+                firstPageDeferred.await()
+            } else {
+                runCatching {
+                    api.library.items(filter = filter, folderUri = folderUri, offset = cursor, limit = limit)
+                }.getOrNull()
+            } ?: break
             fetchedPages++
             for (item in page.items) {
                 when (item.kind) {
@@ -215,13 +228,13 @@ object EditablePlaylists {
                     if (fallback.isNotEmpty()) {
                         val first = fallback.take(limit)
                         keep(cacheKey, first)
-                        return PlaylistPage(first, if (fallback.size > limit) limit else null, fallback.size > limit)
+                        return@coroutineScope PlaylistPage(first, if (fallback.size > limit) limit else null, fallback.size > limit)
                     }
                 }
                 keep(cacheKey, emptyList())
             }
         }
-        return PlaylistPage(collected, cursor, cursor != null)
+        PlaylistPage(collected, cursor, cursor != null)
     }
 
     /**

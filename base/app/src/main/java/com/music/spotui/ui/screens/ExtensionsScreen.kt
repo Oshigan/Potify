@@ -1,6 +1,7 @@
 package com.music.spotui.ui.screens
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Link
@@ -54,11 +54,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -132,13 +134,13 @@ fun ExtensionsScreen(navController: NavController) {
     val officialShown = remember(repos) { ExtensionStore.officialShown() }
     val storeSources = ExtensionStore.sources(registry.repositories).filter { !ExtensionStore.isOfficial(it) || officialShown }
     val discovered = remember(repos, ratings, blocks, showAll) { ExtensionStore.discovered(showAll) }
-    val present = if (tab == 0) (storeSources.flatMap { repos[it]?.catalog?.extensions.orEmpty() } + discovered.map { it.item }).map { it.category() }.toSet()
-        else registry.extensions.mapNotNull { Extensions.manifest(it.id)?.category() }.toSet()
+    val present = if (tab == 0) (storeSources.flatMap { repos[it]?.catalog?.extensions.orEmpty().filterNot(ExtensionStore::isYouTubeAccountEntry) } + discovered.map { it.item }).map { it.category() }.toSet()
+        else registry.extensions.mapNotNull { Extensions.manifest(it.id)?.takeIf { m -> !ExtensionStore.isYouTubeAccountExtension(it.id, m.name, m.description, m.tags, m.actions) }?.category() }.toSet()
 
     val searchFocus = remember { FocusRequester() }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val hasStoreEntries = remember(repos, storeSources, discovered) {
-        storeSources.any { repos[it]?.catalog?.extensions?.isNotEmpty() == true } || discovered.isNotEmpty()
+        storeSources.any { repos[it]?.catalog?.extensions?.any { e -> !ExtensionStore.isYouTubeAccountEntry(e) } == true } || discovered.isNotEmpty()
     }
     val showSearchBar = tab == 1 || hasStoreEntries || searchOpen || query.isNotEmpty()
 
@@ -164,13 +166,16 @@ fun ExtensionsScreen(navController: NavController) {
             storeSources.forEach { url ->
                 val repo = repos[url] ?: ExtensionStore.Repo(url, loading = true)
                 RepoHeader(repo, onRefresh = { ExtensionStore.refresh(registry.repositories, force = true) }, onRemove = { Extensions.removeRepository(url) })
-                repo.catalog?.extensions?.filter { Store.matches(it, query, category) }?.forEach { entry ->
-                    shown++
-                    StoreRow(url, entry, Store.action(entry, installedCodes[entry.id], appVersion), entry.id in busy, registry,
-                        onOpen = { navController.navigate(rowRoute(entry.id, entry.id in installedCodes)) },
-                        onInstall = { scope.launch { installFromStore(ctx, url, entry) } },
-                        onInstalled = { navController.navigate(installedRoute(entry.id)) })
-                }
+                repo.catalog?.extensions
+                    ?.filterNot(ExtensionStore::isYouTubeAccountEntry)
+                    ?.filter { Store.matches(it, query, category) }
+                    ?.forEach { entry ->
+                        shown++
+                        StoreRow(url, entry, Store.action(entry, installedCodes[entry.id], appVersion), entry.id in busy, registry, blocks,
+                            onOpen = { navController.navigate(rowRoute(entry.id, entry.id in installedCodes)) },
+                            onInstall = { scope.launch { installFromStore(ctx, url, entry) } },
+                            onInstalled = { navController.navigate(installedRoute(entry.id)) })
+                    }
             }
             // Discovered on GitHub: by score, then the most recently updated; the hidden ones behind "Show all".
             val github = repos[app.myspoti.extensions.Discovery.SOURCE]
@@ -179,7 +184,7 @@ fun ExtensionsScreen(navController: NavController) {
                 discovered.filter { Store.matches(it.item, query, category) }.forEach { r ->
                     val entry = r.item
                     shown++
-                    StoreRow(app.myspoti.extensions.Discovery.SOURCE, entry, Store.action(entry, installedCodes[entry.id], appVersion), entry.id in busy, registry,
+                    StoreRow(app.myspoti.extensions.Discovery.SOURCE, entry, Store.action(entry, installedCodes[entry.id], appVersion), entry.id in busy, registry, blocks,
                         onOpen = { navController.navigate(rowRoute(entry.id, entry.id in installedCodes)) },
                         onInstall = { scope.launch { installFromStore(ctx, app.myspoti.extensions.Discovery.SOURCE, entry) } },
                         onInstalled = { navController.navigate(installedRoute(entry.id)) },
@@ -197,7 +202,8 @@ fun ExtensionsScreen(navController: NavController) {
         } else {
             val matches = { e: InstalledExtension ->
                 val m = Extensions.manifest(e.id)
-                (category == null || m?.category() == category) &&
+                val ytAcc = m != null && ExtensionStore.isYouTubeAccountExtension(e.id, m.name, m.description, m.tags, m.actions)
+                !ytAcc && (category == null || m?.category() == category) &&
                     query.lowercase().split(' ').filter { it.isNotBlank() }.all { w -> listOf(e.name, e.author, m?.description.orEmpty(), e.id, m?.tags.orEmpty().joinToString(" ")).any { it.lowercase().contains(w) } }
             }
             if (registry.extensions.isEmpty()) {
@@ -315,7 +321,7 @@ private fun SearchField(query: String, focus: FocusRequester = remember { FocusR
             .border(1.dp, tone(0xFF2E2E2E), RoundedCornerShape(50))
             .padding(horizontal = 14.dp),
     ) {
-        Icon(Icons.Default.Search, contentDescription = null, tint = AppMuted, modifier = Modifier.size(20.dp))
+        Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, tint = AppMuted, modifier = Modifier.size(20.dp))
         TextField(
             value = query,
             onValueChange = onChange,
@@ -504,38 +510,91 @@ internal fun RatingLine(rating: app.myspoti.extensions.Rating?, hidden: Boolean 
     Text(text, color = if (hidden) Warning else AppMuted, fontSize = 11.sp, maxLines = 1)
 }
 
-/** A store row: rounded icon, bold name, compact description + version, and action pill. */
+/** A store row: rounded icon, bold name, compact description (with non-English translate toggle), and action pill. */
 @Composable
 private fun StoreRow(
-    repo: String, e: Catalog.Entry, action: StoreAction, busy: Boolean, registry: com.music.spotui.extensions.Registry,
-    onOpen: () -> Unit, onInstall: () -> Unit, onInstalled: () -> Unit, rating: app.myspoti.extensions.Rating? = null, hidden: Boolean = false,
+    repo: String,
+    e: Catalog.Entry,
+    action: StoreAction,
+    busy: Boolean,
+    registry: com.music.spotui.extensions.Registry,
+    blocks: app.myspoti.extensions.BlockList,
+    onOpen: () -> Unit,
+    onInstall: () -> Unit,
+    onInstalled: () -> Unit,
+    rating: app.myspoti.extensions.Rating? = null,
+    hidden: Boolean = false,
 ) {
+    val ctx = LocalContext.current
     val versionTag = if (e.version.startsWith("v")) e.version else "v${e.version}"
-    val summary = e.description.ifBlank { authorLine(e.author, e.repo) }
-    val lineText = if (summary.isNotBlank()) "$summary · $versionTag" else versionTag
+    val rawSummary = e.description.ifBlank { authorLine(e.author, e.repo) }
+    val conflictMsg = incompatibleWith(e, registry)
+    val blocked = blocks.blocks(e.id, e.sha256)
+    val notWorkingReason = when {
+        blocked != null -> blocked.reason.ifBlank { stringResource(R.string.extension_not_working) }
+        action == StoreAction.INCOMPATIBLE -> incompatibleLine(e)
+        conflictMsg != null -> conflictMsg
+        e.url.isBlank() -> stringResource(R.string.extension_unavailable_package)
+        else -> null
+    }
+    val tr = rememberDescriptionTranslation(if (notWorkingReason == null) e.description else "")
+    val displaySummary = if (e.description.isNotBlank()) tr.text else rawSummary
+    val lineText = if (displaySummary.isNotBlank()) "$displaySummary · $versionTag" else versionTag
+    val showDisabledToast: () -> Unit = {
+        Toast.makeText(ctx, notWorkingReason ?: ctx.getString(R.string.extension_not_working), Toast.LENGTH_SHORT).show()
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (notWorkingReason != null) Modifier.alpha(0.45f) else Modifier)
+            .clickable {
+                if (notWorkingReason != null) showDisabledToast() else onOpen()
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         ExtIcon(e.id, e.name, iconOf(repo, e), null, size = 48.dp)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(e.name, color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (action == StoreAction.INCOMPATIBLE) {
-                Text(incompatibleLine(e), color = Warning, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-            } else {
-                Text(
-                    lineText,
-                    color = if (hidden) Warning else AppMuted,
+            Text(e.name, color = if (notWorkingReason != null) AppMuted else AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when {
+                notWorkingReason != null -> Text(
+                    notWorkingReason,
+                    color = AppMuted,
                     fontSize = 12.5.sp,
                     maxLines = 2,
-                    lineHeight = 17.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
+                else -> Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(top = 2.dp)) {
+                    Text(
+                        lineText,
+                        color = if (hidden) Warning else AppMuted,
+                        fontSize = 12.5.sp,
+                        maxLines = 2,
+                        lineHeight = 17.sp,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (tr.eligible) {
+                        Spacer(Modifier.width(4.dp))
+                        TranslateDescriptionIcon(tr, iconSize = 16.dp)
+                    }
+                }
             }
-            incompatibleWith(e, registry)?.let { Text(it, color = Warning, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
-        StateButton(action, busy, onInstall = onInstall, onOpen = onInstalled)
+        if (notWorkingReason != null) {
+            OutlinedButton(
+                onClick = showDisabledToast,
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                border = BorderStroke(1.dp, AppMuted.copy(alpha = 0.35f)),
+                modifier = Modifier.height(34.dp),
+            ) {
+                Text(stringResource(R.string.extensions_install), color = AppMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        } else {
+            StateButton(action, busy, onInstall = onInstall, onOpen = onInstalled)
+        }
     }
 }
 
@@ -611,41 +670,90 @@ private fun AreaSection(
     }
 }
 
-/** An installed row: icon (a dot when it failed), name, version, its state or description, its action icons, the switch; [extra] under it. */
+/** An installed row: greyed & unclickable (toast on tap) when broken/disabled; translate icon only when non-English. */
 @Composable
 private fun InstalledRow(e: InstalledExtension, error: String?, status: app.myspoti.extensions.ExtensionStatus?, update: Boolean, enable: (String, Boolean) -> Unit, onOpen: () -> Unit, extra: @Composable () -> Unit = {}) {
+    val ctx = LocalContext.current
     val pkg = remember(e.id, e.sha256) { Extensions.pkg(e.id) }
     val m = pkg?.manifest
     val state = stateLine(e, error, status)
+    val notWorkingReason = when {
+        e.disabledReason != null -> state?.first ?: e.disabledReason
+        error != null -> state?.first ?: error
+        status != null -> state?.first
+        e.updateBlocked != null -> e.updateBlocked
+        else -> null
+    }
     var askUninstall by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val rawDesc = m?.description.orEmpty()
+    val tr = rememberDescriptionTranslation(if (notWorkingReason == null) rawDesc else "")
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (notWorkingReason != null) {
+                    Toast.makeText(ctx, notWorkingReason, Toast.LENGTH_SHORT).show()
+                } else {
+                    onOpen()
+                }
+            }
+            .padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
-        Box {
-            ExtIcon(e.id, e.name, null, pkg?.icon)
-            if (state != null) Box(Modifier.align(Alignment.TopEnd).padding(0.dp)) { Dot(state.second) }
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(e.name, color = if (e.enabled) AppText else AppMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Spacer(Modifier.width(6.dp))
-                VersionPill(e.version)
-                if (update) { Spacer(Modifier.width(4.dp)); ExtPill(stringResource(R.string.extensions_update_badge), AppAccent, AppAccent.copy(alpha = 0.18f)) }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f).then(if (notWorkingReason != null) Modifier.alpha(0.45f) else Modifier),
+        ) {
+            Box {
+                ExtIcon(e.id, e.name, null, pkg?.icon)
+                if (state != null) Box(Modifier.align(Alignment.TopEnd).padding(0.dp)) { Dot(if (notWorkingReason != null) AppMuted else state.second) }
             }
-            when {
-                state != null -> Text(state.first, color = state.second, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                !e.enabled -> Text(stringResource(R.string.extension_off), color = AppMuted, fontSize = 12.sp)
-                else -> Text(m?.description?.ifBlank { null } ?: authorLine(e.author, e.origin?.repo), color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        e.name,
+                        color = if (notWorkingReason == null && e.enabled) AppText else AppMuted,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    VersionPill(e.version)
+                    if (update && notWorkingReason == null) { Spacer(Modifier.width(4.dp)); ExtPill(stringResource(R.string.extensions_update_badge), AppAccent, AppAccent.copy(alpha = 0.18f)) }
+                }
+                when {
+                    notWorkingReason != null -> Text(notWorkingReason, color = AppMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    !e.enabled -> Text(stringResource(R.string.extension_off), color = AppMuted, fontSize = 12.sp)
+                    else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        val shown = tr.text.ifBlank { authorLine(e.author, e.origin?.repo) }
+                        Text(shown, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (tr.eligible) {
+                            Spacer(Modifier.width(4.dp))
+                            TranslateDescriptionIcon(tr, iconSize = 15.dp)
+                        }
+                    }
+                }
+                m?.let { ActionIcons(it.asks().filter { a -> a.key in e.granted }) }
+                extra()
             }
-            m?.let { ActionIcons(it.asks().filter { a -> a.key in e.granted }) }
-            extra()
         }
         IconButton(onClick = { askUninstall = true }) {
             Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.extension_uninstall), tint = AppMuted)
         }
-        Switch(checked = e.enabled, onCheckedChange = { enable(e.id, it) })
+        Switch(
+            checked = e.enabled,
+            onCheckedChange = { want ->
+                if (want && notWorkingReason != null && com.music.spotui.extensions.ExtensionUpdates.blocked(e.id, e.sha256) != null) {
+                    Toast.makeText(ctx, notWorkingReason, Toast.LENGTH_SHORT).show()
+                } else {
+                    enable(e.id, want)
+                }
+            },
+        )
     }
     if (askUninstall) androidx.compose.material3.AlertDialog(
         onDismissRequest = { askUninstall = false },

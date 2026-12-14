@@ -251,18 +251,27 @@ fun MiniPlayer() {
     val energy by app.myspoti.power.EnergySettings.state.collectAsStateWithLifecycle()
     val canvasWifiBlocked = com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context)
     val canvasAllowed = energy.policy.allowCanvas && !com.music.spotui.data.DataSaver.active && !canvasWifiBlocked
+    var miniCanvasSettled by remember { mutableStateOf(false) }
     LaunchedEffect(np.uri, canvasAllowed) {
         val id = np.uri.removePrefix("spotify:track:").takeIf { np.uri.startsWith("spotify:track:") } ?: return@LaunchedEffect
         if (!canvasAllowed) return@LaunchedEffect
-        val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            try {
-                com.music.spotui.di.Graph.api.getCanvasUrl(id)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-        } ?: return@LaunchedEffect
+        val known = com.music.spotui.di.Graph.api.knownCanvas(id)?.getOrNull()
+        val url = if (known != null) {
+            miniCanvasSettled = true
+            known
+        } else {
+            if (miniCanvasSettled) kotlinx.coroutines.delay(280L)
+            miniCanvasSettled = true
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    com.music.spotui.di.Graph.api.getCanvasUrl(id)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            } ?: return@LaunchedEffect
+        }
         CanvasPlayer.preload(context, url)
     }
 
@@ -286,7 +295,7 @@ fun MiniPlayer() {
                 null
             }
         } ?: return@LaunchedEffect
-        if (!com.music.spotui.data.DataSaver.metered) CanvasPlayer.warm(context, url)
+        if (!com.music.spotui.data.DataSaver.metered && !com.music.spotui.data.api.AppHttp.isPowerSave(context)) CanvasPlayer.warm(context, url)
     }
 
     // The thin bar moves ~2 px/s: 4 ticks a second look identical to 20.
@@ -412,7 +421,7 @@ fun MiniPlayer() {
                     ,
                 contentDescription = stringResource(R.string.mr_user_route_category_name),
             )
-            if (SongPlayer.canLike) com.music.spotui.ui.screens.AddButton(song = { com.music.spotui.ui.screens.nowPlayingSong(vm) }, liked = liked, size = 24.dp, touch = MINI_TOUCH) { vm.updateLikeState(!(com.music.spotui.radio.RadioPlayer.current() != null && liked)) }
+            if (SongPlayer.canLike) com.music.spotui.ui.screens.AddButton(song = { com.music.spotui.ui.screens.nowPlayingSong(vm) }, liked = liked, size = 24.dp, touch = MINI_TOUCH) { vm.updateLikeState(!liked) }
             Spacer(modifier = Modifier.width(1.dp))
             val miniBuffering = SongPlayer.isBuffering && !SongPlayer.adPlaying
             com.music.spotui.ui.components.PlayPauseIcon(

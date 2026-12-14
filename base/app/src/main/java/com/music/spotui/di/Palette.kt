@@ -102,9 +102,14 @@ class Palette {
             val (app, target, bitmap) = loaded
             try {
                 val computed = withContext(Dispatchers.Default) {
-                    val outFirst = if (wantFirst && first == null) computeFirst(bitmap) else first
-                    val outSecond = if (wantSecond && second == null) computeSecond(bitmap) else second
-                    outFirst to outSecond
+                    val needFirst = wantFirst && first == null
+                    val needSecond = wantSecond && second == null
+                    if (needFirst && needSecond) {
+                        computeBoth(bitmap)
+                    } else {
+                        (if (needFirst) computeBoth(bitmap).first else first) to
+                            (if (needSecond) computeBoth(bitmap).second else second)
+                    }
                 }
                 first = computed.first
                 second = computed.second
@@ -118,19 +123,15 @@ class Palette {
             }
         }
 
-        private fun computeFirst(bitmap: Bitmap): Color? {
-            val palette = Palette.from(bitmap).generate()
-            val rgb = (palette.darkVibrantSwatch ?: palette.darkMutedSwatch ?: palette.dominantSwatch ?: palette.vibrantSwatch)?.rgb
-            return rgb?.let { readableUnderWhite(Color(it or (0xFF shl 24))) }
-        }
-
-        private fun computeSecond(bitmap: Bitmap): Color? {
-            // A palette needs no detail: 50 px keeps the scaling (and its allocation) small, off the main thread.
-            val scaled = Bitmap.createScaledBitmap(bitmap, 50, 50, true)
+        /** Single 64x64 pass produces both reader-safe dark swatch (first) and backdrop swatch (second). */
+        private fun computeBoth(bitmap: Bitmap): Pair<Color?, Color?> {
+            val scaled = Bitmap.createScaledBitmap(bitmap, 64, 64, true)
             return try {
                 val palette = Palette.from(scaled).generate()
-                val rgb = (palette.mutedSwatch ?: palette.darkMutedSwatch ?: palette.dominantSwatch ?: palette.vibrantSwatch)?.rgb
-                rgb?.let { Color(it or (0xFF shl 24)) }
+                val firstRgb = (palette.darkVibrantSwatch ?: palette.darkMutedSwatch ?: palette.dominantSwatch ?: palette.vibrantSwatch)?.rgb
+                val secondRgb = (palette.mutedSwatch ?: palette.darkMutedSwatch ?: palette.dominantSwatch ?: palette.vibrantSwatch)?.rgb
+                firstRgb?.let { readableUnderWhite(Color(it or (0xFF shl 24))) } to
+                    secondRgb?.let { Color(it or (0xFF shl 24)) }
             } finally {
                 if (scaled !== bitmap) scaled.recycle()
             }

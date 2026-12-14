@@ -68,8 +68,48 @@ object ExtensionStore {
         }
     }
 
+    private val ytRegex = Regex("""\b(youtube|ytmusic|yt\s*music|ytm)\b""")
+    private val ytAccountRegex = Regex(
+        """(youtube|yt\s*music|ytmusic|ytm|google)\s+(account|login|sign[-\s]?in|auth|oauth|session|cookies?|liked\s+songs?|library\s+sync)|""" +
+            """(account|login|sign[-\s]?in|oauth|cookies?|library\s*sync).{0,32}\b(youtube|ytmusic|yt\s*music|ytm)\b"""
+    )
+
+    /**
+     * Excludes extensions focused on YouTube/Google account login or library integration (Spotify is
+     * used as the active account; YTM Liked sync is built in), while keeping pure YouTube Music audio
+     * and download sources intact.
+     */
+    internal fun isYouTubeAccountExtension(
+        id: String,
+        name: String,
+        description: String,
+        tags: List<String>,
+        actions: List<app.myspoti.extensions.ActionRequest>,
+    ): Boolean {
+        val actionText = actions.joinToString(" ") { "${it.name} ${it.why} ${it.hosts.joinToString(" ")}" }
+        val text = "$id $name $description ${tags.joinToString(" ")} $actionText".lowercase()
+        val mentionsYoutube = ytRegex.containsMatchIn(text) || id.lowercase().let { it.contains("youtube") || it.contains("ytm") }
+        if (!mentionsYoutube) return false
+        val hasGoogleAuthHost = actions.any { req -> req.hosts.any { it.contains("accounts.google.com", ignoreCase = true) } }
+        if (hasGoogleAuthHost) return true
+        val hasYtWebAuth = actions.any { req ->
+            req.name == app.myspoti.extensions.Action.WEBVIEW_AUTH.key &&
+                (ytRegex.containsMatchIn(req.why.lowercase()) || req.hosts.any { it.contains("youtube", ignoreCase = true) || it.contains("google", ignoreCase = true) })
+        }
+        if (hasYtWebAuth) return true
+        if (text.contains("no account") || text.contains("without an account") || text.contains("without account")) return false
+        return ytAccountRegex.containsMatchIn(text)
+    }
+
+    internal fun isYouTubeAccountEntry(e: Catalog.Entry): Boolean =
+        isYouTubeAccountExtension(e.id, e.name, e.description, e.tags, e.actions)
+
     /** Every catalogue, the discovered one last (an index, its sha256 checked, wins a tie). */
-    fun read(): List<Pair<String, Catalog>> = _repos.value.values.sortedBy { it.url == Discovery.SOURCE }.mapNotNull { r -> r.catalog?.let { r.url to it } }
+    fun read(): List<Pair<String, Catalog>> = _repos.value.values
+        .sortedBy { it.url == Discovery.SOURCE }
+        .mapNotNull { r ->
+            r.catalog?.let { c -> r.url to c.copy(extensions = c.extensions.filterNot(::isYouTubeAccountEntry)) }
+        }
 
     /** The newest listing of [id] across the repositories: (index address, entry). */
     fun entry(id: String): Pair<String, Catalog.Entry>? = Store.newest(read())[id]
@@ -156,7 +196,7 @@ object ExtensionStore {
 
     /** The discovered extensions in the store's order, hidden ones left out unless [showAll]. */
     fun discovered(showAll: Boolean, now: Long = System.currentTimeMillis()): List<Ranking.Ranked<Catalog.Entry>> {
-        val entries = _repos.value[Discovery.SOURCE]?.catalog?.extensions.orEmpty()
+        val entries = _repos.value[Discovery.SOURCE]?.catalog?.extensions.orEmpty().filterNot(::isYouTubeAccountEntry)
         val r = ratings.value
         return Ranking.listed(entries.map { Ranking.Ranked(it, it.id, null, it.repo?.let(r::get), Ranking.time(it.updatedAt)) },
             ExtensionUpdates.blocks.value, now, showAll)
@@ -182,7 +222,7 @@ object ExtensionStore {
         if (!GitHubAuth.enabled) return@withContext
         val issue = ratings.value[repo]?.issue?.takeIf { it > 0 } ?: throw ExtensionException("this extension has no ratings issue")
         suspend fun react(token: String) = ExtensionUpdates.get(GitHubAuth.reactionsUrl(repo, issue), 64 * 1024, accept = "application/vnd.github+json", method = "POST", body = GitHubAuth.reactionBody(up), token = token)
-        var a = react(tokenFile.takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null } ?: deviceFlow())
+        var a = react(tokenFile.takeIf { it.isFile }?.readText()?.let { com.music.spotui.data.offline.SecureStorage.decrypt(it) }?.trim()?.ifEmpty { null } ?: deviceFlow())
         // The OAuth app's tokens expire: a refused one is dropped and the device flow runs again, once.
         if (a.status == 401) { tokenFile.delete(); a = react(deviceFlow()) }
         if (a.status == 401) { tokenFile.delete(); throw ExtensionException("GitHub sign-in expired: try again") }
@@ -201,7 +241,14 @@ object ExtensionStore {
                 kotlinx.coroutines.delay(wait)
                 val text = ExtensionUpdates.get(GitHubAuth.TOKEN_URL, 64 * 1024, accept = "application/json", method = "POST", body = GitHubAuth.tokenBody(code.deviceCode)).body?.decodeToString().orEmpty()
                 when (val p = GitHubAuth.parsePoll(text)) {
-                    is GitHubAuth.Poll.Token -> { writeAtomically(tokenFile, p.token); return p.token }
+                    is GitHubAuth.Poll.Token -> {
+                        writeAtomically(tokenFile, com.music.spotui.data.offline.SecureStorage.encrypt(p.token))
+                        runCatching {
+                            tokenFile.setReadable(false, false); tokenFile.setReadable(true, true)
+                            tokenFile.setWritable(false, false); tokenFile.setWritable(true, true)
+                        }
+                        return p.token
+                    }
                     GitHubAuth.Poll.Pending -> Unit
                     GitHubAuth.Poll.SlowDown -> wait += 5_000
                     is GitHubAuth.Poll.Failed -> throw ExtensionException("GitHub sign-in: ${p.reason}")

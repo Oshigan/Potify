@@ -205,7 +205,7 @@
     <string name="include_taste">취향 프로필에 포함</string>
     <string name="playback_speed">재생 속도</string>
     <string name="recommended_songs">추천곡</string>
-    <string name="jam_title">잼</string>
+    <string name="jam_title">Room</string>
     <string name="jam_leave">Jam에서 나가기</string>
     <string name="jam_members">듣고 있는%1$d 사람들</string>
     <string name="jam_start">Jam 시작</string>

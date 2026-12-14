@@ -102,6 +102,10 @@ class FakeHttp : Http {
     fun failNext(urlPart: String, status: Int, headers: Map<String, String> = emptyMap(), times: Int = 1) =
         repeat(times) { script += Regex(Regex.escape(urlPart)) to HttpResponse(status, headers, "{}".encodeToByteArray()) }
 
+    fun answerNext(urlPart: String, body: String, status: Int = 200) {
+        script += Regex(Regex.escape(urlPart)) to HttpResponse(status, emptyMap(), body.encodeToByteArray())
+    }
+
     /** Holds the answer to a state PUT whose debug_source is the key until the gate opens (a slow server). */
     val gates = HashMap<String, kotlinx.coroutines.CompletableDeferred<Unit>>()
     val requestGates = HashMap<String, kotlinx.coroutines.CompletableDeferred<Unit>>()
