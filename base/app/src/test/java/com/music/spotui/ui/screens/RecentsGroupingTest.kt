@@ -59,34 +59,46 @@ class RecentsGroupingTest {
     }
 
     @Test
-    fun onePlaylistPlayedOnTwoDaysIsOneRowWithTheSum() {
-        // The real list had "Classical Bangers" as a 1-play group of today and an 8-play group of
-        // yesterday; Spotify's page showed a single "9 titres lus" row under today.
+    fun onePlaylistPlayedOnTwoDaysShowsOneRowPerDay() {
         val entries = buildList {
-            add(context("spotify:playlist:bangers", MediaKind.PLAYLIST, "2", count = 1))
-            add(play("spotify:track:s", "2"))
+            add(context("spotify:playlist:bangers", MediaKind.PLAYLIST, "2", count = 1, day = today))
+            add(play("spotify:track:s", "2", day = today))
             add(context("spotify:playlist:bangers", MediaKind.PLAYLIST, "3", count = 4, day = yesterday))
             repeat(4) { add(play("spotify:track:y$it", "3", day = yesterday)) }
         }
         val sections = groupRecents(entries)
-        assertEquals(1, sections.size)
-        val group = sections.single().groups.single()
-        assertEquals(5, group.count)
-        assertEquals(5, group.plays.size)
-        assertEquals(today, group.dayMs)
+        assertEquals(listOf(today, yesterday), sections.map { it.dayMs })
+        assertEquals(1, sections[0].groups.single().count)
+        assertEquals(4, sections[1].groups.single().count)
     }
 
     @Test
-    fun theSameTrackTwiceIsListedOnceWhenGroupsMerge() {
+    fun theSameTrackTwiceOnSameDayIsListedOnceWhenGroupsMerge() {
         val entries = listOf(
-            context("spotify:playlist:bangers", MediaKind.PLAYLIST, "2", count = 1),
-            play("spotify:track:same", "2"),
-            context("spotify:playlist:bangers", MediaKind.PLAYLIST, "3", count = 1, day = yesterday),
-            play("spotify:track:same", "3", day = yesterday),
+            context("spotify:playlist:bangers", MediaKind.PLAYLIST, "2", count = 1, day = today),
+            play("spotify:track:same", "2", day = today),
+            context("spotify:playlist:bangers", MediaKind.PLAYLIST, "3", count = 1, day = today),
+            play("spotify:track:same", "3", day = today),
         )
         val group = groupRecents(entries).single().groups.single()
         assertEquals(2, group.count)
         assertEquals(listOf("spotify:track:same"), group.plays.map { it.uri })
+    }
+
+    @Test
+    fun likedSongsOnDifferentDaysStaySeparateRows() {
+        val entries = listOf(
+            context("spotify:collection:tracks", MediaKind.PLAYLIST, "1", count = 3, saved = true, day = today),
+            play("spotify:track:a", "1", day = today),
+            play("spotify:track:b", "1", day = today),
+            play("spotify:track:c", "1", day = today),
+            context("spotify:collection:tracks", MediaKind.PLAYLIST, "2", count = 1, saved = true, day = yesterday),
+            play("spotify:track:d", "2", day = yesterday),
+        )
+        val sections = groupRecents(entries)
+        assertEquals(listOf(today, yesterday), sections.map { it.dayMs })
+        assertEquals(3, sections[0].groups.single().count)
+        assertEquals(1, sections[1].groups.single().count)
     }
 
     @Test

@@ -27,8 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -112,8 +111,9 @@ fun RecentlyPlayedScreen(navController: NavController) {
 
     val atEnd by remember {
         derivedStateOf {
-            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
-            last >= (entries?.size ?: 0) - 5
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
         }
     }
     LaunchedEffect(atEnd, nextOffset) {
@@ -123,7 +123,7 @@ fun RecentlyPlayedScreen(navController: NavController) {
         runCatching { MyspotiRuntime.api.recents.recentEntries(offset, PAGE) }
             .onSuccess { page ->
                 entries = entries.orEmpty() + page.items
-                nextOffset = page.nextOffset
+                nextOffset = if (page.items.isEmpty()) null else page.nextOffset
             }
         loadingMore = false
     }
@@ -184,7 +184,7 @@ fun RecentlyPlayedScreen(navController: NavController) {
                     item(key = "day:${section.dayMs}") { DayHeader(section.dayMs) }
                     section.groups.forEach { group ->
                         val key = group.context.uri
-                        val rowKey = "${section.dayMs}:$key"
+                        val rowKey = "${section.dayMs}:${if (group.saved) "s" else "p"}:$key"
                         item(key = "row:$rowKey") {
                             GroupRow(
                                 modifier = Modifier.animateItem(),
@@ -206,6 +206,20 @@ fun RecentlyPlayedScreen(navController: NavController) {
                                     SongPlayer.playSong(playUri(play), contextUri = group.context.uri)
                                 }
                             }
+                        }
+                    }
+                }
+                if (loadingMore) {
+                    item(key = "loading-more") {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                color = com.music.spotui.ui.theme.AppAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(24.dp),
+                            )
                         }
                     }
                 }
@@ -379,69 +393,37 @@ private fun RecentCover(group: RecentGroup, size: Dp) {
                     .clip(RoundedCornerShape(6.dp))
                     .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp)),
             )
-            // Small playlist / Liked Songs badge overlapping the bottom-left corner.
-            if (isLiked) {
-                Box(
-                    Modifier
+            // Small playlist / Liked Songs badge overlapping the bottom-left corner (actual cover artwork).
+            val badgeUrl = context.images.best(160)?.url?.takeIf(String::isNotBlank)
+                ?: if (isLiked) com.music.spotui.data.api.Api.LIKED_COVER else ""
+            if (badgeUrl.isNotBlank()) {
+                GlideImage(
+                    model = badgeUrl,
+                    contentDescription = if (isLiked) stringResource(R.string.collection_liked_songs_title) else null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
                         .align(Alignment.BottomStart)
                         .size(23.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Background)
                         .padding(1.5.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF8E7CFF), Color(0xFFC9B8FF)))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Filled.Favorite,
-                        contentDescription = stringResource(R.string.collection_liked_songs_title),
-                        tint = AppText,
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
-            } else {
-                val badgeUrl = context.images.best(160)?.url.orEmpty()
-                if (badgeUrl.isNotBlank()) {
-                    GlideImage(
-                        model = badgeUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .size(23.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Background)
-                            .padding(1.5.dp)
-                            .clip(RoundedCornerShape(5.dp)),
-                    )
-                }
+                        .clip(RoundedCornerShape(5.dp)),
+                )
             }
         }
         return
     }
 
+    val coverUrl = context.images.best(300)?.url?.takeIf(String::isNotBlank)
+        ?: if (isLiked) com.music.spotui.data.api.Api.LIKED_COVER else ""
     Box(Modifier.size(size)) {
         GlideImage(
-            model = context.images.best(300)?.url.orEmpty(),
-            contentDescription = null,
+            model = coverUrl,
+            contentDescription = if (isLiked) stringResource(R.string.collection_liked_songs_title) else null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(size).clip(
                 if (context.kind == MediaKind.ARTIST) CircleShape else RoundedCornerShape(4.dp),
             ),
         )
-        if (isLiked) {
-            Box(
-                Modifier.align(Alignment.BottomStart).size(22.dp).clip(RoundedCornerShape(6.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF8E7CFF), Color(0xFFC9B8FF)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Favorite,
-                    contentDescription = stringResource(R.string.collection_liked_songs_title),
-                    tint = AppText,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
-        }
     }
 }

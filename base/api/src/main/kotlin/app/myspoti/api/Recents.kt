@@ -45,10 +45,9 @@ data class RecentSection(val dayMs: Long?, val groups: List<RecentGroup>)
  *
  * Two rules, both taken from the real response:
  * - a context row opens a group, and the rows tagged with the id it announced fill it;
- * - a context played on several days is one row, not one per day: the "Classical Bangers" group
- *   of 1 play today and of 8 plays yesterday were a single "9 titres lus" row under the newest
- *   day. Merging on the context uri is what reproduces that, so the same playlist never appears
- *   twice on the page.
+ * - a context played on several days stays one row per day (matching Spotify mobile's Recents:
+ *   "Liked Songs" added today, yesterday, and earlier each sit under their own day heading), while
+ *   repeated entries for the same context and kind (played vs saved) on the same day merge.
  *
  * A play row whose group no context announced (a page that starts mid-group) and any row without
  * group keys stay their own row: nothing the server sent is dropped.
@@ -105,10 +104,11 @@ fun groupRecents(entries: List<RecentEntry>): List<RecentSection> {
     }
     closeOpen()
 
-    val merged = LinkedHashMap<String, RecentGroup>()
+    val merged = LinkedHashMap<Triple<Long?, String, Boolean>, RecentGroup>()
     for (row in rows) {
-        val seen = merged[row.context.uri]
-        merged[row.context.uri] = if (seen == null) row else seen.copy(
+        val mergeKey = Triple(row.dayMs, row.context.uri, row.saved)
+        val seen = merged[mergeKey]
+        merged[mergeKey] = if (seen == null) row else seen.copy(
             count = seen.count + row.count,
             // A track played twice keeps one entry in the expansion: the row is a context, not a
             // play log, and the same uri twice under one row reads as a duplicate.

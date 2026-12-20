@@ -17,7 +17,7 @@ Each release on GitHub shows its section below. The app shows it too when it off
 
 #### Bug Fixes
 - **Playback, Queue & Sharing**: Fixed tracks restarting after 1–2 seconds, queue desync and reorder resets, false resume buffering, widget play/pause state, and lyrics share cards.
-- **Library, Stats & Sign-in**: Restored **Liked Songs** inside Add to Playlist, matched artist liked songs to Library, kept sessions signed in after brief token hiccups on update, and prevented stale past-week stats from flashing.
+- **Library, Stats & Sign-in**: Restored **Liked Songs** inside Add to Playlist, matched artist liked songs to Library, fixed Recents pagination, per-day grouping, and Liked Songs cover badge, kept sessions signed in after brief token hiccups on update, and prevented stale past-week stats from flashing.
 
 ## 1.4.1
 
