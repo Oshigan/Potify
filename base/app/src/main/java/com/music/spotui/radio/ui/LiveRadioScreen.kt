@@ -95,7 +95,7 @@ fun LiveRadioScreen(navController: NavController) {
             item {
                 Column(
                     Modifier.fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(headerTint(Color(0xFF1C6E7A), 0f), com.music.spotui.ui.theme.PageFade)))
+                        .background(Brush.verticalGradient(listOf(headerTint(Color(0xFF0B4033), 0f), com.music.spotui.ui.theme.PageFade)))
                         .statusBarsPadding().padding(horizontal = 16.dp),
                 ) {
                     Spacer(Modifier.height(56.dp))

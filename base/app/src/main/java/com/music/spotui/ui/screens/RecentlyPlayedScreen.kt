@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
@@ -183,21 +184,22 @@ fun RecentlyPlayedScreen(navController: NavController) {
                     item(key = "day:${section.dayMs}") { DayHeader(section.dayMs) }
                     section.groups.forEach { group ->
                         val key = group.context.uri
-                        item(key = "row:$key") {
+                        val rowKey = "${section.dayMs}:$key"
+                        item(key = "row:$rowKey") {
                             GroupRow(
                                 modifier = Modifier.animateItem(),
                                 group = group,
-                                expanded = key in expanded,
+                                expanded = rowKey in expanded,
                                 onToggle = {
-                                    expanded = if (key in expanded) expanded - key else expanded + key
+                                    expanded = if (rowKey in expanded) expanded - rowKey else expanded + rowKey
                                 },
                                 onOpen = { openContext(group.context, navController) },
                             )
                         }
-                        if (key in expanded) {
+                        if (rowKey in expanded) {
                             itemsIndexed(
                                 group.plays,
-                                key = { index, play -> "play:$key:$index:${play.uri}" },
+                                key = { index, play -> "play:$rowKey:$index:${play.uri}" },
                             ) { _, play ->
                                 // Unfolded plays fade in and push the rows below down, as in the official app.
                                 PlayRow(play, Modifier.animateItem()) {
@@ -250,7 +252,7 @@ private fun GroupRow(group: RecentGroup, expanded: Boolean, onToggle: () -> Unit
         modifier = modifier.fillMaxWidth().clickable(onClick = onOpen)
             .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-        RecentCover(group.context, 56.dp)
+        RecentCover(group, 56.dp)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             // A context the server could not name (a withdrawn album) still reads: its count is
             // the only thing left to title the row with, and Spotify then drops the subtitle
@@ -262,10 +264,20 @@ private fun GroupRow(group: RecentGroup, expanded: Boolean, onToggle: () -> Unit
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (group.context.title.isNotBlank()) {
-                Text(
-                    groupSubtitle(group),
-                    color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (group.saved) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = com.music.spotui.ui.theme.AppAccent,
+                            modifier = Modifier.padding(end = 5.dp).size(14.dp),
+                        )
+                    }
+                    Text(
+                        groupSubtitle(group),
+                        color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         Box(
@@ -311,12 +323,103 @@ private fun PlayRow(item: RecentItem, modifier: Modifier = Modifier, onClick: ()
 }
 
 /**
- * The context's artwork. Artists are round, everything else is a square with the page's corners;
- * Liked Songs carries the heart badge Spotify draws over its cover.
+ * The context's artwork. Artists are round, everything else is a square with rounded corners.
+ * When songs were added ([RecentGroup.saved]), renders Spotify's stacked song covers with the
+ * small playlist/Liked Songs badge overlapping the bottom-left corner.
  */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun RecentCover(context: RecentItem, size: Dp) {
+private fun RecentCover(group: RecentGroup, size: Dp) {
+    val context = group.context
+    val isLiked = context.uri == LIKED_URI || context.kind == MediaKind.COLLECTION
+    val stackedCovers = if (group.saved) {
+        group.plays.mapNotNull { it.images.best(240)?.url?.takeIf(String::isNotBlank) }.distinct().take(3)
+    } else emptyList()
+
+    if (group.saved && stackedCovers.isNotEmpty()) {
+        val frontSize = size - 6.dp
+        Box(Modifier.size(size)) {
+            // Back peeking card(s), right-shifted like Spotify's "songs added" stack.
+            if (stackedCovers.size >= 3) {
+                GlideImage(
+                    model = stackedCovers[2],
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp)
+                        .size(frontSize - 8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(tone(0xFF2B2B2B)),
+                )
+            }
+            if (stackedCovers.size >= 2) {
+                GlideImage(
+                    model = stackedCovers[1],
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = if (stackedCovers.size >= 3) 2.dp else 0.dp)
+                        .size(frontSize - 4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .border(1.dp, Background, RoundedCornerShape(6.dp))
+                        .background(tone(0xFF333333)),
+                )
+            }
+            // Main front cover of the most recently added song.
+            GlideImage(
+                model = stackedCovers[0],
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 4.dp, top = 1.dp)
+                    .size(frontSize - 2.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp)),
+            )
+            // Small playlist / Liked Songs badge overlapping the bottom-left corner.
+            if (isLiked) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .size(23.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Background)
+                        .padding(1.5.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF8E7CFF), Color(0xFFC9B8FF)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Favorite,
+                        contentDescription = stringResource(R.string.collection_liked_songs_title),
+                        tint = AppText,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            } else {
+                val badgeUrl = context.images.best(160)?.url.orEmpty()
+                if (badgeUrl.isNotBlank()) {
+                    GlideImage(
+                        model = badgeUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .size(23.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Background)
+                            .padding(1.5.dp)
+                            .clip(RoundedCornerShape(5.dp)),
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Box(Modifier.size(size)) {
         GlideImage(
             model = context.images.best(300)?.url.orEmpty(),
@@ -326,7 +429,7 @@ private fun RecentCover(context: RecentItem, size: Dp) {
                 if (context.kind == MediaKind.ARTIST) CircleShape else RoundedCornerShape(4.dp),
             ),
         )
-        if (context.uri == LIKED_URI || context.kind == MediaKind.COLLECTION) {
+        if (isLiked) {
             Box(
                 Modifier.align(Alignment.BottomStart).size(22.dp).clip(RoundedCornerShape(6.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF8E7CFF), Color(0xFFC9B8FF)))),

@@ -492,3 +492,55 @@ object CoverAnimationPref {
         ArtworkLoopPref.set(c, false)
     }
 }
+
+enum class LibraryPinsLayout { LIST, GRID, COMPACT }
+
+/**
+ * Library layout preferences shown by the "Library layout" sheet:
+ * - [pinsSection]: show pinned entries in a separate shelf above the main list/grid.
+ * - [pinsLayout]: presentation of the Pins shelf ([LibraryPinsLayout.LIST], [GRID], or [COMPACT]).
+ */
+object LibraryLayoutPref {
+    private const val KEY_PINS_SECTION = "library_pins_section"
+    private const val KEY_PINS_LAYOUT = "library_pins_layout"
+
+    var pinsSection by androidx.compose.runtime.mutableStateOf(
+        prefs(com.music.spotui.di.Graph.app).getBoolean(KEY_PINS_SECTION, true),
+    )
+        private set
+
+    var pinsLayout by androidx.compose.runtime.mutableStateOf(
+        runCatching {
+            LibraryPinsLayout.valueOf(prefs(com.music.spotui.di.Graph.app).getString(KEY_PINS_LAYOUT, null) ?: "")
+        }.getOrDefault(LibraryPinsLayout.COMPACT),
+    )
+        private set
+
+    fun setPinsSection(c: Context, value: Boolean) {
+        pinsSection = value
+        prefs(c).edit().putBoolean(KEY_PINS_SECTION, value).apply()
+    }
+
+    fun setPinsLayout(c: Context, value: LibraryPinsLayout) {
+        pinsLayout = value
+        prefs(c).edit().putString(KEY_PINS_LAYOUT, value.name).apply()
+    }
+}
+
+/**
+ * Compact live lyric strip below the player artwork and above the song title.
+ * Kept independent from [PlayerLyricsCardPref] so users can hide the mini strip while keeping
+ * the full lyrics card underneath the playback controls active.
+ */
+object PlayerMiniLyricsPref {
+    private const val KEY = "player_mini_lyrics"
+    var on by androidx.compose.runtime.mutableStateOf(prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true))
+        private set
+
+    val shown: Boolean get() = on && !com.music.spotui.extensions.ExtensionLook.hides(app.myspoti.extensions.UiPart.PLAYER_LYRICS_CARD)
+
+    fun set(c: Context, value: Boolean) {
+        on = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+}

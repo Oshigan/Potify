@@ -88,7 +88,7 @@
     <string name="app_icon_spotify" tools:ignore="MissingTranslation">Spoty</string>
     <string name="app_icon_minimalistic" tools:ignore="MissingTranslation">Minimalistic</string>
     <string name="app_icon_apple_music" tools:ignore="MissingTranslation">Apple Music</string>
-    <string name="app_icon_doomsday" tools:ignore="MissingTranslation">Doomsday</string>
+    <string name="app_icon_christmas" tools:ignore="MissingTranslation">Christmas</string>
     <string name="app_icon_dune" tools:ignore="MissingTranslation">Dune</string>
     <string name="app_icon_gta_vi" tools:ignore="MissingTranslation">GTA VI</string>
     <string name="restart_app_icon_title" tools:ignore="MissingTranslation">Restart app?</string>

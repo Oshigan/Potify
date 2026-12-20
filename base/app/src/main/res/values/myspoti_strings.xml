@@ -1006,4 +1006,13 @@
     <string name="update_later">Later</string>
     <string name="update_download_install">Download &amp; Install</string>
     <string name="update_recommended_tag">Recommended update</string>
+    <string name="library_layout_title">Library layout</string>
+    <string name="library_layout_list">List</string>
+    <string name="library_layout_grid">Grid</string>
+    <string name="library_layout_compact">Compact</string>
+    <string name="library_pins_section_title">Pins section</string>
+    <string name="library_pins_section_detail">Show your pinned items in a separate shelf.</string>
+    <string name="library_pins_title">Pins</string>
+    <string name="settings_player_mini_lyrics_title">Hide mini lyrics</string>
+    <string name="settings_player_mini_lyrics_detail">Hide the live lyric line below the album cover while keeping the lyrics card under the controls active.</string>
 </resources>

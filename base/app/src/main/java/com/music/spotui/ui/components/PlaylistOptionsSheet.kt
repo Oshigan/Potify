@@ -100,6 +100,7 @@ fun PlaylistOptionsSheet(
     onProfile: (String) -> Unit,
     /** "Add to this playlist" (search and suggestions), on your own playlists. */
     onAddSongs: (() -> Unit)? = null,
+    showShare: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -165,8 +166,10 @@ fun PlaylistOptionsSheet(
             }
             androidx.compose.material3.HorizontalDivider(color = AppText.copy(alpha = 0.08f))
             Spacer(Modifier.height(6.dp))
-            val share = { SpotifyCode.show(ShareTarget(page.uri, page.name, page.ownerName, page.coverUri)); onDismiss() }
-            OptionRow(Icons.Outlined.Share, stringResource(R.string.context_menu_share), onClick = share)
+            if (showShare) {
+                val share = { SpotifyCode.show(ShareTarget(page.uri, page.name, page.ownerName, page.coverUri)); onDismiss() }
+                OptionRow(Icons.Outlined.Share, stringResource(R.string.context_menu_share), onClick = share)
+            }
             OptionRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) { SpotifyCode.copyLink(context, page.uri); onDismiss() }
             if (onSpotify) {
                 QueueListRows(page.uri, page, onDismiss)

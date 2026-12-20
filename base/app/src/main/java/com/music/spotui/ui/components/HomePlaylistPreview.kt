@@ -576,9 +576,22 @@ object HomePlaylistPreview {
             label = label,
             isPodcastOrBook = false,
         )
+        var elapsedMs = 0L
         snippetTimerJob?.cancel()
         snippetTimerJob = scope.launch {
-            delay(SNIPPET_DURATION_MS)
+            while (isActive && _state.value.cardKey == cardKey && elapsedMs < SNIPPET_DURATION_MS) {
+                val p = exo
+                if (p != null) {
+                    val nowPlaying = p.isPlaying
+                    val nowLoading = p.playbackState == Player.STATE_BUFFERING && !nowPlaying
+                    val cur = _state.value
+                    if (cur.playing != nowPlaying || cur.loading != nowLoading) {
+                        _state.value = cur.copy(playing = nowPlaying, loading = nowLoading)
+                    }
+                }
+                delay(TIMER_POLL_MS)
+                elapsedMs += TIMER_POLL_MS
+            }
             if (_state.value.cardKey == cardKey) {
                 val nextIndex = currentIndex + 1
                 if (nextIndex < currentTracks.size) {

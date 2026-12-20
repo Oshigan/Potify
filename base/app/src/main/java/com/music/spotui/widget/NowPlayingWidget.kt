@@ -32,7 +32,9 @@ import com.music.spotui.data.entity.providerUri
 import com.music.spotui.di.SongPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,11 +54,13 @@ import java.util.concurrent.TimeUnit
 class NowPlayingWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        syncFromPlayerState()
         loadShortcutsAsync(context.applicationContext)
         render(context.applicationContext, manager, ids)
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
+        syncFromPlayerState()
         render(context.applicationContext, appWidgetManager, intArrayOf(appWidgetId))
     }
 
@@ -88,11 +92,17 @@ class NowPlayingWidget : AppWidgetProvider() {
         @Volatile private var cover: Bitmap? = null
         @Volatile private var coverColor: Int = DEFAULT_BG_COLOR
         @Volatile private var coverUrl: String? = null
+        @Volatile private var coverFetchJob: Job? = null
         @Volatile private var shortcuts: List<ShortcutItem> = emptyList()
         @Volatile private var likedTileBitmap: Bitmap? = null
         private val tileBitmaps = ConcurrentHashMap<String, Bitmap>()
         private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val http by lazy { OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build() }
+
+        private fun syncFromPlayerState() {
+            val snap = SongPlayer.widgetSnapshot() ?: return
+            shown = Shown(snap.title, snap.artist, snap.coverUrl, snap.playing)
+        }
 
         /** The track on screen changed (or its play state): redraw the widgets, if any. */
         fun show(context: Context, title: String, artist: String, coverUrl: String?, playing: Boolean) {
@@ -104,6 +114,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(ComponentName(app, NowPlayingWidget::class.java))
             if (ids.isEmpty()) return
             if (coverUrl.isNullOrBlank()) {
+                coverFetchJob?.cancel()
                 cover = null
                 this.coverUrl = null
                 coverColor = DEFAULT_BG_COLOR
@@ -111,7 +122,10 @@ class NowPlayingWidget : AppWidgetProvider() {
             if (shortcuts.isEmpty()) loadShortcutsAsync(app)
             render(app, manager, ids)
             if (!coverUrl.isNullOrBlank() && coverUrl != this.coverUrl) {
-                io.launch {
+                coverFetchJob?.cancel()
+                coverFetchJob = io.launch {
+                    delay(200L)
+                    if (SongPlayer.fastSkipping.value || shown.coverUrl != coverUrl) return@launch
                     val raw = fetchBitmap(coverUrl) ?: return@launch
                     val rounded = roundSquareBitmap(raw, COVER_PX, 16f)
                     val extracted = extractCardTint(raw)

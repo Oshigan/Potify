@@ -124,10 +124,17 @@ fun MyNavHost(
             com.music.spotui.ui.screens.RecapScreen(navHostController)
         }
 
-        page("${Routes.StatsDetail.route}/{mode}", arguments = listOf(navArgument("mode") { defaultValue = "artists" })) { entry ->
+        page(
+            "${Routes.StatsDetail.route}/{mode}?snap={snap}",
+            arguments = listOf(
+                navArgument("mode") { defaultValue = "artists" },
+                navArgument("snap") { nullable = true; defaultValue = null },
+            ),
+        ) { entry ->
             com.music.spotui.ui.screens.StatsDetailScreen(
                 navController = navHostController,
                 mode = entry.arguments?.getString("mode").orEmpty(),
+                snapshotId = entry.arguments?.getString("snap"),
             )
         }
 

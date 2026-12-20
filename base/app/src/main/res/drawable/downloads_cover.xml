@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "Downloaded" cover: a white download arrow on green (Material "download", Apache 2.0). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="64dp" android:height="64dp"
-    android:viewportWidth="64" android:viewportHeight="64">
-    <path android:fillColor="#FF1D6B45" android:pathData="M0,0h64v64h-64z" />
-    <group android:translateX="14" android:translateY="14" android:scaleX="1.5" android:scaleY="1.5">
-        <path android:fillColor="#FFFFFFFF" android:pathData="M19,9h-4V3H9v6H5l7,7 7,-7zM5,18v2h14v-2H5z" />
-    </group>
+    android:width="1024dp"
+    android:height="1024dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <path
+        android:fillColor="#FF232B73"
+        android:pathData="M0,0H1024V1024H0Z" />
+    <path
+        android:fillColor="#FF00F064"
+        android:pathData="M274,515a238,238 0 1,0 476,0a238,238 0 1,0 -476,0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M512,408V624M424,539L512,627L600,539"
+        android:strokeColor="#FF232B73"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="32" />
 </vector>

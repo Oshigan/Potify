@@ -77,9 +77,20 @@ object RadioBrowserApi {
     private val UUID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val http by lazy { OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build() }
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectionSpecs(listOf(okhttp3.ConnectionSpec.MODERN_TLS))
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
     /** For asking a stream whether it answers: a station that takes longer than this to is not worth waiting for. */
     private val probe by lazy { http.newBuilder().callTimeout(6, TimeUnit.SECONDS).build() }
+    private val probeWithHttp by lazy {
+        http.newBuilder()
+            .connectionSpecs(listOf(okhttp3.ConnectionSpec.MODERN_TLS, okhttp3.ConnectionSpec.CLEARTEXT))
+            .callTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
 
     @Volatile private var resolvedHost: String? = null
     private val hostLock = Any()
@@ -149,8 +160,10 @@ object RadioBrowserApi {
      * The address of one random draw. The directory's servers answer the same address with the same
      * (cached) draw for a while, so every draw asks with another `offset` - a different address, hence a new draw.
      */
-    private fun randomPath(limit: Int): String =
-        "/json/stations/search?hidebroken=true&is_https=true&order=random&limit=$limit&offset=${kotlin.random.Random.nextInt(0, RANDOM_OFFSET_MAX)}"
+    private fun randomPath(limit: Int, allowHttp: Boolean = RadioFeaturePref.allowHttp): String {
+        val httpsParam = if (allowHttp) "" else "&is_https=true"
+        return "/json/stations/search?hidebroken=true$httpsParam&order=random&limit=$limit&offset=${kotlin.random.Random.nextInt(0, RANDOM_OFFSET_MAX)}"
+    }
 
     /**
      * A random working station of the whole directory that answers right now, or null when none does
@@ -178,11 +191,12 @@ object RadioBrowserApi {
      * Whether [streamUrl] answers like a stream: a success status and an audio (or HLS playlist)
      * content type. Only the headers are read; the body of a live stream is never.
      */
-    internal suspend fun reachable(streamUrl: String): Boolean = withContext(Dispatchers.IO) {
-        if (!playable(streamUrl)) return@withContext false
+    internal suspend fun reachable(streamUrl: String, allowHttp: Boolean = RadioFeaturePref.allowHttp): Boolean = withContext(Dispatchers.IO) {
+        if (!playable(streamUrl, allowHttp = allowHttp)) return@withContext false
         try {
             val req = Request.Builder().url(streamUrl.trim()).header("User-Agent", USER_AGENT).header("Icy-MetaData", "0").build()
-            probe.newCall(req).execute().use { r -> r.isSuccessful && audioContentType(r.header("Content-Type")) }
+            val client = if (allowHttp) probeWithHttp else probe
+            client.newCall(req).execute().use { r -> r.isSuccessful && audioContentType(r.header("Content-Type")) }
         } catch (e: java.io.IOException) {
             false
         } catch (e: IllegalArgumentException) {
@@ -224,12 +238,14 @@ object RadioBrowserApi {
     }
 
     /**
-     * Whether this app can play [streamUrl]: https only (the app allows no cleartext traffic,
-     * and a station is no reason to relax that). HLS plays too (media3-exoplayer-hls).
+     * Whether this app can play [streamUrl]: https only by default, or also unencrypted http://
+     * when the user explicitly turns on [RadioFeaturePref.allowHttp]. HLS plays too.
      */
-    internal fun playable(streamUrl: String): Boolean {
+    internal fun playable(streamUrl: String, allowHttp: Boolean = RadioFeaturePref.allowHttp): Boolean {
         val uri = runCatching { java.net.URI(streamUrl.trim()) }.getOrNull() ?: return false
-        return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+        val schemeOk = uri.scheme.equals("https", ignoreCase = true) ||
+            (allowHttp && uri.scheme.equals("http", ignoreCase = true))
+        return schemeOk && !uri.host.isNullOrBlank()
     }
 
     /** Whether [streamUrl] is an HLS playlist by its address alone (.m3u8, any case, query left aside). */
@@ -237,19 +253,20 @@ object RadioBrowserApi {
         runCatching { java.net.URI(streamUrl.trim()).path.orEmpty() }.getOrDefault("").endsWith(".m3u8", ignoreCase = true)
 
     /** The directory's station list, without the ones [playable] turns down. */
-    internal fun stations(array: JsonArray): List<RadioStation> = array.mapNotNull(::station)
+    internal fun stations(array: JsonArray, allowHttp: Boolean = RadioFeaturePref.allowHttp): List<RadioStation> =
+        array.mapNotNull { station(it, allowHttp) }
 
     /** [array]'s first [limit] playable stations, and how many it holds that the app cannot play. */
-    internal fun results(array: JsonArray, limit: Int): RadioResults {
-        val kept = stations(array)
+    internal fun results(array: JsonArray, limit: Int, allowHttp: Boolean = RadioFeaturePref.allowHttp): RadioResults {
+        val kept = stations(array, allowHttp)
         return RadioResults(kept.take(limit), unplayable = array.count { it is JsonObject } - kept.size)
     }
 
-    private fun station(e: JsonElement): RadioStation? {
+    private fun station(e: JsonElement, allowHttp: Boolean): RadioStation? {
         val o = e as? JsonObject ?: return null
         // url_resolved follows redirects already; url is the directory's raw entry.
         val streamUrl = o.str("url_resolved")?.takeIf { it.isNotBlank() } ?: o.str("url").orEmpty()
-        if (!playable(streamUrl)) return null
+        if (!playable(streamUrl, allowHttp = allowHttp)) return null
         return RadioStation(
             stationUuid = o.str("stationuuid").orEmpty(),
             name = o.str("name").orEmpty().ifBlank { "?" },

@@ -104,6 +104,7 @@ import com.music.spotui.data.entity.homeShortcuts
 import com.music.spotui.data.entity.withoutDj
 import com.music.spotui.data.entity.withoutPodcastShows
 import com.music.spotui.data.entity.HomeSection
+import com.music.spotui.data.entity.providerUri
 import com.music.spotui.ui.components.Loader
 import com.music.spotui.ui.components.onHomeItemClick
 import com.music.spotui.ui.components.prefetchHomeItem
@@ -602,7 +603,42 @@ internal fun uniqueKeys(raw: List<String>): List<String> {
     }
 }
 
-private val artistHeaderCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+private val moreLikeHeaderCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
+private fun HomeSection.isRecentsSection(): Boolean {
+    val norm = title.trim()
+    return sectionUri.equals("spotify:section:recents", ignoreCase = true) ||
+        sectionUri.contains("recently", ignoreCase = true) ||
+        norm.equals("Recents", ignoreCase = true) ||
+        norm.equals("Recently played", ignoreCase = true)
+}
+
+private fun cachedHeaderMatch(name: String): Pair<String, String>? {
+    val target = name.trim()
+    if (target.isBlank()) return null
+    val lib = (com.music.spotui.data.api.Api.HomeCache.library.orEmpty() +
+        com.music.spotui.data.api.Api.HomeCache.libraryRoot.orEmpty())
+    lib.firstOrNull { !it.isFolder && it.name.equals(target, ignoreCase = true) && it.coverUri.isNotBlank() }?.let { e ->
+        val uri = when {
+            e.uri.isNotBlank() -> e.uri
+            e.isPlaylist -> "spotify:playlist:${e.spotifyId}"
+            else -> "spotify:album:${e.spotifyId}"
+        }
+        return uri to e.coverUri
+    }
+    com.music.spotui.data.api.Api.HomeCache.home?.sections.orEmpty().asSequence().flatMap { it.items.asSequence() }
+        .firstOrNull { it.name.equals(target, ignoreCase = true) && it.imageUrl.isNotBlank() }?.let { item ->
+            val uri = when (item) {
+                is HomeItem.Playlist -> "spotify:playlist:${item.id}"
+                is HomeItem.Album -> "spotify:album:${item.id}"
+                is HomeItem.Artist -> "spotify:artist:${item.id}"
+                is HomeItem.Show -> item.uri
+                is HomeItem.Song -> ""
+            }
+            if (uri.isNotBlank()) return uri to item.imageUrl
+        }
+    return null
+}
 
 private data class HomeViewportBounds(
     val left: Float = 0f,
@@ -645,52 +681,80 @@ private fun HomeFeedSection(
     facet: String,
     viewportBounds: HomeViewportBounds,
 ) {
+    if (section.isRecentsSection()) {
+        HomeRecentsSection(navController, section)
+        return
+    }
+
     val explicitHeader = section.headerImageUrl.isNotBlank() || section.headerTitle.isNotBlank()
     val rawTitle = section.title.trim()
-    val inferredArtistName = remember(section.title, section.headerTitle) {
+    val isMoreLike = rawTitle.startsWith("More like ", ignoreCase = true) || rawTitle.startsWith("Similar to ", ignoreCase = true)
+    val inferredTargetName = remember(section.title, section.headerTitle) {
         when {
             section.headerTitle.isNotBlank() -> section.headerTitle
             rawTitle.startsWith("More like ", ignoreCase = true) -> rawTitle.substring("More like ".length).trim()
+            rawTitle.startsWith("Similar to ", ignoreCase = true) -> rawTitle.substring("Similar to ".length).trim()
             else -> ""
         }
     }
-    val lookForArtist = !explicitHeader &&
-        section.items.size > 1 &&
-        inferredArtistName.isNotBlank() &&
-        section.items.none { it is HomeItem.Playlist && it.name.equals(inferredArtistName, ignoreCase = true) }
+    val lookForHeader = !explicitHeader && isMoreLike && inferredTargetName.isNotBlank()
+    val cacheKey = "${if (section.items.firstOrNull() is HomeItem.Artist) "artist" else "context"}|$inferredTargetName"
 
-    val resolvedArtist by androidx.compose.runtime.produceState<Pair<String, String>?>(
-        initialValue = if (explicitHeader) (section.headerUri to section.headerImageUrl) else artistHeaderCache[inferredArtistName],
+    val resolvedHeader by androidx.compose.runtime.produceState<Pair<String, String>?>(
+        initialValue = if (explicitHeader) {
+            section.headerUri to section.headerImageUrl
+        } else {
+            moreLikeHeaderCache[cacheKey] ?: cachedHeaderMatch(inferredTargetName)
+        },
         section.title,
         section.headerTitle,
         section.headerImageUrl,
-        lookForArtist,
+        lookForHeader,
+        cacheKey,
     ) {
-        if (!lookForArtist) return@produceState
-        artistHeaderCache[inferredArtistName]?.let { value = it; return@produceState }
+        if (!lookForHeader) return@produceState
+        (moreLikeHeaderCache[cacheKey] ?: cachedHeaderMatch(inferredTargetName))?.let {
+            moreLikeHeaderCache[cacheKey] = it
+            value = it
+            return@produceState
+        }
+        val preferArtist = section.items.isNotEmpty() && section.items.all { it is HomeItem.Artist }
         val hit = withContext(Dispatchers.IO) {
             runCatching {
-                app.myspoti.host.android.MyspotiRuntime.api.search.artists(inferredArtistName, limit = 3).items
-                    .firstOrNull { it.name.equals(inferredArtistName, ignoreCase = true) }
+                val res = app.myspoti.host.android.MyspotiRuntime.api.search.all(inferredTargetName, limit = 4)
+                val playlistMatch = res.playlists.items.firstOrNull { it.name.equals(inferredTargetName, ignoreCase = true) }
+                    ?: res.playlists.items.firstOrNull()
+                val albumMatch = res.albums.items.firstOrNull { it.name.equals(inferredTargetName, ignoreCase = true) }
+                    ?: res.albums.items.firstOrNull()
+                val artistMatch = res.artists.items.firstOrNull { it.name.equals(inferredTargetName, ignoreCase = true) }
+                    ?: res.artists.items.firstOrNull()
+                fun bestImg(imgs: List<app.myspoti.api.Image>) = imgs.minByOrNull { kotlin.math.abs((it.width ?: 300) - 300) }?.url.orEmpty()
+                if (preferArtist && artistMatch != null) {
+                    artistMatch.uri to bestImg(artistMatch.images)
+                } else {
+                    playlistMatch?.takeIf { it.name.equals(inferredTargetName, ignoreCase = true) }?.let { it.uri to bestImg(it.images) }
+                        ?: albumMatch?.takeIf { it.name.equals(inferredTargetName, ignoreCase = true) }?.let { it.uri to bestImg(it.images) }
+                        ?: artistMatch?.takeIf { it.name.equals(inferredTargetName, ignoreCase = true) }?.let { it.uri to bestImg(it.images) }
+                        ?: playlistMatch?.let { it.uri to bestImg(it.images) }
+                        ?: albumMatch?.let { it.uri to bestImg(it.images) }
+                        ?: artistMatch?.let { it.uri to bestImg(it.images) }
+                }
             }.getOrNull()
         }
-        if (hit != null) {
-            val img = hit.images.minByOrNull { kotlin.math.abs((it.width ?: 300) - 300) }?.url.orEmpty()
-            if (img.isNotBlank()) {
-                val pair = hit.uri to img
-                artistHeaderCache[inferredArtistName] = pair
-                value = pair
-            }
+        if (hit != null && hit.second.isNotBlank()) {
+            moreLikeHeaderCache[cacheKey] = hit
+            value = hit
         }
     }
 
-    val headerUri = section.headerUri.ifBlank { resolvedArtist?.first.orEmpty() }
-    val headerImg = section.headerImageUrl.ifBlank { resolvedArtist?.second.orEmpty() }
+    val headerUri = section.headerUri.ifBlank { resolvedHeader?.first.orEmpty() }
+    val headerImg = section.headerImageUrl.ifBlank { resolvedHeader?.second.orEmpty() }
+    val headerIsArtist = headerUri.startsWith("spotify:artist:")
 
-    if (headerImg.isNotBlank() || section.headerTitle.isNotBlank()) {
+    if (headerImg.isNotBlank() || section.headerTitle.isNotBlank() || isMoreLike) {
         val displayMain = when {
             section.headerTitle.isNotBlank() -> section.headerTitle
-            inferredArtistName.isNotBlank() -> inferredArtistName
+            inferredTargetName.isNotBlank() -> inferredTargetName
             else -> rawTitle
         }
         val eyebrow = section.subtitle.ifBlank {
@@ -702,8 +766,13 @@ private fun HomeFeedSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = headerUri.startsWith("spotify:artist:")) {
-                    navController.navigate(com.music.spotui.ui.navigation.artistRoute(displayMain, headerUri.substringAfterLast(':')))
+                .clickable(enabled = headerUri.isNotBlank()) {
+                    val hid = headerUri.substringAfterLast(':')
+                    when {
+                        headerUri.startsWith("spotify:artist:") -> navController.navigate(com.music.spotui.ui.navigation.artistRoute(displayMain, hid))
+                        headerUri.startsWith("spotify:playlist:") -> navController.navigate(com.music.spotui.ui.navigation.playlistRoute(displayMain, hid))
+                        headerUri.startsWith("spotify:album:") -> navController.navigate(com.music.spotui.ui.navigation.albumRoute(displayMain, "", hid))
+                    }
                 }
                 .padding(16.dp, 20.dp, 16.dp, 8.dp),
         ) {
@@ -714,7 +783,7 @@ private fun HomeFeedSection(
                     contentDescription = displayMain,
                     loading = placeholder(R.drawable.placeholder),
                     failure = placeholder(R.drawable.placeholder),
-                    modifier = Modifier.size(44.dp).clip(CircleShape),
+                    modifier = Modifier.size(44.dp).clip(if (headerIsArtist) CircleShape else RoundedCornerShape(4.dp)),
                 )
                 Spacer(Modifier.width(12.dp))
             }
@@ -763,7 +832,7 @@ private fun HomeFeedSection(
         }
     }
 
-    val singlePlaylist = section.items.singleOrNull() as? HomeItem.Playlist
+    val singlePlaylist = if (isMoreLike) null else section.items.singleOrNull() as? HomeItem.Playlist
     if (singlePlaylist != null) {
         SinglePlaylistSpotlightCard(navController, singlePlaylist, sectionKey, viewportBounds)
         return
@@ -820,6 +889,124 @@ private fun HomeFeedSection(
     LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp, 0.dp)) {
         items(section.items.size, key = { keys[it] }) { i ->
             HomeFeedCard(section.items[i]) { onHomeItemClick(navController, section.items[i]) }
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun HomeRecentsSection(navController: NavController, section: HomeSection) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+    ) {
+        Text(
+            text = section.title.ifBlank { stringResource(R.string.recents_title) },
+            color = AppText,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = stringResource(R.string.composer_section_button_show_all),
+            color = AppMuted,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable { navController.navigate(Routes.Recent.route) }
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+        )
+    }
+    val keys = remember(section) { uniqueKeys(section.items.map { "${it.providerUri()}:${it.name}" }) }
+    LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) {
+        items(section.items.size, key = { keys[it] }) { i ->
+            HomeRecentCard(section.items[i]) { onHomeItemClick(navController, section.items[i]) }
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun HomeRecentCard(item: HomeItem, onClick: () -> Unit) {
+    val isArtist = item is HomeItem.Artist
+    val playlistLabel = stringResource(R.string.assisted_curation_search_playlist)
+    val albumLabel = stringResource(R.string.album_type_album)
+    val podcastLabel = stringResource(R.string.album_type_podcast)
+    val artistLabel = stringResource(R.string.artist_subtitle)
+    val subtitle = when (item) {
+        is HomeItem.Playlist -> {
+            if (item.id == com.music.spotui.data.api.Api.LIKED_SONGS_ID) {
+                playlistLabel
+            } else {
+                val creator = item.owner.ifBlank {
+                    item.subtitle
+                        .removePrefix("$playlistLabel • ")
+                        .removePrefix("Playlist • ")
+                        .trim()
+                        .takeIf {
+                            it.isNotBlank() &&
+                                !it.equals(playlistLabel, ignoreCase = true) &&
+                                !it.equals("Playlist", ignoreCase = true) &&
+                                !it.equals(item.description, ignoreCase = true)
+                        }.orEmpty()
+                }
+                if (creator.isNotBlank()) "$playlistLabel • $creator" else playlistLabel
+            }
+        }
+        is HomeItem.Album -> {
+            val creator = item.artists.ifBlank {
+                item.subtitle.removePrefix("$albumLabel • ").removePrefix("Album • ").trim()
+                    .takeIf { !it.equals(albumLabel, ignoreCase = true) }.orEmpty()
+            }
+            if (creator.isNotBlank()) "$albumLabel • $creator" else albumLabel
+        }
+        is HomeItem.Show -> if (item.subtitle.isNotBlank()) "$podcastLabel • ${item.subtitle}" else podcastLabel
+        is HomeItem.Artist -> artistLabel
+        is HomeItem.Song -> item.song.singer
+    }
+    Column(
+        horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
+        modifier = Modifier
+            .pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onClick() }
+            .width(120.dp)
+            .padding(6.dp),
+    ) {
+        GlideImage(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(if (isArtist) CircleShape else RoundedCornerShape(6.dp)),
+            contentScale = ContentScale.Crop,
+            model = item.imageUrl,
+            loading = placeholder(R.drawable.placeholder),
+            failure = placeholder(R.drawable.placeholder),
+            contentDescription = "",
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = item.name,
+            color = AppText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+        )
+        if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                color = AppMuted,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+            )
         }
     }
 }
@@ -1460,16 +1647,37 @@ internal fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
                         !it.equals(playlist.owner, ignoreCase = true)
                 }
     }.orEmpty()
+    val playlistCreator = (item as? HomeItem.Playlist)?.let { playlist ->
+        playlist.owner
+            .removePrefix("$playlistTypeLabel • ")
+            .removePrefix("Playlist • ")
+            .trim()
+            .takeUnless {
+                it.isBlank() ||
+                    it.equals(playlistDescription, ignoreCase = true) ||
+                    it.equals(playlistTypeLabel, ignoreCase = true) ||
+                    it.equals("Playlist", ignoreCase = true)
+            }
+            ?: com.music.spotui.data.api.Api.HomeCache.library
+                ?.firstOrNull { it.isPlaylist && it.spotifyId == playlist.id }
+                ?.subtitle?.removePrefix("$playlistTypeLabel • ")?.removePrefix("Playlist • ")?.trim()
+                ?.takeUnless { it.isBlank() || it.equals(playlistTypeLabel, ignoreCase = true) }
+    }.orEmpty()
+    val isSpotifyCreatedPlaylist = playlistCreator.equals("Spotify", ignoreCase = true)
+    // Description-only cards are exclusively for Spotify-created editorial playlists; user/others'
+    // playlists always display their title and creator.
+    val hidePlaylistTitle = item is HomeItem.Playlist && isSpotifyCreatedPlaylist && playlistDescription.isNotBlank()
     val subtitle = when (item) {
         is HomeItem.Song -> item.song.singer
         is HomeItem.Album -> item.subtitle
-        is HomeItem.Playlist -> playlistDescription.ifBlank {
-            item.owner.takeUnless { it.isBlank() || it.equals("Spotify", ignoreCase = true) }.orEmpty()
+        is HomeItem.Playlist -> when {
+            hidePlaylistTitle -> playlistDescription
+            playlistCreator.isNotBlank() -> "$playlistTypeLabel • $playlistCreator"
+            else -> playlistDescription.ifBlank { playlistTypeLabel }
         }
         is HomeItem.Artist -> stringResource(R.string.artist_subtitle)
         is HomeItem.Show -> item.subtitle
     }
-    val hidePlaylistTitle = item is HomeItem.Playlist && playlistDescription.isNotBlank()
     Column(
         horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
         modifier = Modifier.pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onClick() }

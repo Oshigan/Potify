@@ -2,7 +2,7 @@
 <!-- Library, queue and interface fixes (batch "lib"). -->
 <resources>
     <plurals name="lib_radio_unplayable">
-        <item quantity="one">%d more station matches, but it streams unencrypted (http) or in HLS, which the app cannot play yet.</item>
-        <item quantity="other">%d more stations match, but they stream unencrypted (http) or in HLS, which the app cannot play yet.</item>
+        <item quantity="one">%d more station matches, but it uses unencrypted HTTP. Enable \"Allow HTTP radio streams\" in Settings → Library to play it.</item>
+        <item quantity="other">%d more stations match, but they use unencrypted HTTP. Enable \"Allow HTTP radio streams\" in Settings → Library to play them.</item>
     </plurals>
 </resources>

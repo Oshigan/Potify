@@ -765,9 +765,8 @@ private fun QueueRow(
         if (handle != null) handle()
         if (isCurrent) {
             Spacer(Modifier.width(10.dp))
-            Icon(
-                Icons.Rounded.GraphicEq,
-                contentDescription = stringResource(R.string.immersive_queue_now_playing),
+            com.music.spotui.ui.components.EqualizerBars(
+                active = com.music.spotui.di.Graph.currentSongState.playingState.value,
                 tint = TvPanels.Accent,
                 modifier = Modifier.size(20.dp),
             )

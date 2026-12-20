@@ -77,6 +77,111 @@ object ListenHistory {
         list
     }
 
+    /**
+     * Parses Spotify Extended Streaming History (`ts`, `ms_played`, `master_metadata_*`) or
+     * Account Data 1-year history (`endTime`, `msPlayed`, `trackName`, `artistName`) JSON.
+     * Drops listens under [MIN_PLAYED_MS] and non-track rows (podcasts/audiobooks).
+     */
+    fun parseSpotifyExportJson(rawJson: String): List<Listen> {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("[")) return emptyList()
+        val arr = runCatching { org.json.JSONArray(trimmed) }.getOrNull() ?: return emptyList()
+        val shortFmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val out = ArrayList<Listen>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val isExtended = o.has("ms_played") || o.has("master_metadata_track_name")
+            if (isExtended) {
+                val playedMs = o.optLong("ms_played", 0L)
+                if (playedMs < MIN_PLAYED_MS) continue
+                val title = o.optString("master_metadata_track_name").takeIf { !o.isNull("master_metadata_track_name") && it.isNotBlank() } ?: continue
+                val artist = o.optString("master_metadata_album_artist_name").takeIf { !o.isNull("master_metadata_album_artist_name") }.orEmpty()
+                val album = o.optString("master_metadata_album_album_name").takeIf { !o.isNull("master_metadata_album_album_name") }.orEmpty()
+                val uri = o.optString("spotify_track_uri").takeIf { !o.isNull("spotify_track_uri") && it.isNotBlank() }
+                    ?: "import:${title.lowercase(java.util.Locale.ROOT)}:${artist.lowercase(java.util.Locale.ROOT)}"
+                val ts = o.optString("ts").takeIf { it.isNotBlank() } ?: continue
+                val atMs = runCatching { java.time.Instant.parse(ts).toEpochMilli() }.getOrNull() ?: continue
+                out += Listen(
+                    atMs = atMs,
+                    key = uri,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    cover = "",
+                    playedMs = playedMs,
+                    source = Source.SPOTIFY,
+                    artists = if (artist.isNotBlank()) listOf(artist) else emptyList(),
+                )
+            } else {
+                val playedMs = o.optLong("msPlayed", 0L)
+                if (playedMs < MIN_PLAYED_MS) continue
+                val title = o.optString("trackName").takeIf { !o.isNull("trackName") && it.isNotBlank() } ?: continue
+                val artist = o.optString("artistName").takeIf { !o.isNull("artistName") }.orEmpty()
+                val endTime = o.optString("endTime").takeIf { it.isNotBlank() } ?: continue
+                val atMs = runCatching { synchronized(shortFmt) { shortFmt.parse(endTime)?.time } }.getOrNull() ?: continue
+                out += Listen(
+                    atMs = atMs,
+                    key = "import:${title.lowercase(java.util.Locale.ROOT)}:${artist.lowercase(java.util.Locale.ROOT)}",
+                    title = title,
+                    artist = artist,
+                    album = "",
+                    cover = "",
+                    playedMs = playedMs,
+                    source = Source.SPOTIFY,
+                    artists = if (artist.isNotBlank()) listOf(artist) else emptyList(),
+                )
+            }
+        }
+        return out
+    }
+
+    /**
+     * Imports [incoming] listens into [file], skipping duplicates already stored (by second-level
+     * timestamp + lowercase title + lowercase artist). Returns the number of newly added listens.
+     */
+    fun importListens(incoming: List<Listen>): Int {
+        if (incoming.isEmpty()) return 0
+        val f = file ?: return 0
+        synchronized(lock) {
+            val existing = all()
+            val seen = HashSet<Triple<Long, String, String>>(existing.size + incoming.size)
+            for (l in existing) {
+                seen += Triple(
+                    l.atMs / 1000L,
+                    l.title.trim().lowercase(java.util.Locale.ROOT),
+                    l.artist.trim().lowercase(java.util.Locale.ROOT),
+                )
+            }
+            val added = ArrayList<Listen>()
+            val sb = StringBuilder()
+            for (l in incoming) {
+                if (l.playedMs < MIN_PLAYED_MS || l.title.isBlank()) continue
+                val key = Triple(
+                    l.atMs / 1000L,
+                    l.title.trim().lowercase(java.util.Locale.ROOT),
+                    l.artist.trim().lowercase(java.util.Locale.ROOT),
+                )
+                if (!seen.add(key)) continue
+                added += l
+                sb.append(
+                    JSONObject()
+                        .put("at", l.atMs).put("key", l.key).put("title", l.title).put("artist", l.artist)
+                        .put("album", l.album).put("cover", l.cover).put("ms", l.playedMs).put("src", l.source.name)
+                        .put("artists", org.json.JSONArray(l.artists))
+                        .toString(),
+                ).append('\n')
+            }
+            if (added.isNotEmpty()) {
+                f.parentFile?.mkdirs()
+                f.appendText(sb.toString())
+                loaded = (existing + added).sortedBy { it.atMs }
+            }
+            return added.size
+        }
+    }
+
     fun clear() = synchronized(lock) { loaded = null; file?.delete(); owner()?.delete() }
 
     /*
@@ -162,6 +267,21 @@ object ListenHistory {
         val uniqueArtists: Int,
         val uniqueTracks: Int,
     )
+
+    /** Midnight at the start of the current locale calendar week containing [nowMs]. */
+    fun currentWeekStart(
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+        firstDayOfWeek: Int = java.util.Calendar.getInstance().firstDayOfWeek,
+    ): Long = java.util.Calendar.getInstance(zone).apply {
+        this.firstDayOfWeek = firstDayOfWeek
+        timeInMillis = nowMs
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+        while (get(java.util.Calendar.DAY_OF_WEEK) != firstDayOfWeek) add(java.util.Calendar.DAY_OF_MONTH, -1)
+    }.timeInMillis
 
     /** Minutes per week over the last [weeks] calendar weeks, oldest first, the current week last. */
     fun weekly(weeks: Int = 8, nowMs: Long = System.currentTimeMillis()): List<Week> = weekly(all(), weeks, nowMs)
@@ -261,14 +381,14 @@ object ListenHistory {
         count: Int = 4,
         nowMs: Long = System.currentTimeMillis(),
         zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+        firstDayOfWeek: Int = java.util.Calendar.getInstance(zone).firstDayOfWeek,
     ): List<WeekSummary> {
-        val firstDay = java.util.Calendar.getInstance(zone).firstDayOfWeek
         val cal = java.util.Calendar.getInstance(zone).apply {
-            this.firstDayOfWeek = firstDay
+            this.firstDayOfWeek = firstDayOfWeek
             timeInMillis = nowMs
             set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
             set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
-            while (get(java.util.Calendar.DAY_OF_WEEK) != firstDay) add(java.util.Calendar.DAY_OF_MONTH, -1)
+            while (get(java.util.Calendar.DAY_OF_WEEK) != firstDayOfWeek) add(java.util.Calendar.DAY_OF_MONTH, -1)
         }
         val summaries = ArrayList<WeekSummary>(count)
         for (i in 1..count) {
@@ -340,10 +460,12 @@ object ListenHistory {
                 remainingLocal[k] = seen - 1
                 continue
             }
-            val noonClamped = minOf(r.playedDayMs + 43_200_000L, nowMs)
+            val dayStart = dayBucket(r.playedDayMs)
+            // Keep exact timestamps inside their own day/week; only place day-only midnight buckets at noon.
+            val atMs = if (r.playedDayMs == dayStart) minOf(dayStart + 43_200_000L, nowMs) else minOf(r.playedDayMs, nowMs)
             val artists = r.artist.split(", ").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { emptyList() }
             extra += Listen(
-                atMs = noonClamped,
+                atMs = atMs,
                 key = r.key,
                 title = r.title,
                 artist = r.artist,

@@ -3,10 +3,11 @@
 <resources>
     <string name="stats_tab_spotify">On Spotify</string>
     <string name="stats_tab_phone">On this phone</string>
-    <string name="stats_range_short">Weeks</string>
-    <string name="stats_range_medium">Months</string>
+    <string name="stats_range_short">4 weeks</string>
+    <string name="stats_range_medium">6 months</string>
     <string name="stats_range_long">Past year</string>
     <string name="stats_heading_short">Past 4 weeks</string>
+    <string name="stats_heading_this_week">This week</string>
     <string name="stats_heading_medium">Past 6 months</string>
     <string name="stats_heading_long">Past year</string>
     <string name="stats_empty_top_artist">Play some music to get your top artist</string>
@@ -14,7 +15,12 @@
     <string name="stats_artists_ranked">%1$d artists in your listening</string>
     <string name="stats_empty">Spotify has no top artists or tracks for this period yet. Keep listening and check back.</string>
     <string name="stats_failed">Spotify didn\'t send your stats.</string>
-    <string name="stats_spotify_note">Ranked by Spotify from everything this account played, on every device. Spotify doesn\'t share play counts or minutes listened: the minutes under \"On this phone\" are Potify\'s own count.</string>
+    <string name="stats_spotify_note">Shows Spotify\'s official account-wide rankings across all devices (past 4 weeks, 6 months, and year). Spotify\'s Web API doesn\'t share weekly minutes or play counts — exact listening time (online + offline) is tracked under \"On this phone\".</string>
+    <string name="stats_share_my_stats">MY LISTENING STATS</string>
+    <string name="stats_share_copy">Copy text</string>
+    <string name="stats_share_image">Share card</string>
+    <string name="stats_share_text">Share text</string>
+    <string name="stats_copied">Copied</string>
     <string name="stats_weekly_minutes">Minutes per week</string>
     <string name="stats_this_week">This week: %1$d min</string>
     <string name="stats_monthly_minutes">Minutes per month</string>
@@ -31,6 +37,7 @@
     <string name="stats_top_artists_screen">Top artists</string>
     <string name="stats_top_songs_screen">Top songs</string>
     <string name="stats_you_listened_to">You listened to</string>
+    <string name="stats_your_top">Your top</string>
     <string name="stats_n_artists">%1$d artists</string>
     <string name="stats_n_songs">%1$d songs</string>
     <string name="stats_this_week_phrase">this week</string>
@@ -40,6 +47,12 @@
     <string name="stats_past_4_weeks_phrase">in the past 4 weeks</string>
     <string name="stats_past_6_months_phrase">in the past 6 months</string>
     <string name="stats_see_all">See all</string>
+    <string name="stats_import_history_title">Import Spotify history</string>
+    <string name="stats_import_history_detail">Select Streaming_History_Audio_*.json files from your Spotify data export. Stays on this phone.</string>
+    <string name="stats_import_history_progress">Importing history…</string>
+    <string name="stats_import_history_done">Imported %1$d listens</string>
+    <string name="stats_import_history_none">No new listens found (duplicates or short plays skipped)</string>
+    <string name="stats_import_history_failed">Could not read the selected file(s).</string>
     <plurals name="stats_weeks_top10">
         <item quantity="one">%d week in top 10</item>
         <item quantity="other">%d weeks in top 10</item>

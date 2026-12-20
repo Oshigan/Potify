@@ -443,35 +443,40 @@
       const p = need().player;
       const items = (a.uris || []).map(uri => ({ uri }));
       if (!items.length) return null;
+      const beforeSig = queueSig(p.getQueue ? p.getQueue() : null);
       const res = await p.addToQueue(items);
-      pushQueue();
+      pushQueueIfChanged(beforeSig, p);
       return res;
     },
     'queue.remove': async a => {
-      const res = await need().player.removeFromQueue(a.items);
-      pushQueue();
+      const p = need().player;
+      const beforeSig = queueSig(p.getQueue ? p.getQueue() : null);
+      const res = await p.removeFromQueue((a.items || []).map(trackRef));
+      pushQueueIfChanged(beforeSig, p);
       return res;
     },
     'queue.clear': async () => {
-      const res = await need().player.clearQueue();
-      pushQueue();
+      const p = need().player;
+      const beforeSig = queueSig(p.getQueue ? p.getQueue() : null);
+      const res = await p.clearQueue();
+      pushQueueIfChanged(beforeSig, p);
       return res;
     },
     // Jumps to a queued or upcoming item.
-    'queue.skipTo': a => need().player.skipToNext({ uri: a.uri, uid: a.uid }),
+    'queue.skipTo': a => need().player.skipToNext(trackRef(a)),
     // {uris} : reads live page queue right here so "play next" never targets a stale/missing row.
     'queue.playNext': async a => {
       const p = need().player;
       const items = (a.uris || []).map(uri => ({ uri }));
       if (!items.length) return null;
+      const beforeSig = queueSig(p.getQueue ? p.getQueue() : null);
       const isPlayable = t => t && t.uri && kind(t) !== 'ad' && /^spotify:(track|episode|chapter):/.test(t.uri);
       const q = p.getQueue ? p.getQueue() : null;
       const queued = (q && Array.isArray(q.queued) ? q.queued : []).filter(isPlayable);
       let res = null;
       if (queued.length) {
         const first = queued[0];
-        const refOf = t => (t.uid ? { uri: t.uri, uid: t.uid } : { uri: t.uri });
-        const before = refOf(first);
+        const before = trackRef(first);
         try {
           res = await p.insertIntoQueue(items, { before });
         } catch (e1) {
@@ -488,19 +493,24 @@
       } else {
         res = await p.addToQueue(items);
       }
-      pushQueue();
+      pushQueueIfChanged(beforeSig, p);
       return res;
     },
     // {uris, before: {uri, uid}} : "play next" puts the tracks before the first queued item.
     'queue.insert': async a => {
-      const res = await need().player.insertIntoQueue(a.uris.map(uri => ({ uri })), { before: a.before });
-      pushQueue();
+      const p = need().player;
+      const beforeSig = queueSig(p.getQueue ? p.getQueue() : null);
+      const res = await p.insertIntoQueue(a.uris.map(uri => ({ uri })), { before: trackRef(a.before) });
+      pushQueueIfChanged(beforeSig, p);
       return res;
     },
     // {items: [{uri, uid}], before | after: {uri, uid}}
     'queue.reorder': async a => {
-      const res = await need().player.reorderQueue(a.items, a.after ? { after: a.after } : { before: a.before });
-      pushQueue();
+      const p = need().player;
+      const beforeSig = queueSig(p.getQueue ? p.getQueue() : null);
+      const refOpt = a.after ? { after: trackRef(a.after) } : { before: trackRef(a.before) };
+      const res = await p.reorderQueue((a.items || []).map(trackRef), refOpt);
+      pushQueueIfChanged(beforeSig, p);
       return res;
     },
 
@@ -716,8 +726,20 @@
     post({ type: 'state', state });
   };
 
+  const trackRef = t => (t && t.uid ? { uri: t.uri, uid: t.uid } : { uri: t && t.uri });
+  const queueSig = q => q ? [
+    q.current && q.current.uri || '',
+    ...(q.queued || []).map(x => `${x.uid || ''}:${x.uri || ''}`),
+    '|',
+    ...(q.nextUp || q.nextTracks || []).map(x => `${x.uid || ''}:${x.uri || ''}`),
+  ].join(',') : '';
+
   const pushQueue = () => {
     if (services) post({ type: 'queue', queue: mapQueue(services.player.getQueue()) });
+  };
+  const pushQueueIfChanged = (beforeSig, p) => {
+    const q = p && p.getQueue ? p.getQueue() : null;
+    if (q && queueSig(q) !== beforeSig) post({ type: 'queue', queue: mapQueue(q) });
   };
 
   const attach = () => {

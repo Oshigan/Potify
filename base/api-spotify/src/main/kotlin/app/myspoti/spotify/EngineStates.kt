@@ -9,6 +9,7 @@ import app.myspoti.api.ItemKind
 import app.myspoti.api.NowPlaying
 import app.myspoti.api.PlayerRestrictions
 import app.myspoti.api.PlayerState
+import app.myspoti.api.Queue
 import app.myspoti.api.Repeat
 import app.myspoti.engine.Cluster
 import app.myspoti.engine.NativeEngine
@@ -95,5 +96,50 @@ object EngineStates {
             repeat = page.repeat,
             restrictions = page.restrictions,
         )
+    }
+
+    /**
+     * Queue shown while the native engine plays: keeps [page] when it matches the live song [n],
+     * slices forward across rapid skips if upcoming items still agree, and otherwise shows the
+     * engine's state-machine queue so stale Web Player queues never reappear.
+     */
+    fun overlayQueue(page: Queue?, engine: Queue?, n: NativeEngine.Now?): Queue? {
+        if (n == null) return page
+        val ownCur = engine?.current?.takeIf { it.uri == n.uri } ?: item(n)
+        val ownMatched = engine?.takeIf { it.current?.uri == n.uri }
+        if (page == null) return ownMatched ?: Queue(ownCur, emptyList(), emptyList())
+        if (page.current?.uri == n.uri) {
+            return if (page.queued.isEmpty() && page.nextUp.isEmpty() && ownMatched != null) ownMatched else page
+        }
+        val inQueued = page.queued.indexOfFirst { it.uri == n.uri }
+        val sliced = when {
+            inQueued >= 0 -> Queue(
+                current = page.queued[inQueued],
+                queued = page.queued.drop(inQueued + 1),
+                nextUp = page.nextUp,
+            )
+            else -> {
+                val inNext = page.nextUp.indexOfFirst { it.uri == n.uri }
+                if (inNext >= 0) Queue(
+                    current = page.nextUp[inNext],
+                    queued = emptyList(),
+                    nextUp = page.nextUp.drop(inNext + 1),
+                ) else null
+            }
+        }
+        if (ownMatched != null) {
+            if (sliced == null) return ownMatched
+            val engUpcoming = (ownMatched.queued + ownMatched.nextUp).map { it.uri }
+            val pageUpcoming = (sliced.queued + sliced.nextUp).map { it.uri }
+            val sameFuture = engUpcoming.isEmpty() ||
+                (pageUpcoming.size >= engUpcoming.size && pageUpcoming.subList(0, engUpcoming.size) == engUpcoming)
+            if (!sameFuture) return ownMatched
+            return Queue(
+                current = ownMatched.current ?: sliced.current,
+                queued = ownMatched.queued.ifEmpty { sliced.queued },
+                nextUp = if (sliced.nextUp.size > ownMatched.nextUp.size) sliced.nextUp else ownMatched.nextUp,
+            )
+        }
+        return sliced ?: Queue(current = ownCur, queued = emptyList(), nextUp = emptyList())
     }
 }

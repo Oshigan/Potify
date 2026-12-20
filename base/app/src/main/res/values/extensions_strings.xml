@@ -10,6 +10,7 @@
     <string name="extensions_repository_add">Add a repository</string>
     <string name="extensions_repository_hint">https://…/index.json</string>
     <string name="extensions_repository_warning">Potify does not review a repository you add: what you install from it is at your own risk.</string>
+    <string name="extensions_performance_warning">Installing too many extensions is not recommended, as it can slow down playback speed.</string>
     <string name="extensions_repository_remove">Remove</string>
     <string name="extensions_repository_refresh">Refresh</string>
     <string name="extensions_install">Install</string>
@@ -176,8 +177,9 @@
     <string name="extensions_show_all">Show all (%1$d hidden)</string>
     <string name="extensions_show_less">Hide blocked, reported, low-rated and abandoned ones</string>
     <string name="extension_rating">★ %1$s · %2$d votes</string>
-    <string name="extension_rating_none">No votes yet</string>
-    <string name="extension_downloads">%1$s downloads</string>
+    <string name="extension_rating_none">Not rated yet</string>
+    <string name="extension_rating_unavailable">Ratings unavailable</string>
+    <string name="extension_downloads">%1$s</string>
     <string name="extension_rate_up">Rate it good</string>
     <string name="extension_rate_down">Rate it bad</string>
     <string name="extension_rated">Thanks: your vote is on GitHub</string>

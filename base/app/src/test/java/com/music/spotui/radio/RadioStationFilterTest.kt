@@ -22,6 +22,19 @@ class RadioStationFilterTest {
         assertFalse(RadioBrowserApi.playable(""))
     }
 
+    @Test fun httpStreamsPlayOnlyWhenOptedIn() {
+        assertFalse(RadioBrowserApi.playable("http://icecast.example.com/live.mp3", allowHttp = false))
+        assertTrue(RadioBrowserApi.playable("http://icecast.example.com/live.mp3", allowHttp = true))
+        assertTrue(RadioBrowserApi.playable("HTTP://cdn.example.com/live/index.m3u8", allowHttp = true))
+        assertFalse(RadioBrowserApi.playable("rtsp://cdn.example.com/live", allowHttp = true))
+        assertFalse(RadioBrowserApi.playable("http:///no-host", allowHttp = true))
+        val list = Json.parseToJsonElement(
+            """[{"stationuuid": "h", "name": "HTTP", "url_resolved": "http://h.example.com/live"}]""",
+        ).jsonArray
+        assertEquals(1, RadioBrowserApi.results(list, limit = 10, allowHttp = false).unplayable)
+        assertEquals(listOf("h"), RadioBrowserApi.results(list, limit = 10, allowHttp = true).stations.map { it.stationUuid })
+    }
+
     @Test fun theDirectoryListKeepsOnlyHttpsStations() {
         val list = Json.parseToJsonElement(
             """

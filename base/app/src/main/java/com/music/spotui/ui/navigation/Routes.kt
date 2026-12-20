@@ -50,8 +50,10 @@ sealed class Routes(
 }
 
 /** Detailed "Top artists" or "Top songs" drilldown inside Listening stats. */
-fun statsDetailRoute(mode: String): String =
-    "${Routes.StatsDetail.route}/${android.net.Uri.encode(mode)}"
+fun statsDetailRoute(mode: String, snapshotId: String? = null): String {
+    val base = "${Routes.StatsDetail.route}/${android.net.Uri.encode(mode)}"
+    return if (!snapshotId.isNullOrBlank()) "$base?snap=${android.net.Uri.encode(snapshotId)}" else base
+}
 
 /** A Spotify user's profile, by user id (the part after spotify:user:). */
 fun profileRoute(userId: String, name: String = ""): String =

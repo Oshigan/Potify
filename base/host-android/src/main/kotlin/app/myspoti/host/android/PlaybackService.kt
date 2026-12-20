@@ -418,6 +418,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         cover = url?.let { covers.get(it) }?.takeIf { !it.isRecycled }
         if (url.isNullOrBlank() || cover != null) return
         coverJob = scope.launch {
+            // Brief settle delay avoids downloading cover images for intermediate rapid skips.
+            delay(200)
             // Retried with a growing pause: a failed load used to be forgotten.
             var attempt = 0
             while (true) {

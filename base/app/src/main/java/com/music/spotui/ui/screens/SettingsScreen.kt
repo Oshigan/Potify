@@ -540,6 +540,15 @@ fun SettingsScreen(navController: NavController) {
                     checked = com.music.spotui.radio.RadioFeaturePref.on,
                     onChecked = { com.music.spotui.radio.RadioFeaturePref.set(ctx, it) },
                 )
+                if (com.music.spotui.radio.RadioFeaturePref.on) {
+                    SettingsCardDivider()
+                    OptionRow(
+                        label = stringResource(R.string.live_radio_allow_http_title),
+                        detail = stringResource(R.string.live_radio_allow_http_detail),
+                        checked = com.music.spotui.radio.RadioFeaturePref.allowHttp,
+                        onChecked = { com.music.spotui.radio.RadioFeaturePref.setAllowHttp(ctx, it) },
+                    )
+                }
                 SettingsCardDivider()
                 // Songs marked "Not interested": skipped by lists, listed here to be shown again.
                 SettingsNavRow(
@@ -823,6 +832,13 @@ fun SettingsScreen(navController: NavController) {
                     detail = stringResource(R.string.settings_player_lyrics_card_detail),
                     checked = com.music.spotui.data.preferences.PlayerLyricsCardPref.on,
                     onChecked = { com.music.spotui.data.preferences.PlayerLyricsCardPref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.settings_player_mini_lyrics_title),
+                    detail = stringResource(R.string.settings_player_mini_lyrics_detail),
+                    checked = !com.music.spotui.data.preferences.PlayerMiniLyricsPref.on,
+                    onChecked = { com.music.spotui.data.preferences.PlayerMiniLyricsPref.set(ctx, !it) },
                 )
                 SettingsCardDivider()
                 OptionRow(

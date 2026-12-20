@@ -27,6 +27,8 @@ internal class Playback(
     val reasonStart: String,
     val loadWallMs: Long,
     val resolveLatencyMs: Long,
+    val trackUid: String? = null,
+    val loadedCommandId: String? = null,
 ) {
     @Volatile var decoderFailed = false
     var lastPosition = startPosition

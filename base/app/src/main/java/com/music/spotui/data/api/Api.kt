@@ -13,8 +13,11 @@ import app.myspoti.api.MediaCard
 import app.myspoti.api.MediaKind
 import app.myspoti.api.MyspotiApi
 import app.myspoti.api.Playlist
+import app.myspoti.api.RecentEntry
+import app.myspoti.api.RecentGroup
 import app.myspoti.api.Track
 import app.myspoti.api.best
+import app.myspoti.api.groupRecents
 import app.myspoti.engine.R
 import app.myspoti.host.android.MyspotiRuntime
 import com.music.spotui.data.entity.AlbumsModel
@@ -26,6 +29,7 @@ import com.music.spotui.data.entity.HomeFeedModel
 import com.music.spotui.data.entity.HomeItem
 import com.music.spotui.data.entity.HomeSection
 import com.music.spotui.data.entity.LibraryEntry
+import com.music.spotui.data.entity.providerUri
 import com.music.spotui.data.entity.PodcastModel
 import com.music.spotui.data.entity.SearchResults
 import com.music.spotui.data.entity.ShowPage
@@ -99,6 +103,7 @@ class Api constructor(
         @Volatile var albums: List<AlbumsModel>? = null
         @Volatile var artists: List<ArtistsModel>? = null
         @Volatile var home: HomeFeedModel? = null
+        @Volatile var recents: List<RecentEntry>? = null
         val facets = java.util.concurrent.ConcurrentHashMap<String, HomeFeedModel>()
         @Volatile var library: List<LibraryEntry>? = null
         /** Library as shown by the Library screen (root level, folders closed). */
@@ -112,7 +117,7 @@ class Api constructor(
         /** Drop all cached feeds (e.g. on logout / account switch). */
         fun clear() {
             PlaylistFresh.drop(null)
-            albums = null; artists = null; home = null; library = null
+            albums = null; artists = null; home = null; recents = null; library = null
             libraryRoot = null; folders.clear(); newEpisodes = null
             facets.clear()
             LikedCache.tracks = null
@@ -309,17 +314,22 @@ class Api constructor(
         return when (c.kind) {
             MediaKind.ALBUM -> HomeItem.Album(id = id, name = c.title, imageUrl = image, subtitle = c.subtitle ?: context.getString(R.string.album_type_album), artists = c.subtitle.orEmpty())
             MediaKind.ARTIST -> HomeItem.Artist(name = c.title, imageUrl = image, id = id)
-            MediaKind.PLAYLIST -> HomeItem.Playlist(
-                name = c.title,
-                imageUrl = image,
-                subtitle = c.description?.takeIf { it.isNotBlank() }
-                    ?: c.subtitle?.takeUnless { it.isBlank() || it.equals("Spotify", ignoreCase = true) }
-                    ?: "",
-                id = id,
-                owner = c.subtitle.orEmpty(),
-                description = c.description.orEmpty(),
-                trackCount = c.trackCount ?: 0,
-            )
+            MediaKind.PLAYLIST -> {
+                val resolvedOwner = c.subtitle?.takeIf { it.isNotBlank() && it != c.description }
+                    ?: libraryOwnerFor(id)
+                    ?: ""
+                HomeItem.Playlist(
+                    name = c.title,
+                    imageUrl = image,
+                    subtitle = c.description?.takeIf { it.isNotBlank() }
+                        ?: resolvedOwner.takeUnless { it.isBlank() || it.equals("Spotify", ignoreCase = true) }
+                        ?: "",
+                    id = id,
+                    owner = resolvedOwner,
+                    description = c.description.orEmpty(),
+                    trackCount = c.trackCount ?: 0,
+                )
+            }
             MediaKind.SHOW, MediaKind.AUDIOBOOK -> HomeItem.Show(
                 id = id,
                 name = c.title,
@@ -347,6 +357,108 @@ class Api constructor(
             MediaKind.COLLECTION -> HomeItem.Playlist(name = c.title, imageUrl = image.ifBlank { LIKED_COVER }, subtitle = context.getString(R.string.assisted_curation_search_playlist), id = LIKED_SONGS_ID)
             else -> null
         }
+    }
+
+    private fun libraryOwnerFor(playlistId: String): String? {
+        val playlistLabel = context.getString(R.string.assisted_curation_search_playlist)
+        val entry = HomeCache.library?.firstOrNull { it.isPlaylist && it.spotifyId == playlistId }
+            ?: HomeCache.libraryRoot?.firstOrNull { it.isPlaylist && it.spotifyId == playlistId }
+            ?: return null
+        return entry.subtitle
+            .removePrefix("$playlistLabel • ")
+            .removePrefix("Playlist • ")
+            .trim()
+            .takeIf { it.isNotBlank() && !it.equals(playlistLabel, ignoreCase = true) && !it.equals("Playlist", ignoreCase = true) }
+    }
+
+    private fun recentHomeItem(group: RecentGroup): HomeItem? {
+        val c = group.context
+        val image = cover(c.images)
+        if (group.saved || c.uri == "spotify:collection:tracks") {
+            return HomeItem.Playlist(
+                name = context.getString(R.string.collection_liked_songs_title),
+                imageUrl = image.ifBlank { LIKED_COVER },
+                subtitle = context.getString(R.string.assisted_curation_search_playlist),
+                id = LIKED_SONGS_ID,
+                owner = "",
+            )
+        }
+        val id = c.uri.substringAfterLast(':')
+        val creator = c.subtitle?.takeIf { it.isNotBlank() }.orEmpty()
+        return when (c.kind) {
+            MediaKind.PLAYLIST -> {
+                val owner = creator.ifBlank { libraryOwnerFor(id).orEmpty() }
+                HomeItem.Playlist(
+                    name = c.title,
+                    imageUrl = image,
+                    subtitle = "",
+                    id = id,
+                    owner = owner,
+                )
+            }
+            MediaKind.ALBUM -> HomeItem.Album(
+                id = id,
+                name = c.title,
+                imageUrl = image,
+                subtitle = creator,
+                artists = creator,
+            )
+            MediaKind.ARTIST -> HomeItem.Artist(name = c.title, imageUrl = image, id = id)
+            MediaKind.SHOW, MediaKind.AUDIOBOOK -> HomeItem.Show(
+                id = id,
+                name = c.title,
+                imageUrl = image,
+                subtitle = creator,
+                isEpisode = false,
+                uri = c.uri,
+            )
+            MediaKind.EPISODE, MediaKind.CHAPTER -> HomeItem.Show(
+                id = id,
+                name = c.title,
+                imageUrl = image,
+                subtitle = creator,
+                isEpisode = true,
+                uri = c.uri,
+            )
+            MediaKind.COLLECTION -> HomeItem.Playlist(
+                name = c.title,
+                imageUrl = image.ifBlank { LIKED_COVER },
+                subtitle = context.getString(R.string.assisted_curation_search_playlist),
+                id = LIKED_SONGS_ID,
+            )
+            else -> null
+        }
+    }
+
+    private fun isRecentsShelf(section: HomeSection): Boolean {
+        val normTitle = section.title.trim()
+        return section.sectionUri.contains("recently", ignoreCase = true) ||
+            normTitle.equals("Recents", ignoreCase = true) ||
+            normTitle.equals("Recently played", ignoreCase = true) ||
+            normTitle.equals(context.getString(R.string.recents_title), ignoreCase = true)
+    }
+
+    private fun mergeHomeSections(raw: List<HomeSection>): List<HomeSection> {
+        val out = ArrayList<HomeSection>(raw.size)
+        val moreLikeIndices = HashMap<String, Int>()
+        for (s in raw) {
+            val norm = s.title.trim().lowercase()
+            val isMoreLike = norm.startsWith("more like ") || norm.startsWith("similar to ")
+            val existingIdx = if (isMoreLike) moreLikeIndices[norm] else null
+            if (existingIdx != null) {
+                val prev = out[existingIdx]
+                out[existingIdx] = prev.copy(
+                    items = (prev.items + s.items).distinctBy { it.providerUri() },
+                    headerTitle = prev.headerTitle.ifBlank { s.headerTitle },
+                    headerImageUrl = prev.headerImageUrl.ifBlank { s.headerImageUrl },
+                    headerUri = prev.headerUri.ifBlank { s.headerUri },
+                )
+            } else {
+                if (isMoreLike) moreLikeIndices[norm] = out.size
+                out += s
+            }
+        }
+        return out
     }
 
     private fun likedEntry() = LibraryEntry(
@@ -475,11 +587,30 @@ class Api constructor(
         }
         if (!ready()) { if (cached == null) emit(Response.Error(notSignedIn())); return@flow }
         // Any facet Spotify offers: a top chip, or one opened beside it (Music > Following).
-        runCatching { api.home.feed(facet, itemsPerShelf = 20) }.fold(
+        val (feedResult, recentEntries) = coroutineScope {
+            val feedDeferred = async { runCatching { api.home.feed(facet, itemsPerShelf = 20) } }
+            val recentsDeferred = if (facet.isEmpty() || facet == "music") {
+                async { runCatching { api.recents.recentEntries(0, 30).items }.getOrNull() }
+            } else null
+            feedDeferred.await() to recentsDeferred?.await()
+        }
+        if (recentEntries != null) HomeCache.recents = recentEntries
+        feedResult.fold(
             onSuccess = { feed ->
                 com.music.spotui.data.entity.HomeSubChips.learn(feed.chips)
-                val sections = feed.shelves.mapNotNull { shelf ->
-                    val items = shelf.items.distinctBy { it.uri }.mapNotNull(::homeItem)
+                val recentItems = (recentEntries ?: HomeCache.recents)
+                    ?.let { groupRecents(it).flatMap { sec -> sec.groups }.mapNotNull(::recentHomeItem) }
+                    .orEmpty()
+                    .distinctBy { it.providerUri() }
+                val recentOwnerById = recentItems.filterIsInstance<HomeItem.Playlist>()
+                    .filter { it.owner.isNotBlank() }
+                    .associate { it.id to it.owner }
+                val rawSections = feed.shelves.mapNotNull { shelf ->
+                    val items = shelf.items.distinctBy { it.uri }.mapNotNull(::homeItem).map { item ->
+                        if (item is HomeItem.Playlist && item.owner.isBlank()) {
+                            recentOwnerById[item.id]?.let { o -> item.copy(owner = o) } ?: item
+                        } else item
+                    }
                     if (items.isEmpty()) null else HomeSection(
                         title = shelf.title.orEmpty(),
                         items = items,
@@ -494,7 +625,30 @@ class Api constructor(
                         (it.title + "|" + it.subtitle + "|" + it.headerUri + "|" + it.items.firstOrNull()?.name).lowercase()
                     }
                 }
-                val model = HomeFeedModel(greeting = feed.greeting, sections = sections)
+                val merged = mergeHomeSections(rawSections).toMutableList()
+                val recentsIdx = merged.indexOfFirst(::isRecentsShelf)
+                if (recentsIdx >= 0 && recentItems.isNotEmpty()) {
+                    val existing = merged[recentsIdx]
+                    val firstRecent = recentItems.firstOrNull() as? HomeItem.Playlist
+                    val hasLiked = existing.items.any { it is HomeItem.Playlist && it.id == LIKED_SONGS_ID }
+                    val combined = if (firstRecent?.id == LIKED_SONGS_ID && !hasLiked) {
+                        (listOf<HomeItem>(firstRecent) + existing.items).distinctBy { it.providerUri() }
+                    } else existing.items
+                    merged[recentsIdx] = existing.copy(items = combined)
+                } else if (recentsIdx < 0 && facet.isEmpty() && recentItems.isNotEmpty()) {
+                    val insertAt = merged.indexOfFirst {
+                        it.title.isNotBlank() || it.headerTitle.isNotBlank() || it.headerImageUrl.isNotBlank()
+                    }.let { if (it < 0) merged.size else it }
+                    merged.add(
+                        insertAt,
+                        HomeSection(
+                            title = context.getString(R.string.recents_title),
+                            items = recentItems.take(15),
+                            sectionUri = "spotify:section:recents",
+                        ),
+                    )
+                }
+                val model = HomeFeedModel(greeting = feed.greeting, sections = merged)
                 if (facet.isEmpty()) {
                     HomeCache.home = model
                     ScreenCache.home.write(model)

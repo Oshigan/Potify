@@ -672,11 +672,21 @@ class MainActivity : AppCompatActivity() {
                             // The session is kept as it is: the next page load asks again.
                             SessionCheck.UNKNOWN -> AppLog.d("session check failed (${answer.exceptionOrNull()?.message}): session kept")
                             SessionCheck.SIGNED_OUT -> if (signedIn) {
-                                // The pref said "signed in", the token says anonymous: only the token
-                                // counts. This is what left the app on its full UI (or on Spotify's
-                                // anonymous page) with nothing playable — reported after leaving the app
-                                // to read the sign-in e-mail, where the session never completed.
-                                AppLog.d("anonymous token while the app thought it was signed in: back to the sign-in page")
+                                // Guard against a transient anonymous token right after an update or cold WebView reload:
+                                // re-check once after a brief settle before clearing LoggedIn.
+                                kotlinx.coroutines.delay(2_500L)
+                                val retry = runCatching { MyspotiRuntime.isSignedIn() }
+                                val confirmed = sessionCheck(retry)
+                                if (confirmed == SessionCheck.SIGNED_IN) {
+                                    sessionConfirmed()
+                                    return@collect
+                                }
+                                if (confirmed == SessionCheck.UNKNOWN) {
+                                    AppLog.d("anonymous token re-check failed (${retry.exceptionOrNull()?.message}): session kept")
+                                    return@collect
+                                }
+                                if (!signedIn || showingLogin) return@collect
+                                AppLog.d("anonymous token confirmed after re-check while signed in: back to the sign-in page")
                                 prefs.edit().putBoolean("LoggedIn", false).apply()
                                 signedIn = false
                                 connecting = false

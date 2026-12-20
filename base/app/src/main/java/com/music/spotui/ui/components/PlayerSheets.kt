@@ -770,9 +770,16 @@ private fun QueueList(
     val edgePx = with(density) { QueueEdgeZone.toPx() }
     val edgeSpeedPx = with(density) { QueueEdgeSpeed.toPx() }
 
-    var queued by remember(q.queued) { mutableStateOf(q.queued) }
-    var nextUp by remember(q.nextUp) { mutableStateOf(q.nextUp) }
+    var queued by remember { mutableStateOf(q.queued) }
+    var nextUp by remember { mutableStateOf(q.nextUp) }
     var dragging by remember { mutableStateOf<SongPlayer.QueueItem?>(null) }
+    // Never snap local rows back mid-drag if a background queue update arrives while the finger is held.
+    LaunchedEffect(q.queued, dragging) {
+        if (dragging == null) queued = q.queued
+    }
+    LaunchedEffect(q.nextUp, dragging) {
+        if (dragging == null) nextUp = q.nextUp
+    }
     var dragOffset by remember { mutableStateOf(0f) }
     var lastSlot by remember { mutableStateOf(-1) }
     var autoScrollJob by remember { mutableStateOf<Job?>(null) }
@@ -891,7 +898,7 @@ private fun QueueList(
                 if (!fromQueued) {
                     // Empty queue: becomes the first queued track.
                     nextUp = nextUp - item; queued = listOf(item)
-                    SongPlayer.showQueueOrder(queued, nextUp)
+                    SongPlayer.showQueueOrder(queued, nextUp, item.uri)
                     SongPlayer.moveToQueueFront(item)
                 }
                 return
@@ -902,7 +909,7 @@ private fun QueueList(
             if (newQueued == queued) return
             if (!fromQueued) nextUp = nextUp - item
             queued = newQueued
-            SongPlayer.showQueueOrder(queued, nextUp)
+            SongPlayer.showQueueOrder(queued, nextUp, item.uri)
             val (target, after) = if (slot < others.size) others[slot] to false else others[slot - 1] to true
             if (fromQueued) SongPlayer.reorder(item, target, after) else SongPlayer.moveIntoQueue(item, target, after)
         } else {
@@ -914,7 +921,7 @@ private fun QueueList(
             if (newNext == nextUp) return
             if (fromQueued) queued = queued - item
             nextUp = newNext
-            SongPlayer.showQueueOrder(queued, nextUp)
+            SongPlayer.showQueueOrder(queued, nextUp, item.uri)
             if (slot < others.size) SongPlayer.reorder(item, others[slot], after = false)
             else SongPlayer.reorder(item, others[slot - 1], after = true)
         }
@@ -1119,7 +1126,11 @@ private fun QueueSheetRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (current) {
-                    Icon(Icons.Default.Equalizer, contentDescription = null, tint = Green, modifier = Modifier.size(16.dp))
+                    EqualizerBars(
+                        active = Graph.currentSongState.playingState.value,
+                        tint = Green,
+                        modifier = Modifier.size(16.dp),
+                    )
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(

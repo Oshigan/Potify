@@ -65,9 +65,12 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -268,12 +271,59 @@ fun RecapScreen(navController: NavController) {
     var period by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     var showPhoneInfo by remember { mutableStateOf(false) }
+    var showShare by remember { mutableStateOf(false) }
+    var showPhoneMenu by remember { mutableStateOf(false) }
+    val importPrefs = remember(context) { context.getSharedPreferences("ListenHistoryPrefs", android.content.Context.MODE_PRIVATE) }
+    var hasImportedHistory by remember { mutableStateOf(importPrefs.getBoolean("spotify_history_imported", false)) }
+    var historyRev by remember { mutableIntStateOf(0) }
+    var importing by remember { mutableStateOf(false) }
+    val importScope = androidx.compose.runtime.rememberCoroutineScope()
+    val importPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty() || importing) return@rememberLauncherForActivityResult
+        importing = true
+        importScope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    var addedTotal = 0
+                    var parsedAny = false
+                    for (uri in uris) {
+                        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: continue
+                        val parsed = ListenHistory.parseSpotifyExportJson(raw)
+                        if (parsed.isNotEmpty()) parsedAny = true
+                        addedTotal += ListenHistory.importListens(parsed)
+                    }
+                    parsedAny to addedTotal
+                }
+            }
+            importing = false
+            result.onSuccess { (parsedAny, added) ->
+                if (parsedAny || added > 0) {
+                    importPrefs.edit().putBoolean("spotify_history_imported", true).apply()
+                    hasImportedHistory = true
+                }
+                val msg = if (added > 0) context.getString(R.string.stats_import_history_done, added)
+                else context.getString(R.string.stats_import_history_none)
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                if (added > 0) historyRev++
+            }.onFailure {
+                android.widget.Toast.makeText(context, context.getString(R.string.stats_import_history_failed), android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
-    val loaded by produceState<Pair<ListenHistory.Recap, List<ListenHistory.WeekSummary>>?>(null, period) {
+    val initialLoaded = remember(period, historyRev) {
+        val since = System.currentTimeMillis() - periods[period].second * 86_400_000L
+        val combined = ListenHistory.all() + listOfNotNull(com.music.spotui.di.SongPlayer.pendingListen())
+        ListenHistory.recapBetweenFor(combined, since, limit = 50) to ListenHistory.pastWeekSummariesFor(combined, 4)
+    }
+    val loaded by produceState<Pair<ListenHistory.Recap, List<ListenHistory.WeekSummary>>?>(initialLoaded, period, historyRev) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val since = System.currentTimeMillis() - periods[period].second * 86_400_000L
-            val r = ListenHistory.recapBetween(since, limit = 50)
-            val weeks = ListenHistory.pastWeekSummaries(4)
+            val combined = ListenHistory.all() + listOfNotNull(com.music.spotui.di.SongPlayer.pendingListen())
+            val r = ListenHistory.recapBetweenFor(combined, since, limit = 50)
+            val weeks = ListenHistory.pastWeekSummariesFor(combined, 4)
             r to weeks
         }
     }
@@ -334,6 +384,14 @@ fun RecapScreen(navController: NavController) {
         if (tab == 1 && loaded != null) publishPhoneSnapshot()
     }
 
+    if (showShare) {
+        com.music.spotui.ui.components.StatsShareSheet(
+            payload = StatsDrilldown.snapshot.toSharePayload(StatsDrilldown.shareSummary),
+            initialPage = 0,
+            onDismiss = { showShare = false },
+        )
+    }
+
     if (showPhoneInfo) {
         AlertDialog(
             onDismissRequest = { showPhoneInfo = false },
@@ -367,15 +425,39 @@ fun RecapScreen(navController: NavController) {
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.Center),
             )
-            IconButton(
-                onClick = {
-                    val text = StatsDrilldown.shareSummary.ifBlank { context.getString(R.string.recap_title) }
-                    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                    context.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                },
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.align(Alignment.CenterEnd),
             ) {
-                Icon(Icons.Outlined.Share, stringResource(R.string.a11y_share), tint = AppText, modifier = Modifier.size(20.dp))
+                IconButton(onClick = { showShare = true }) {
+                    Icon(Icons.Outlined.Share, stringResource(R.string.a11y_share), tint = AppText, modifier = Modifier.size(20.dp))
+                }
+                if (tab == 1 && hasImportedHistory) {
+                    Box {
+                        IconButton(onClick = { showPhoneMenu = true }) {
+                            Icon(Icons.Filled.MoreVert, stringResource(R.string.content_description_context_menu), tint = AppText, modifier = Modifier.size(22.dp))
+                        }
+                        DropdownMenu(
+                            expanded = showPhoneMenu,
+                            onDismissRequest = { showPhoneMenu = false },
+                            containerColor = tone(0xFF282828),
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(if (importing) R.string.stats_import_history_progress else R.string.stats_import_history_title),
+                                        color = AppText,
+                                    )
+                                },
+                                enabled = !importing,
+                                onClick = {
+                                    showPhoneMenu = false
+                                    importPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -396,8 +478,15 @@ fun RecapScreen(navController: NavController) {
                     val src = recap.bySource
                     Column(Modifier.padding(16.dp, 20.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            val totalText = if (recap.minutes >= 60) {
+                                val h = recap.minutes / 60
+                                val m = recap.minutes % 60
+                                if (m > 0) "$h hr $m min" else "$h hr"
+                            } else {
+                                stringResource(R.string.recap_minutes, recap.minutes)
+                            }
                             Text(
-                                text = stringResource(R.string.recap_minutes, recap.minutes),
+                                text = totalText,
                                 color = AppText,
                                 fontSize = 30.sp,
                                 fontWeight = FontWeight.Bold,
@@ -426,7 +515,40 @@ fun RecapScreen(navController: NavController) {
                 }
 
                 // Always show the bar chart matching img5 style (weekly / monthly / yearly by selected period).
-                item { PeriodMinutesChart(period = period) }
+                item { androidx.compose.runtime.key(historyRev) { PeriodMinutesChart(period = period) } }
+
+                if (!hasImportedHistory) {
+                    item(key = "import-spotify-history") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(tone(0xFF1F1F1F))
+                                .clickable(enabled = !importing) {
+                                    importPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(if (importing) R.string.stats_import_history_progress else R.string.stats_import_history_title),
+                                    color = AppText,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = stringResource(R.string.stats_import_history_detail),
+                                    color = Subtle,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (recap.listens == 0) {
                     item {
@@ -452,7 +574,8 @@ fun RecapScreen(navController: NavController) {
                                         .clip(RoundedCornerShape(50))
                                         .clickable {
                                             publishPhoneSnapshot()
-                                            navController.navigate(statsDetailRoute(drillMode))
+                                            val sid = StatsDrilldown.put(StatsDrilldown.snapshot, StatsDrilldown.shareSummary)
+                                            navController.navigate(statsDetailRoute(drillMode, sid))
                                         }
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                 )

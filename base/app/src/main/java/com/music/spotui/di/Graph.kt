@@ -48,6 +48,7 @@ object Graph {
         // A watch linked before reaches this phone over the Wi-Fi too, while the app runs.
         com.music.spotui.wear.WatchLan.startIfLinked(application)
         com.music.spotui.radio.RadioFavoritesStore.init(application)
+        com.music.spotui.data.preferences.AppIconPref.applySeasonalDefaultIfNeeded(application)
         // SponsorBlock for podcasts: idle until turned on in the settings.
         com.music.spotui.podcast.SponsorSkip.init()
     }

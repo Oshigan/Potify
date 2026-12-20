@@ -130,7 +130,7 @@ fun DownloadsScreen(navController: NavController) {
         } else LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Column(
-                    Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(headerTint(Color(0xFF1D6B45), 0f), com.music.spotui.ui.theme.PageFade)))
+                    Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(headerTint(Color(0xFF232B73), 0f), com.music.spotui.ui.theme.PageFade)))
                         .statusBarsPadding().padding(horizontal = 16.dp),
                 ) {
                     Spacer(Modifier.height(56.dp))

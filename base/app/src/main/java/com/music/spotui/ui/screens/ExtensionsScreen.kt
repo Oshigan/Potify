@@ -154,6 +154,18 @@ fun ExtensionsScreen(navController: NavController) {
         top = { Tabs(tab, updates.size) { tab = it } },
     ) {
         if (showSearchBar) SearchField(query, searchFocus) { query = it }
+        Text(
+            text = stringResource(R.string.extensions_performance_warning),
+            color = AppMuted,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tone(0xFF1A1A1A))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
         CategoryChips(Category.entries.filter { it in present || it == category }, category) { categoryKey = it?.key }
         if (downloading) Text(stringResource(R.string.extensions_loading), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp))
 
@@ -260,49 +272,51 @@ fun ExtensionsScreen(navController: NavController) {
     InstallPrompt()
 }
 
-/** Segmented pill toggle between "Store" and "Installed", with an update count badge. */
+/** Segmented pill toggle between "Store" and "Installed", with a smooth sliding indicator and update badge. */
 @Composable
 private fun Tabs(selected: Int, updates: Int, onSelect: (Int) -> Unit) {
-    Row(
+    val labels = listOf(R.string.extensions_tab_store, R.string.extensions_installed)
+    com.music.spotui.ui.components.SlidingSegmentedTabs(
+        selectedIndex = selected,
+        count = labels.size,
+        onSelect = onSelect,
+        containerColor = tone(0xFF1E1E1E),
+        indicatorColor = AppAccent,
+        innerPadding = 2.dp,
+        equalWidth = true,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .height(44.dp)
-            .clip(RoundedCornerShape(50))
-            .background(tone(0xFF1E1E1E))
-            .padding(2.dp),
-    ) {
-        listOf(R.string.extensions_tab_store, R.string.extensions_installed).forEachIndexed { i, label ->
-            val on = i == selected
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (on) AppAccent else Color.Transparent)
-                    .clickable { onSelect(i) },
-            ) {
+            .height(44.dp),
+    ) { i, on ->
+        val textColor by androidx.compose.animation.animateColorAsState(
+            if (on) Color.Black else AppText.copy(alpha = 0.9f),
+            animationSpec = androidx.compose.animation.core.tween(180),
+            label = "extTabText",
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth().height(40.dp),
+        ) {
+            Text(
+                stringResource(labels[i]),
+                color = textColor,
+                fontSize = 14.sp,
+                fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+            )
+            if (i == 1 && updates > 0) {
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    stringResource(label),
-                    color = if (on) Color.Black else AppText.copy(alpha = 0.9f),
-                    fontSize = 14.sp,
-                    fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                    updates.toString(),
+                    color = if (on) AppAccent else Color.Black,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (on) Color.Black else AppAccent)
+                        .padding(horizontal = 6.dp),
                 )
-                if (i == 1 && updates > 0) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        updates.toString(),
-                        color = if (on) AppAccent else Color.Black,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (on) Color.Black else AppAccent)
-                            .padding(horizontal = 6.dp),
-                    )
-                }
             }
         }
     }

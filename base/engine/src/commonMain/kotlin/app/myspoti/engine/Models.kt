@@ -57,6 +57,7 @@ class TrackMetadata(
     @SerialName("group_name") val groupName: String? = null,
     @SerialName("group_uri") val groupUri: String? = null,
     @SerialName("context_uri") val contextUri: String? = null,
+    @SerialName("linked_from_uri") val linkedFromUri: String? = null,
     val duration: Long = 0,
     val authors: List<Named> = emptyList(),
     val images: List<Picture> = emptyList(),
@@ -103,6 +104,8 @@ class StateOptions(
 class Transitions(
     @SerialName("skip_next") val skipNext: StateIndexRef? = null,
     @SerialName("skip_prev") val skipPrev: StateIndexRef? = null,
+    @SerialName("show_next") val showNext: StateIndexRef? = null,
+    @SerialName("show_prev") val showPrev: StateIndexRef? = null,
     /** Where the queue goes when the track ends by itself; null at the end of the context. */
     val advance: StateIndexRef? = null,
 )

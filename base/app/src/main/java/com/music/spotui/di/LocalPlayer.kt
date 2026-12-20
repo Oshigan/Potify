@@ -577,6 +577,7 @@ object LocalPlayer {
         exo?.let { it.stop(); it.clearMediaItems() }
         tracks.clear(); unshuffled = null
         queued.clear(); playingQueued = null; radioSongs.clear()
+        SongPlayer.flushListen()
         SongPlayer.restoreEngineQueue()
     }
 

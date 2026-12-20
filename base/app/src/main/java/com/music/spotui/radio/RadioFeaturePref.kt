@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 object RadioFeaturePref {
     private const val PREF = "live_radio_prefs"
     private const val KEY = "live_radio_enabled"
+    private const val KEY_ALLOW_HTTP = "live_radio_allow_http"
 
     /** The pinned Library row's sentinel id (parallel to Api.HomeCache.LOCAL_FILES_ID / DOWNLOADS_ID). */
     const val LIBRARY_ENTRY_ID = "live radio"
@@ -22,13 +23,30 @@ object RadioFeaturePref {
     var on by androidx.compose.runtime.mutableStateOf(false)
         private set
 
+    /** Opt-in: lets Live Radio list and play unencrypted http:// streams (off by default). */
+    var allowHttp by androidx.compose.runtime.mutableStateOf(false)
+        private set
+
     fun init(context: Context) {
-        on = prefs(context).getBoolean(KEY, false)
+        val p = prefs(context)
+        on = p.getBoolean(KEY, false)
+        allowHttp = p.getBoolean(KEY_ALLOW_HTTP, false)
     }
 
     fun set(context: Context, value: Boolean) {
         on = value
         prefs(context).edit().putBoolean(KEY, value).apply()
         if (!value) RadioPlayer.stop()
+    }
+
+    fun setAllowHttp(context: Context, value: Boolean) {
+        allowHttp = value
+        prefs(context).edit().putBoolean(KEY_ALLOW_HTTP, value).apply()
+        if (!value) {
+            val active = RadioPlayer.current()
+            if (active != null && !RadioBrowserApi.playable(active.streamUrl, allowHttp = false)) {
+                RadioPlayer.stop()
+            }
+        }
     }
 }

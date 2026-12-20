@@ -22,6 +22,8 @@ interface AccountAudio {
      * Null flow: a player that does not tell (the page's state is shown).
      */
     val now: kotlinx.coroutines.flow.StateFlow<app.myspoti.engine.NativeEngine.Now?>? get() = null
+    /** The engine's live queue derived from its state machine, while the Web Player page catches up. */
+    val queue: kotlinx.coroutines.flow.StateFlow<app.myspoti.api.Queue?>? get() = null
     /**
      * It plays the listen mirror now (an extension's song, unheard here, see MirrorEngine): not the
      * account's songs the user plays, so its playback is not shown as theirs, and the page's side

@@ -96,6 +96,96 @@ class NativeEngine(
 
     private val _now = kotlinx.coroutines.flow.MutableStateFlow<Now?>(null)
     val now: kotlinx.coroutines.flow.StateFlow<Now?> = _now
+
+    data class QueueTrack(
+        val uri: String,
+        val uid: String? = null,
+        val name: String = "",
+        val authors: List<Pair<String, String>> = emptyList(),
+        val album: String = "",
+        val albumUri: String? = null,
+        val imageUrl: String? = null,
+        val durationMs: Long = 0L,
+        val provider: String = "",
+    )
+
+    data class StateQueue(
+        val stateMachineId: String,
+        val currentStateId: String,
+        val current: QueueTrack,
+        val queued: List<QueueTrack>,
+        val nextUp: List<QueueTrack>,
+        val contextUri: String?,
+    )
+
+    private val _queue = kotlinx.coroutines.flow.MutableStateFlow<StateQueue?>(null)
+    val queue: kotlinx.coroutines.flow.StateFlow<StateQueue?> = _queue
+
+    private fun toQueueTrack(track: SmTrack, uid: String?, provider: String): QueueTrack {
+        val m = track.metadata
+        return QueueTrack(
+            uri = m.uri,
+            uid = uid,
+            name = m.name.orEmpty(),
+            authors = m.authors.mapNotNull { a -> a.name?.let { (a.uri ?: "") to it } },
+            album = m.groupName.orEmpty(),
+            albumUri = m.groupUri,
+            imageUrl = m.images.filter { it.url != null }.minByOrNull { kotlin.math.abs((it.width ?: 0) - 300) }?.url,
+            durationMs = m.duration,
+            provider = provider,
+        )
+    }
+
+    private fun publishQueue(sm: StateMachine? = machine, idx: Int = stateIndex) {
+        if (sm == null || idx !in sm.states.indices) {
+            _queue.value = null
+            return
+        }
+        val curState = sm.states[idx]
+        val curTrack = sm.tracks.getOrNull(curState.track)
+        if (curTrack == null || curTrack.contentType == "AD") {
+            _queue.value = null
+            return
+        }
+        val currentItem = toQueueTrack(curTrack, curState.trackUid, curState.trackProvider.orEmpty())
+        val queued = ArrayList<QueueTrack>()
+        val nextUp = ArrayList<QueueTrack>()
+        val visited = HashSet<Int>()
+        visited += idx
+        var s = curState
+        var t = curTrack
+        var first = true
+        while (queued.size + nextUp.size < 32) {
+            val nextResolved = if (first) {
+                nextAfter(sm, s, t)
+            } else {
+                resolveTransition(sm, s.transitions.showNext)
+                    ?: resolveTransition(sm, s.transitions.skipNext)
+                    ?: resolveTransition(sm, s.transitions.advance)
+            }
+            first = false
+            val ref = nextResolved?.first ?: break
+            if (ref.endsContext) break
+            val nextIdx = ref.stateIndex ?: break
+            if (!visited.add(nextIdx)) break
+            val nextState = nextResolved.second
+            val nextTrack = nextResolved.third
+            if (nextTrack.contentType != "AD") {
+                val entry = toQueueTrack(nextTrack, nextState.trackUid, nextState.trackProvider.orEmpty())
+                if (nextState.trackProvider == "queue") queued += entry else nextUp += entry
+            }
+            s = nextState
+            t = nextTrack
+        }
+        _queue.value = StateQueue(
+            stateMachineId = sm.id,
+            currentStateId = curState.id,
+            current = currentItem,
+            queued = queued,
+            nextUp = nextUp,
+            contextUri = curTrack.metadata.contextUri,
+        )
+    }
     @Volatile private var episodeSpeed: Double = 1.0
     private var appliedPlayerSpeed: Double = 1.0
 
@@ -559,6 +649,11 @@ class NativeEngine(
         }
     }
 
+    private fun sameTrack(a: SmTrack, b: SmTrack): Boolean =
+        a.metadata.uri == b.metadata.uri ||
+            (!a.metadata.linkedFromUri.isNullOrBlank() && a.metadata.linkedFromUri == b.metadata.uri) ||
+            (!b.metadata.linkedFromUri.isNullOrBlank() && b.metadata.linkedFromUri == a.metadata.uri)
+
     private suspend fun replaceState(cmd: TrackPlaybackCommand) {
         val sm = cmd.stateMachine
         val index = cmd.stateRef?.stateIndex
@@ -577,6 +672,7 @@ class NativeEngine(
             lastCommandEndpoint = ""
             _playsElsewhere.value = true
             publishNow(null, 0, false)
+            _queue.value = null
             emit(EngineEvent.PlaybackTaken(takenUri, takenPosition))
             putState(null, null, false, null, null, "state_clear")
             return
@@ -588,22 +684,35 @@ class NativeEngine(
         var preloadAfterRefresh = false
         val incomingTrack = sm.tracks.getOrNull(state.track)
         val cmdMatchesPending = cmd.commandId?.let { cid -> pendingCommands.any { it.id == cid } } == true
-        val waitingDifferentTarget = pendingCommands.any {
-            (it.type == "play" || it.type == "jump" || it.type == "skip_next" || it.type == "skip_prev") &&
-                ((it.targetUri != null && it.targetUri != incomingTrack?.metadata?.uri) ||
-                    (cmd.commandId != null && !cmdMatchesPending))
+        val switchCommands = pendingCommands.filter {
+            it.type == "play" || it.type == "jump" || it.type == "skip_next" || it.type == "skip_prev"
+        }
+        val waitingDifferentTarget = switchCommands.any {
+            (it.targetUri != null && it.targetUri != incomingTrack?.metadata?.uri) ||
+                (cmd.commandId != null && !cmdMatchesPending)
         }
         val cur = current
-        val noTrackSwitch = pendingCommands.none { it.type == "play" || it.type == "skip_next" || it.type == "skip_prev" || it.type == "jump" }
-        val passiveSameTrack = cur != null &&
-            !cur.decoderFailed &&
-            seekTo == null &&
-            (state.initialPlaybackPosition ?: 0L) == 0L &&
-            incomingTrack?.metadata?.uri == cur.track.metadata.uri &&
+        val sameTrackPlaying = cur != null && !cur.decoderFailed && incomingTrack != null && sameTrack(incomingTrack, cur.track)
+        // A command issued before cur started loading, or an unrequested cluster echo with seekTo=0
+        // within the initial 3.5 s, must not tear down the player and restart the song from 0:00.
+        val hasNewSwitchForSameTrack = cur != null && switchCommands.any {
+            it.sentAt > cur.loadWallMs && (it.targetUri == null || it.targetUri == incomingTrack?.metadata?.uri)
+        }
+        val explicitSeekPending = pendingCommands.any { it.type == "seek_to" || it.type == "skip_prev" }
+        val spuriousEchoSeekZero = seekTo == 0L && cur != null && cur.lastPosition <= 3_500L &&
+            !explicitSeekPending && !hasNewSwitchForSameTrack &&
+            (cmd.commandId == null || cmd.commandId == cur.loadedCommandId || cmdMatchesPending)
+        val initialPos = state.initialPlaybackPosition ?: 0L
+        val harmlessInitialPos = initialPos == 0L || (cur != null && kotlin.math.abs(initialPos - cur.lastPosition) <= 3_000L && !hasNewSwitchForSameTrack)
+        val noTrackSwitch = switchCommands.isEmpty() || (cur != null && !hasNewSwitchForSameTrack && !waitingDifferentTarget &&
+            (cmd.commandId == null || cmd.commandId == cur.loadedCommandId || cmdMatchesPending))
+        val passiveSameTrack = sameTrackPlaying &&
+            (seekTo == null || spuriousEchoSeekZero) &&
+            harmlessInitialPos &&
             (noTrackSwitch || waitingDifferentTarget)
         if (cur != null && cur.stateId != state.id && passiveSameTrack) {
-            // Queue / options edits (set_queue, add_to_queue, shuffle) can issue a new
-            // state_id for the track already playing; keep playing seamlessly instead of restarting at 0.
+            // Queue / options edits (set_queue, add_to_queue, shuffle) or duplicate start echoes
+            // can issue a new state_id for the track already playing; keep playing seamlessly.
             cur.stateId = state.id
             val nextFileId = nextAfter(sm, state, cur.track)?.third
                 ?.let { Resolver.chooseFile(it, formatFilter, lowestQuality)?.fileId }
@@ -634,6 +743,7 @@ class NativeEngine(
                 machineEpoch++
                 machine = sm
                 stateIndex = index
+                publishQueue(sm, index)
                 try {
                     if (cur != null) player.stop()
                 } finally {
@@ -657,18 +767,25 @@ class NativeEngine(
             machineEpoch++
             machine = sm
             stateIndex = index
+            publishQueue(sm, index)
             val initial = (state.initialPlaybackPosition ?: 0L).let { pos ->
                 if (track.metadata.duration > 0L && pos >= track.metadata.duration) 0L else pos
             }
-            load(state, track, seekTo ?: initial, paused, "remote", cur?.lastPosition, outgoing, acknowledgeAtMs = env.nowMs(), acknowledgeCommandId = cmd.commandId)
+            val targetPos = (seekTo ?: initial).let { pos ->
+                if (sameTrackPlaying && spuriousEchoSeekZero) cur!!.lastPosition else pos
+            }
+            load(state, track, targetPos, paused, "remote", cur?.lastPosition, outgoing, acknowledgeAtMs = env.nowMs(), acknowledgeCommandId = cmd.commandId)
             return
         }
         if (!waitingDifferentTarget) ackCommand(commandId = cmd.commandId)
         machineEpoch++
         machine = sm
         stateIndex = index
+        publishQueue(sm, index)
         var acted = false
-        if (seekTo != null) {
+        val ignoreEchoSeekZero = seekTo == 0L && cur.lastPosition <= 3_500L && !explicitSeekPending && !hasNewSwitchForSameTrack &&
+            (cmd.commandId == null || cmd.commandId == cur.loadedCommandId)
+        if (seekTo != null && !ignoreEchoSeekZero) {
             cur.pending = Playback.Pending.Seek(cur.lastPosition)
             player.seekTo(seekTo)
             acted = true
@@ -840,9 +957,10 @@ class NativeEngine(
             val media = resolver.cached(file.fileId)
                 ?: pending?.await()?.takeIf(resolver::isFresh)?.also(resolver::remember)
                 ?: resolver.resolve(track, file)
-            val playback = Playback(state.id, track, file, media, position, paused, reasonStart, t0, env.nowMs() - t0)
+            val playback = Playback(state.id, track, file, media, position, paused, reasonStart, t0, env.nowMs() - t0, state.trackUid, acknowledgeCommandId)
             current = playback
             publishNow(playback, position, false, buffering = !paused)
+            publishQueue()
             applySpeedFor(track.metadata.uri, track.contentType)
             player.load(media, position, !paused, licences.channel())
             playback
@@ -1059,10 +1177,12 @@ class NativeEngine(
         if (next == null || nextState == null || nextTrack == null) {
             takeLookahead()
             player.stop()
+            _queue.value = null
             emit(EngineEvent.ContextEnded(p.track.metadata.uri, p.track.metadata.contextUri))
             return
         }
         stateIndex = machine?.states?.indexOfFirst { it.id == nextState.id } ?: -1
+        publishQueue()
         if (state?.options?.repeatingTrack != true && nextState.trackProvider != "queue" && isDuplicateRelease(p.track, nextTrack)) {
             takeLookahead()
             player.stop()
@@ -1161,6 +1281,7 @@ class NativeEngine(
         stateIndex = stateId?.let { id -> sm.states.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
             ?: next.updatedStateRef?.stateIndex
             ?: -1
+        publishQueue(sm, stateIndex)
     }
 
     private suspend fun melody(messages: List<JsonObject>, sdkId: String) {

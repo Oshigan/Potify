@@ -1000,6 +1000,38 @@ class SessionTest {
         assertEquals(rig.trackUriOf(rig.advanceOf(2)), rig.player.preloaded.single().trackUri)
     }
 
+    @Test
+    fun follow_up_replace_state_echo_seek_zero_at_1_5s_does_not_restart_track() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.start()
+        rig.engine.handleDealerFrame(rig.replaceState(2, paused = false, seekTo = 0))
+        rig.engine.handlePlayerEvent(PlayerEvent.Playing(0))
+        rig.playFor(0, 1_500)
+        runCurrent()
+        rig.player.calls.clear()
+
+        // A delayed Connect replace_state echo carrying seek_to = 0 for the same state must not restart playback.
+        rig.engine.handleDealerFrame(rig.replaceState(2, paused = false, seekTo = 0))
+        runCurrent()
+
+        assertTrue(rig.player.calls.none { it.startsWith("load ") || it.startsWith("seek ") }, "unexpected calls: ${rig.player.calls}")
+        val now = rig.engine.now.value!!
+        val livePos = now.positionMs + if (now.playing && !now.buffering) (rig.env.nowMs() - now.atMs) else 0L
+        assertTrue(livePos >= 1_500L, "expected livePos >= 1500, got $livePos ($now)")
+    }
+
+    @Test
+    fun state_machine_publishes_queue_matching_current_and_next_up() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.start()
+        rig.engine.handleDealerFrame(rig.replaceState(2, paused = false, seekTo = 0))
+        runCurrent()
+
+        val q = rig.engine.queue.value!!
+        assertEquals(rig.trackUriOf(2), q.current.uri)
+        assertEquals(rig.trackUriOf(rig.advanceOf(2)), (q.queued + q.nextUp).first().uri)
+    }
+
     /** A rig playing state 2 from 0, 10 s in (started_playing sent, next track preloaded). */
     private suspend fun playing(scope: kotlinx.coroutines.test.TestScope): Rig {
         val rig = Rig(scope.backgroundScope)

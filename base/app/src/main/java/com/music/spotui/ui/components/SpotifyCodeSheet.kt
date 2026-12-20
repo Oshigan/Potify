@@ -105,6 +105,9 @@ data class ShareTarget(
     val subtitle: String = "",
     val coverUri: String = "",
     val openToLyrics: Boolean = false,
+    val initialLyricRange: IntRange? = null,
+    val initialLyricLines: List<LyricLine> = emptyList(),
+    val initialLyricsTopColor: Int? = null,
 ) {
     val link: String get() {
         val parts = uri.split(':')
@@ -189,7 +192,11 @@ fun SpotifyCodeSheet(target: ShareTarget, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isTrack = target.uri.startsWith("spotify:track:")
+    val initialFilteredLyrics = remember(target.initialLyricLines) {
+        target.initialLyricLines.filter { it.text.trim().isNotEmpty() && it.text.trim() != "♪" }
+    }
+    val hasInitialLyrics = initialFilteredLyrics.isNotEmpty()
+    val isTrack = target.uri.startsWith("spotify:track:") || hasInitialLyrics || target.openToLyrics
     val coverLarge = remember(target.coverUri) {
         if (target.coverUri.isNotBlank()) HostCovers.large(target.coverUri) else ""
     }
@@ -219,17 +226,47 @@ fun SpotifyCodeSheet(target: ShareTarget, onDismiss: () -> Unit) {
     }
 
     // Load lyrics automatically when sharing a track so the Lyrics card is ready to swipe to.
-    var lyricsLoading by remember(target.uri) { mutableStateOf(isTrack) }
-    var lyricLines by remember(target.uri) { mutableStateOf<List<LyricLine>>(emptyList()) }
-    var lyricsTopColor by remember(target.uri) { mutableStateOf(Color(0xFF8C1D48)) }
-    var lyricsBottomColor by remember(target.uri) { mutableStateOf(Color(0xFF4A0E25)) }
-    var selectedRange by remember(target.uri) { mutableStateOf(0..3) }
+    var lyricsLoading by remember(target.uri, hasInitialLyrics) { mutableStateOf(isTrack && !hasInitialLyrics) }
+    var lyricLines by remember(target.uri, initialFilteredLyrics) { mutableStateOf(initialFilteredLyrics) }
+    val initTop = remember(target.initialLyricsTopColor) {
+        target.initialLyricsTopColor?.let { Color(it) } ?: Color(0xFF8C1D48)
+    }
+    val initBottom = remember(initTop) {
+        Color(
+            red = (initTop.red * 0.55f).coerceIn(0f, 1f),
+            green = (initTop.green * 0.55f).coerceIn(0f, 1f),
+            blue = (initTop.blue * 0.55f).coerceIn(0f, 1f),
+            alpha = 1f,
+        )
+    }
+    var lyricsTopColor by remember(target.uri, target.initialLyricsTopColor) { mutableStateOf(initTop) }
+    var lyricsBottomColor by remember(target.uri, target.initialLyricsTopColor) { mutableStateOf(initBottom) }
+    var selectedRange by remember(target.uri, target.initialLyricRange) {
+        mutableStateOf(target.initialLyricRange ?: (0..3))
+    }
     var editingLyrics by remember(target.uri) { mutableStateOf(false) }
 
-    LaunchedEffect(target.uri) {
+    LaunchedEffect(target.uri, hasInitialLyrics, target.initialLyricRange) {
         if (!isTrack) return@LaunchedEffect
-        lyricsLoading = true
         val trackId = target.uri.substringAfterLast(':')
+        if (hasInitialLyrics) {
+            if (target.initialLyricRange != null) {
+                val s = target.initialLyricRange.first.coerceIn(0, initialFilteredLyrics.lastIndex)
+                val e = target.initialLyricRange.last.coerceIn(s, initialFilteredLyrics.lastIndex)
+                selectedRange = s..e
+            } else {
+                val posMs = if (SongPlayer.currentTrackId == trackId) SongPlayer.getCurrentPosition() else 0L
+                val activeIdx = if (posMs > 0L) {
+                    initialFilteredLyrics.indexOfLast { it.timeMs <= posMs }.coerceAtLeast(0)
+                } else 0
+                val start = activeIdx.coerceAtMost((initialFilteredLyrics.size - 1).coerceAtLeast(0))
+                val end = (start + 3).coerceAtMost(initialFilteredLyrics.lastIndex)
+                selectedRange = start..end
+            }
+            lyricsLoading = false
+            return@LaunchedEffect
+        }
+        lyricsLoading = true
         val currentTrack = SongPlayer.currentLyricsTrack()?.takeIf { it.trackId == trackId }
         val req = currentTrack ?: withContext(Dispatchers.IO) {
             val meta = runCatching { MyspotiRuntime.api.catalog.track(target.uri) }.getOrNull()
@@ -256,15 +293,21 @@ fun SpotifyCodeSheet(target: ShareTarget, onDismiss: () -> Unit) {
             )
         }
         if (filtered.isNotEmpty()) {
-            val posMs = if (SongPlayer.currentTrackId == trackId) SongPlayer.getCurrentPosition() else 0L
-            val activeIdx = if (fetched?.synced == true && posMs > 0L) {
-                filtered.indexOfLast { it.timeMs <= posMs }.coerceAtLeast(0)
+            if (target.initialLyricRange != null) {
+                val s = target.initialLyricRange.first.coerceIn(0, filtered.lastIndex)
+                val e = target.initialLyricRange.last.coerceIn(s, filtered.lastIndex)
+                selectedRange = s..e
             } else {
-                0
+                val posMs = if (SongPlayer.currentTrackId == trackId) SongPlayer.getCurrentPosition() else 0L
+                val activeIdx = if (fetched?.synced == true && posMs > 0L) {
+                    filtered.indexOfLast { it.timeMs <= posMs }.coerceAtLeast(0)
+                } else {
+                    0
+                }
+                val start = activeIdx.coerceAtMost((filtered.size - 1).coerceAtLeast(0))
+                val end = (start + 3).coerceAtMost(filtered.lastIndex)
+                selectedRange = start..end
             }
-            val start = activeIdx.coerceAtMost((filtered.size - 1).coerceAtLeast(0))
-            val end = (start + 3).coerceAtMost(filtered.lastIndex)
-            selectedRange = start..end
         }
         lyricsLoading = false
     }
@@ -348,24 +391,29 @@ fun SpotifyCodeSheet(target: ShareTarget, onDismiss: () -> Unit) {
             Spacer(Modifier.height(18.dp))
 
             if (isTrack) {
-                Row(
-                    modifier = Modifier
-                        .width(248.dp)
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(tone(0xFF2B2B2B)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ShareTabButton(
-                        label = stringResource(R.string.share_tab_song),
-                        selected = pagerState.currentPage == 0,
-                        modifier = Modifier.weight(1f),
-                    ) { scope.launch { pagerState.animateScrollToPage(0) } }
-                    ShareTabButton(
-                        label = stringResource(R.string.share_tab_lyrics),
-                        selected = pagerState.currentPage == 1,
-                        modifier = Modifier.weight(1f),
-                    ) { scope.launch { pagerState.animateScrollToPage(1) } }
+                val shareLabels = listOf(stringResource(R.string.share_tab_song), stringResource(R.string.share_tab_lyrics))
+                SlidingSegmentedTabs(
+                    selectedIndex = pagerState.currentPage,
+                    count = shareLabels.size,
+                    onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                    containerColor = tone(0xFF2B2B2B),
+                    indicatorColor = Color.White,
+                    innerPadding = 2.dp,
+                    equalWidth = true,
+                    modifier = Modifier.width(248.dp).height(38.dp),
+                ) { i, selected ->
+                    val fg by androidx.compose.animation.animateColorAsState(
+                        if (selected) Color.Black else Color.White,
+                        animationSpec = androidx.compose.animation.core.tween(180),
+                        label = "shareTabFg",
+                    )
+                    Text(
+                        text = shareLabels[i],
+                        color = fg,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(vertical = 7.dp),
+                    )
                 }
                 Spacer(Modifier.height(14.dp))
             }
@@ -715,31 +763,6 @@ private fun PotifyCardBadge(iconSize: Int) {
             text = stringResource(R.string.brand_name),
             color = Color.White,
             fontSize = (iconSize - 3).sp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
-private fun ShareTabButton(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .fillMaxSize()
-            .padding(2.dp)
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) Color.White else Color.Transparent)
-            .clickable(onClick = onClick),
-    ) {
-        Text(
-            text = label,
-            color = if (selected) Color.Black else Color.White,
-            fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold,
         )
     }

@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -70,6 +72,8 @@ import com.music.spotui.ui.theme.AppAccent
 import com.music.spotui.ui.theme.AppMuted
 import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.tone
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -129,14 +133,21 @@ private fun Header(
                     }
                 }
             }
-            if (rating != null && rating.votes > 0) {
-                Text(
-                    stringResource(R.string.extension_rating, "%.1f".format(app.myspoti.extensions.Ranking.stars(rating)), rating.votes),
-                    color = AppMuted,
-                    fontSize = 11.5.sp,
-                    modifier = Modifier.padding(top = 4.dp),
+            val ratingText = when {
+                rating != null && rating.votes > 0 -> stringResource(
+                    R.string.extension_rating,
+                    "%.1f".format(app.myspoti.extensions.Ranking.stars(rating)),
+                    rating.votes,
                 )
+                rating != null && rating.issue > 0 -> stringResource(R.string.extension_rating_none)
+                else -> stringResource(R.string.extension_rating_unavailable)
             }
+            Text(
+                text = ratingText,
+                color = AppMuted,
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
@@ -158,19 +169,90 @@ private fun ShareExtensionButton(name: String, homepage: String?, repo: String?)
         border = BorderStroke(1.dp, tone(0xFF3E3E3E)),
         modifier = Modifier.size(46.dp),
     ) {
-        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = stringResource(R.string.action_share_label), tint = AppText, modifier = Modifier.size(20.dp))
+        Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.action_share_label), tint = AppText, modifier = Modifier.size(20.dp))
     }
 }
 
-/** About section with inline link formatting and a translate toggle shown ONLY for non-English descriptions. */
-@Composable
-private fun AboutSection(description: String, homepage: String?) {
-    if (description.isBlank() && homepage.isNullOrBlank()) return
-    val ctx = LocalContext.current
-    val tr = rememberDescriptionTranslation(description)
-    val urlInDesc = remember(description) { Regex("""https?://[^\s)]+""").find(description)?.value }
-    val linkUrl = homepage?.takeIf { it.startsWith("https://") } ?: urlInDesc
+private data class ExtensionPageTranslation(
+    val iconState: TranslationUiState,
+    val description: String,
+    val changelog: String,
+    val translatedWhys: Map<String, String>,
+)
 
+@Composable
+private fun rememberExtensionPageTranslation(
+    description: String,
+    changelog: String,
+    asks: List<Ask>,
+): ExtensionPageTranslation {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val nonEnDesc = remember(description) { description.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(description) }
+    val nonEnChangelog = remember(changelog) { changelog.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(changelog) }
+    val nonEnWhys = remember(asks) {
+        asks.map { it.why }.filter { it.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(it) }.distinct()
+    }
+    val eligible = nonEnDesc || nonEnChangelog || nonEnWhys.isNotEmpty()
+    var translatedDesc by remember(description) { mutableStateOf<String?>(null) }
+    var translatedChangelog by remember(changelog) { mutableStateOf<String?>(null) }
+    var translatedWhys by remember(asks) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var shown by remember(description, changelog, asks) { mutableStateOf(false) }
+    var loading by remember(description, changelog, asks) { mutableStateOf(false) }
+    val hasCached = translatedDesc != null || translatedChangelog != null || translatedWhys.isNotEmpty()
+    val activeDesc = if (shown && !translatedDesc.isNullOrBlank()) translatedDesc!! else description
+    val activeChangelog = if (shown && !translatedChangelog.isNullOrBlank()) translatedChangelog!! else changelog
+    val activeWhys = if (shown) translatedWhys else emptyMap()
+    val state = TranslationUiState(
+        eligible = eligible,
+        text = activeDesc,
+        translatedActive = shown,
+        loading = loading,
+        toggle = {
+            if (!loading) {
+                if (hasCached) {
+                    shown = !shown
+                } else {
+                    loading = true
+                    scope.launch {
+                        val (nextDesc, nextLog, nextWhys) = coroutineScope {
+                            val dJob = if (nonEnDesc) async { com.music.spotui.data.api.LyricTranslate.translateDescription(description)?.text } else null
+                            val cJob = if (nonEnChangelog) async { com.music.spotui.data.api.LyricTranslate.translateDescription(changelog)?.text } else null
+                            val wJobs = nonEnWhys.map { w -> w to async { com.music.spotui.data.api.LyricTranslate.translateDescription(w)?.text } }
+                            val d = dJob?.await()
+                            val c = cJob?.await()
+                            val w = buildMap {
+                                for ((orig, job) in wJobs) {
+                                    job.await()?.takeIf { it.isNotBlank() }?.let { put(orig, it) }
+                                }
+                            }
+                            Triple(d, c, w)
+                        }
+                        loading = false
+                        if (nextDesc != null || nextLog != null || nextWhys.isNotEmpty()) {
+                            translatedDesc = nextDesc
+                            translatedChangelog = nextLog
+                            translatedWhys = nextWhys
+                            shown = true
+                        } else {
+                            Toast.makeText(
+                                ctx,
+                                ctx.getString(R.string.couldnt_load, ctx.getString(R.string.extension_translate)),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                }
+            }
+        },
+    )
+    return ExtensionPageTranslation(state, activeDesc, activeChangelog, activeWhys)
+}
+
+/** About section with translate toggle shown when description or extension features are non-English. */
+@Composable
+private fun AboutSection(tr: TranslationUiState) {
+    if (tr.text.isBlank() && !tr.eligible) return
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
@@ -187,30 +269,16 @@ private fun AboutSection(description: String, homepage: String?) {
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
         )
     }
-    if (!linkUrl.isNullOrBlank()) {
-        val shortHost = remember(linkUrl) {
-            linkUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')
-        }
-        Text(
-            text = stringResource(R.string.extension_visit_link, shortHost),
-            color = AppAccent,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl))) } }
-                .padding(vertical = 2.dp),
-        )
-    }
 }
 
 /** Its actions as icons with the author's reasons, critical ones first; warning box if any are critical. */
 @Composable
-private fun ActionsList(asks: List<Ask>) {
+private fun ActionsList(asks: List<Ask>, translatedWhys: Map<String, String> = emptyMap()) {
     if (asks.isEmpty()) return
     ExtSection(R.string.actions_title)
-    Column(Modifier.padding(horizontal = 20.dp)) { asks.sortedByDescending { it.critical }.forEach { ActionRow(it) } }
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        asks.sortedByDescending { it.critical }.forEach { ActionRow(it, whyOverride = translatedWhys[it.why]) }
+    }
     if (asks.any { it.critical }) {
         Row(
             verticalAlignment = Alignment.Top,
@@ -332,14 +400,15 @@ fun ExtensionEntryScreen(navController: NavController, id: String) {
             }
             ShareExtensionButton(e.name, e.homepage, e.repo)
         }
-        AboutSection(e.description, e.homepage)
+        val pageTranslation = rememberExtensionPageTranslation(e.description, e.changelog, m.asksShown())
+        AboutSection(pageTranslation.iconState)
         Tags(e.tags)
-        if (e.changelog.isNotBlank()) {
+        if (pageTranslation.changelog.isNotBlank()) {
             ExtSection(R.string.extension_changelog)
-            Text(e.changelog, color = AppText.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            Text(pageTranslation.changelog, color = AppText.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
         }
         incompatibleWith(e, registry)?.let { Text(it, color = Warning, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
-        ActionsList(m.asksShown())
+        ActionsList(m.asksShown(), pageTranslation.translatedWhys)
         ExtDivider()
         ExtSection(R.string.extension_details_links)
         e.updatedAt?.let { Detail(R.string.extension_detail_updated, it.take(10)) }
@@ -459,15 +528,16 @@ fun ExtensionScreen(navController: NavController, id: String) {
             e.enabled,
             detailColor = state?.second ?: AppMuted,
         ) { enable(id, it) }
-        AboutSection(m.description, m.homepage)
+        val pageTranslation = rememberExtensionPageTranslation(m.description, m.changelog, m.asksShown())
+        AboutSection(pageTranslation.iconState)
         Tags(m.tags)
-        if (m.changelog.isNotBlank()) {
+        if (pageTranslation.changelog.isNotBlank()) {
             ExtSection(R.string.extension_changelog)
-            Text(m.changelog, color = AppText.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            Text(pageTranslation.changelog, color = AppText.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
         }
         ExtDivider()
 
-        ActionsList(m.asksShown())
+        ActionsList(m.asksShown(), pageTranslation.translatedWhys)
         // Writes allowed for good from a confirmation ("Always"): each one revocable here.
         if (e.rawGrants.isNotEmpty()) {
             Text(stringResource(R.string.ext_grants_title), color = AppText, fontSize = 14.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp))
@@ -788,8 +858,16 @@ internal fun RateButtons(repo: String) {
             .onFailure { toastError(ctx, it) }
     }
     Row(Modifier.padding(horizontal = 12.dp)) {
-        TextButton(onClick = { rate(true) }) { Text("👍  " + stringResource(R.string.extension_rate_up), color = AppAccent) }
-        TextButton(onClick = { rate(false) }) { Text("👎  " + stringResource(R.string.extension_rate_down), color = AppMuted) }
+        TextButton(onClick = { rate(true) }) {
+            Icon(Icons.Outlined.ThumbUp, contentDescription = null, tint = AppAccent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.extension_rate_up), color = AppAccent)
+        }
+        TextButton(onClick = { rate(false) }) {
+            Icon(Icons.Outlined.ThumbDown, contentDescription = null, tint = AppMuted, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.extension_rate_down), color = AppMuted)
+        }
     }
     signIn?.let { code ->
         AlertDialog(

@@ -16,6 +16,9 @@ object AppIconPref {
     private const val MANIFEST_NAMESPACE = "app.myspoti.engine"
     private const val PREFS_NAME = "app_icon_pref"
     private const val KEY_SELECTED = "selected_icon"
+    private const val KEY_CHRISTMAS_DEFAULT_APPLIED = "christmas_default_v141"
+    /** The launcher alias enabled in AndroidManifest.xml on fresh installs. */
+    private val MANIFEST_DEFAULT = Variant.CHRISTMAS
 
     enum class Variant(
         val aliasSuffix: String,
@@ -28,7 +31,7 @@ object AppIconPref {
         SPOTIFY(".ui.LauncherSpotify", R.string.app_icon_spotify, R.drawable.ic_icon_preview_spotify),
         MINIMALISTIC(".ui.LauncherMinimalistic", R.string.app_icon_minimalistic, R.drawable.ic_icon_preview_minimalistic),
         APPLE_MUSIC(".ui.LauncherAppleMusic", R.string.app_icon_apple_music, R.drawable.ic_icon_preview_apple_music),
-        DOOMSDAY(".ui.LauncherDoomsday", R.string.app_icon_doomsday, R.drawable.ic_icon_preview_doomsday),
+        CHRISTMAS(".ui.LauncherChristmas", R.string.app_icon_christmas, R.drawable.ic_icon_preview_christmas),
         DUNE(".ui.LauncherDune", R.string.app_icon_dune, R.drawable.ic_icon_preview_dune),
         GTA_VI(".ui.LauncherGtaVi", R.string.app_icon_gta_vi, R.drawable.ic_icon_preview_gta_vi),
     }
@@ -46,7 +49,27 @@ object AppIconPref {
         val saved = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_SELECTED, null)
             ?.let { key -> Variant.entries.firstOrNull { it.name == key } }
-        return saved ?: Variant.DEFAULT
+        return saved ?: MANIFEST_DEFAULT
+    }
+
+    /**
+     * One-time migration on update: switches users who are still on the old default icon to
+     * [Variant.CHRISTMAS] without killing the app. Users can still pick any icon (including
+     * [Variant.DEFAULT]) afterward in Appearance -> App icon.
+     */
+    fun applySeasonalDefaultIfNeeded(context: Context) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_CHRISTMAS_DEFAULT_APPLIED, false)) return
+        prefs.edit().putBoolean(KEY_CHRISTMAS_DEFAULT_APPLIED, true).apply()
+        val pm = app.packageManager
+        val greenState = runCatching { pm.getComponentEnabledSetting(component(app, Variant.DEFAULT)) }
+            .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+        val saved = prefs.getString(KEY_SELECTED, null)
+        val onOldDefault = saved == null || saved == Variant.DEFAULT.name || greenState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        if (onOldDefault) {
+            apply(app, Variant.CHRISTMAS)
+        }
     }
 
     fun apply(context: Context, chosen: Variant) {
@@ -65,7 +88,7 @@ object AppIconPref {
             val comp = component(app, v)
             val state = runCatching { pm.getComponentEnabledSetting(comp) }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
             val shouldDisable = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-                (v == Variant.DEFAULT && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+                (v == MANIFEST_DEFAULT && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
             if (shouldDisable) {
                 pm.setComponentEnabledSetting(
                     comp,
@@ -77,6 +100,7 @@ object AppIconPref {
         app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SELECTED, chosen.name)
+            .putBoolean(KEY_CHRISTMAS_DEFAULT_APPLIED, true)
             .apply()
     }
 

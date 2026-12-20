@@ -240,17 +240,36 @@ private fun ArtistOverviewContent(
                         )
                     )
                 )
-                Box(
-                    contentAlignment = Alignment.Center,
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(12.dp)
-                        .wideClickable { navController.navigateUp() }
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f)),
+                        .padding(12.dp),
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = Color.White)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .wideClickable { navController.navigateUp() }
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = Color.White)
+                    }
+                    if (onSpotify) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .wideClickable { showArtistMenu = true }
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.35f)),
+                        ) {
+                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.content_description_context_menu), tint = Color.White)
+                        }
+                    }
                 }
                 Column(
                     modifier = Modifier
@@ -293,8 +312,12 @@ private fun ArtistOverviewContent(
             }
         }
 
-        // ── "Your #3 artist of the past 4 weeks", from the account's Spotify top artists ──
-        if (onSpotify) item { ArtistTopBadge(overview.id) }
+        // ── "Your #1 artist of the past 4 weeks", tapping opens Top artists stats ──
+        if (onSpotify) item {
+            ArtistTopBadge(overview.id) { snapshotId ->
+                navController.navigate(com.music.spotui.ui.navigation.statsDetailRoute("artists", snapshotId))
+            }
+        }
 
         // ── Action row: Follow + shuffle + play ──
         item {
@@ -336,17 +359,6 @@ private fun ArtistOverviewContent(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    if (onSpotify) Spacer(Modifier.width(16.dp))
-                    // B27: this ⋮ had neither `clickable` nor `onClick` — the artist menu is
-                    // opened with the same pressable feedback as the row's other buttons.
-                    if (onSpotify) Icon(
-                        Icons.Default.MoreVert,
-                        contentDescription = stringResource(R.string.content_description_context_menu),
-                        tint = AppText.copy(alpha = 0.7f),
-                        modifier = Modifier
-                            .pressable(0.96f) { showArtistMenu = true }
-                            .size(24.dp),
-                    )
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -398,13 +410,12 @@ private fun ArtistOverviewContent(
                         .clickable { navController.navigate(com.music.spotui.ui.navigation.likedByArtistRoute(overview.id, displayName)) }
                         .padding(16.dp, 8.dp),
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFF8E8EE5), Color(0xFFC4EFD9)))),
-                    ) {
-                        androidx.compose.material3.Icon(Icons.Default.Favorite, contentDescription = null, tint = AppText, modifier = Modifier.size(22.dp))
-                    }
+                    GlideImage(
+                        model = com.music.spotui.data.api.Api.HomeCache.LIKED_COVER,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)),
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.artist_liked_songs), color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -577,8 +588,16 @@ private fun ArtistOverviewContent(
                 displayName, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.weight(1f).padding(end = 26.dp).titleMarquee(iterations = 3),
+                modifier = Modifier.weight(1f).then(if (onSpotify) Modifier else Modifier.padding(end = 26.dp)).titleMarquee(iterations = 3),
             )
+            if (onSpotify) {
+                Icon(
+                    Icons.Default.MoreVert,
+                    contentDescription = stringResource(R.string.content_description_context_menu),
+                    tint = AppText,
+                    modifier = Modifier.wideClickable(horizontal = 12.dp, vertical = 15.dp) { showArtistMenu = true }.size(24.dp),
+                )
+            }
         }
     }
     }

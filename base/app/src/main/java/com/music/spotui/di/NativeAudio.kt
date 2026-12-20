@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -209,6 +210,36 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
     override val now: kotlinx.coroutines.flow.StateFlow<NativeEngine.Now?> by lazy {
         _current.flatMapLatest { it?.now ?: kotlinx.coroutines.flow.flowOf(null) }
             .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    override val queue: kotlinx.coroutines.flow.StateFlow<app.myspoti.api.Queue?> by lazy {
+        _current.flatMapLatest { it?.queue ?: kotlinx.coroutines.flow.flowOf(null) }
+            .map { it?.let(::toApiQueue) }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    }
+
+    private fun toApiQueue(q: NativeEngine.StateQueue): app.myspoti.api.Queue {
+        fun convert(t: NativeEngine.QueueTrack) = app.myspoti.api.NowPlaying(
+            kind = if (t.uri.startsWith("spotify:episode:") || t.uri.startsWith("spotify:chapter:")) {
+                app.myspoti.api.ItemKind.EPISODE
+            } else {
+                app.myspoti.api.ItemKind.TRACK
+            },
+            uri = t.uri,
+            uid = t.uid,
+            name = t.name,
+            artists = t.authors.map { (uri, name) -> app.myspoti.api.ArtistRef(uri, name) },
+            album = t.album.takeIf { it.isNotEmpty() }?.let { app.myspoti.api.AlbumRef(t.albumUri.orEmpty(), it) },
+            imageUrl = t.imageUrl,
+            durationMs = t.durationMs,
+            provider = t.provider.takeIf { it.isNotBlank() },
+        )
+        return app.myspoti.api.Queue(
+            current = convert(q.current),
+            queued = q.queued.map(::convert),
+            nextUp = q.nextUp.map(::convert),
+        )
     }
 
     /** Hands the engine to the account's player and its device list; once, when the runtime is up. */
@@ -687,7 +718,8 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
                             e.transfer("resume")
                             if (engine !== e || playSerial.get() != takenPlaySerial || nonSkipSerial.get() != takenNonSkip) return@runCatching
                             val since = e.clockMs()
-                            e.play(takenUri, takenUri)
+                            val takenContext = lastPlay?.takeIf { it.uri == takenUri }?.contextUri?.takeIf { it.isNotBlank() && it != takenUri }
+                            if (takenContext != null) e.play(takenContext, takenUri) else e.play(takenUri, takenUri)
                             if (takenPosition > 0 && e.awaitLoaded(takenUri, since, LOAD_WAIT_MS)) e.seekTo(takenPosition)
                         }.onFailure { log("taking playback back failed: ${it.message}") }
                     }

@@ -14,8 +14,16 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -141,7 +149,8 @@ fun <T> GlyphSwap(target: T, modifier: Modifier = Modifier, content: @Composable
 }
 
 /**
- * The play/pause glyph of the official app, on [GlyphSwap]. [playing] picks the pause glyph.
+ * The play/pause glyph of the official app with a smooth, debounced loading ring transition.
+ * [playing] picks the pause glyph; brief buffering flashes (< 160 ms) do not flicker the spinner.
  */
 @Composable
 fun PlayPauseIcon(
@@ -151,17 +160,39 @@ fun PlayPauseIcon(
     modifier: Modifier = Modifier,
     loading: Boolean = false,
 ) {
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    var showLoading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(loading) {
+        if (loading) {
+            kotlinx.coroutines.delay(160L)
+            showLoading = true
+        } else {
+            showLoading = false
+        }
+    }
     val visual = when {
-        loading -> 2
+        showLoading -> 2
         playing -> 1
         else -> 0
     }
-    GlyphSwap(visual) { state ->
+    AnimatedContent(
+        targetState = visual,
+        transitionSpec = {
+            if (reduce) EnterTransition.None togetherWith ExitTransition.None
+            else (fadeIn(tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                scaleIn(tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.86f)) togetherWith
+                (fadeOut(tween(140, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                    scaleOut(tween(140, easing = androidx.compose.animation.core.FastOutSlowInEasing), targetScale = 0.86f))
+        },
+        contentAlignment = Alignment.Center,
+        label = "playPauseSwap",
+    ) { state ->
         if (state == 2) {
             androidx.compose.material3.CircularProgressIndicator(
                 color = tint,
-                strokeWidth = 2.5.dp,
-                modifier = modifier.padding(2.dp),
+                strokeWidth = 2.dp,
+                strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+                modifier = modifier.padding(3.dp),
             )
         } else {
             Icon(
@@ -342,6 +373,94 @@ fun AnimatedAddCheckIcon(
                     .size(size)
                     .graphicsLayer { scaleX = addedScale; scaleY = addedScale; alpha = addedAlpha },
             )
+        }
+    }
+}
+
+/**
+ * Connected segmented pill bar where the active pill smoothly slides and resizes between labels.
+ * Works for both equal-width ([equalWidth] = true) and natural-width labels.
+ */
+@Composable
+fun SlidingSegmentedTabs(
+    selectedIndex: Int,
+    count: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = com.music.spotui.ui.theme.tone(0xFF1E1E1E),
+    indicatorColor: Color = com.music.spotui.ui.theme.AppAccent,
+    innerPadding: Dp = 3.dp,
+    equalWidth: Boolean = false,
+    content: @Composable (index: Int, selected: Boolean) -> Unit,
+) {
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val positions = androidx.compose.runtime.remember(count) {
+        androidx.compose.runtime.mutableStateListOf<Pair<Float, Float>>().apply {
+            repeat(count) { add(0f to 0f) }
+        }
+    }
+    val safeIndex = selectedIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
+    val target = positions.getOrNull(safeIndex) ?: (0f to 0f)
+    val measured = target.second > 0f
+    val animX = androidx.compose.runtime.remember { Animatable(0f) }
+    val animW = androidx.compose.runtime.remember { Animatable(0f) }
+    var snapped by androidx.compose.runtime.remember { mutableStateOf(false) }
+    LaunchedEffect(target.first, target.second, reduce) {
+        if (target.second <= 0f) return@LaunchedEffect
+        if (!snapped || reduce) {
+            animX.snapTo(target.first)
+            animW.snapTo(target.second)
+            snapped = true
+        } else {
+            val spec = spring<Float>(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            launch { animX.animateTo(target.first, spec) }
+            launch { animW.animateTo(target.second, spec) }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(containerColor)
+            .padding(innerPadding),
+    ) {
+        if (measured && animW.value > 0f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        translationX = animX.value
+                    },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(with(density) { animW.value.toDp() })
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .background(indicatorColor),
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            for (i in 0 until count) {
+                val itemModifier = if (equalWidth) Modifier.weight(1f) else Modifier
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = itemModifier
+                        .onGloballyPositioned { coords ->
+                            val entry = coords.positionInParent().x to coords.size.width.toFloat()
+                            if (i in positions.indices && positions[i] != entry) positions[i] = entry
+                        }
+                        .clip(RoundedCornerShape(50))
+                        .clickable(
+                            interactionSource = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelect(i) },
+                ) {
+                    content(i, i == safeIndex)
+                }
+            }
         }
     }
 }

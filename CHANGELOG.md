@@ -2,6 +2,23 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.2
+
+### What's new
+
+#### Features
+- **Accurate Listening Stats & History Import**: **On Spotify** now shows verified rankings with inline Top 5 previews and shareable story cards, while **On this phone** tracks online and offline listening with Spotify JSON history import (tucked into the **⋮** menu after your first import).
+- **Live Radio HTTP Streams**: Added an opt-in **Allow HTTP radio streams** toggle in **Settings → Library** for unencrypted radio stations.
+- **Christmas App Icon & Mini Lyrics**: Set the seasonal **Christmas** launcher icon as the default and added a **Hide mini lyrics** toggle (both in **Settings → Appearance**).
+
+#### UI & Polish
+- **Home, Library & Playlists**: Refined **Recents** and **"More like"** shelves, added customizable Library views (list, grid, compact) with a **Pins** shelf, unified icons and menu placement, stacked added-song previews in Recents, and updated **Downloads** and **Live Radio** covers.
+- **Extensions, Welcome & Motion**: Updated extension details with rating states, icon voting, feature translation, and performance notes; smoothed tab switches, Welcome glass waves, play/pause buffering, downloads, playing bars, and artist rank badges.
+
+#### Bug Fixes
+- **Playback, Queue & Sharing**: Fixed tracks restarting after 1–2 seconds, queue desync and reorder resets, false resume buffering, widget play/pause state, and lyrics share cards.
+- **Library, Stats & Sign-in**: Restored **Liked Songs** inside Add to Playlist, matched artist liked songs to Library, kept sessions signed in after brief token hiccups on update, and prevented stale past-week stats from flashing.
+
 ## 1.4.1
 
 - **Room (Listen Together)**: Added Room listening sessions inside Devices & Connect, allowing you to scan a QR code or paste an invite link to join friends, with clearer error notices when a link is invalid.

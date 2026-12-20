@@ -37,6 +37,7 @@ class EngineStateTest {
         override var on = true
         override val deviceId = "engine"
         override val now = MutableStateFlow<NativeEngine.Now?>(null)
+        override val queue = MutableStateFlow<app.myspoti.api.Queue?>(null)
         override val holdsPlayback get() = now.value != null
         override var mirrors = false
         val calls = mutableListOf<String>()
@@ -178,5 +179,32 @@ class EngineStateTest {
         player.setSpeed(1.5)
         assertEquals(listOf("pause", "resume", "seek 10000", "next", "speed 1.5"), engine.calls)
         assertEquals(1.5, player.state.value!!.speed, 0.001)
+    }
+
+    @Test fun `stale page queue with old current song yields engine queue`() = time.test {
+        host.post("""{"type":"ready"}""")
+        val np = { id: String ->
+            app.myspoti.api.NowPlaying(app.myspoti.api.ItemKind.TRACK, "spotify:track:$id", "u$id", "Song $id", emptyList(), null, null, 200_000)
+        }
+        host.post("""{"type":"queue","queue":{"current":${track("OLD")},"queued":[],"nextUp":[${track("OLD2")}]}}""")
+        runCurrent()
+        engine.queue.value = app.myspoti.api.Queue(np("NEW"), emptyList(), listOf(np("NEW2"), np("NEW3")))
+        engine.now.value = now("NEW", playing = true, positionMs = 1_000)
+        waitFor("engine queue overlay") { player.queue.value?.current?.uri == "spotify:track:NEW" }
+        val q = player.queue.value!!
+        assertEquals("spotify:track:NEW", q.current?.uri)
+        assertEquals(listOf("spotify:track:NEW2", "spotify:track:NEW3"), q.nextUp.map { it.uri })
+    }
+
+    @Test fun `engine skip slices matching upcoming page queue when future agrees`() {
+        val np = { id: String, uid: String ->
+            app.myspoti.api.NowPlaying(app.myspoti.api.ItemKind.TRACK, "spotify:track:$id", uid, "Song $id", emptyList(), null, null, 200_000)
+        }
+        val pageQ = app.myspoti.api.Queue(np("A", "u1"), listOf(np("B", "u2")), listOf(np("C", "u3"), np("D", "u4")))
+        val engQ = app.myspoti.api.Queue(np("B", "u2"), emptyList(), listOf(np("C", "u3")))
+        val overlaid = EngineStates.overlayQueue(pageQ, engQ, now("B", playing = true, positionMs = 0))!!
+        assertEquals("spotify:track:B", overlaid.current?.uri)
+        assertTrue(overlaid.queued.isEmpty())
+        assertEquals(listOf("spotify:track:C", "spotify:track:D"), overlaid.nextUp.map { it.uri })
     }
 }

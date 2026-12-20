@@ -1,5 +1,8 @@
 package com.music.spotui.ui.screens
 
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.RuntimeShader
+import android.os.Build
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
 
@@ -66,9 +69,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -93,7 +98,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.pow
 import kotlin.math.sin
 
 private val WelcomeBg = Color(0xFF080A08)
@@ -106,9 +110,21 @@ private val WelcomeBg = Color(0xFF080A08)
 @Composable
 fun WelcomeScreen(onLogin: () -> Unit) {
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val active = rememberWelcomeActive()
     val logoAnim = remember { Animatable(if (reduce) 1f else 0f) }
     val copyAnim = remember { Animatable(if (reduce) 1f else 0f) }
     val ctaAnim = remember { Animatable(if (reduce) 1f else 0f) }
+    val ripplePhase = if (reduce || !active) {
+        0.32f
+    } else {
+        rememberInfiniteTransition(label = "welcomeRipple").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(7_200, easing = LinearEasing), RepeatMode.Restart),
+            label = "ripplePhase",
+        ).value
+    }
+    var emblemCenterInRoot by remember { mutableStateOf<Offset?>(null) }
 
     LaunchedEffect(reduce) {
         if (reduce) {
@@ -132,7 +148,12 @@ fun WelcomeScreen(onLogin: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(WelcomeBg)) {
-        WelcomeMosaicBackdrop(Modifier.fillMaxSize())
+        WelcomeMosaicBackdrop(
+            ripplePhase = ripplePhase,
+            rippleActive = !reduce && active,
+            rippleCenterInRoot = emblemCenterInRoot,
+            modifier = Modifier.fillMaxSize(),
+        )
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 24.dp)) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -141,8 +162,11 @@ fun WelcomeScreen(onLogin: () -> Unit) {
             ) {
                 WelcomeRippleEmblem(
                     entrance = logoAnim.value,
-                    reduceMotion = reduce,
-                    modifier = Modifier.size(168.dp),
+                    modifier = Modifier
+                        .size(136.dp)
+                        .onGloballyPositioned { coords ->
+                            emblemCenterInRoot = coords.boundsInRoot().center
+                        },
                 )
                 Spacer(Modifier.height(6.dp))
                 Column(
@@ -249,26 +273,13 @@ fun WelcomeScreen(onLogin: () -> Unit) {
 }
 
 /**
- * Expanding concentric ripples inspired by Jitter's ripple template, paired with a soft static
- * spotlight behind [R.drawable.glass_logo] (no drifting gradient background).
+ * Potify glass waves emblem ([R.drawable.glass_logo]) over a soft contrast spotlight.
  */
 @Composable
 private fun WelcomeRippleEmblem(
     entrance: Float,
-    reduceMotion: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val phase = if (reduceMotion) {
-        0.35f
-    } else {
-        rememberInfiniteTransition(label = "welcomeRipple").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(3_200, easing = LinearEasing), RepeatMode.Restart),
-            label = "ripplePhase",
-        ).value
-    }
-
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.graphicsLayer {
@@ -280,48 +291,16 @@ private fun WelcomeRippleEmblem(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val baseRadius = size.minDimension * 0.22f
-            val maxRadius = size.minDimension * 0.49f
-
-            // Subtle stationary backdrop contrast behind the glass mark (not an animated gradient).
+            // Soft ambient contrast behind the glass mark without any concentric ring strokes.
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf(AppAccent.copy(alpha = 0.14f), Color.Transparent),
+                    listOf(WelcomeBg.copy(alpha = 0.45f), Color.Transparent),
                     center = center,
-                    radius = size.minDimension * 0.44f,
+                    radius = size.minDimension * 0.48f,
                 ),
-                radius = size.minDimension * 0.44f,
+                radius = size.minDimension * 0.48f,
                 center = center,
             )
-
-            val waves = 3
-            for (i in 0 until waves) {
-                val p = (phase + i.toFloat() / waves) % 1f
-                // Exponential ease-out curve for crisp fluid outward propagation.
-                val eased = 1f - (1f - p).pow(3f)
-                val radius = baseRadius + (maxRadius - baseRadius) * eased
-                val waveAlpha = (sin(p * PI).toFloat().coerceAtLeast(0f) * (1f - p * 0.65f))
-                if (waveAlpha > 0.01f) {
-                    // Soft inner ripple sheen + tapered crisp circular crest.
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.72f to Color.Transparent,
-                            0.94f to AppAccent.copy(alpha = 0.09f * waveAlpha),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = radius,
-                        ),
-                        radius = radius,
-                        center = center,
-                    )
-                    drawCircle(
-                        color = AppAccent.copy(alpha = 0.34f * waveAlpha),
-                        radius = radius,
-                        center = center,
-                        style = Stroke(width = (1.9f - 1.2f * eased).coerceAtLeast(0.6f).dp.toPx()),
-                    )
-                }
-            }
         }
         Image(
             painter = painterResource(R.drawable.glass_logo),
@@ -471,13 +450,70 @@ private fun rememberWelcomeActive(): Boolean {
     return active
 }
 
+private val RADIAL_RIPPLE_AGSL = """
+    uniform shader composable;
+    uniform float2 iResolution;
+    uniform float2 iCenter;
+    uniform float iProgress;
+    uniform float iStrength;
+
+    half4 main(float2 fragCoord) {
+        float2 delta = fragCoord - iCenter;
+        float dist = length(delta);
+        float2 dir = dist > 0.001 ? (delta / dist) : float2(0.0, 0.0);
+
+        float maxR = max(iResolution.x, iResolution.y) * 0.78;
+        float displacement = 0.0;
+        float crestHighlight = 0.0;
+
+        for (int i = 0; i < 3; i++) {
+            float p = fract(iProgress + float(i) / 3.0);
+            float eased = 1.0 - pow(1.0 - p, 2.35);
+            float waveR = mix(36.0, maxR, eased);
+            float bandW = mix(76.0, 152.0, eased);
+            float diff = dist - waveR;
+
+            if (abs(diff) < bandW) {
+                float x = diff / bandW;
+                float env = cos(x * 1.5707963);
+                env = env * env;
+                // Sawtooth-smoothed radial step inside the concentric ring creates crisp lens refraction
+                float wave = sin(x * 3.14159265) + 0.35 * sin(x * 6.2831853);
+                float fade = sin(p * 3.14159265) * (1.0 - 0.48 * p);
+                displacement += wave * env * fade * iStrength;
+                crestHighlight += pow(max(0.0, env * (1.0 - abs(x))), 2.0) * fade;
+            }
+        }
+
+        float2 safeMax = max(iResolution - float2(1.0), float2(1.0));
+        float2 samplePos = clamp(fragCoord - dir * displacement, float2(1.0), safeMax);
+        float chroma = displacement * 0.14;
+        float2 redPos = clamp(samplePos + dir * chroma, float2(1.0), safeMax);
+        float2 bluePos = clamp(samplePos - dir * chroma, float2(1.0), safeMax);
+
+        half4 mid = composable.eval(samplePos);
+        half4 rSample = composable.eval(redPos);
+        half4 bSample = composable.eval(bluePos);
+        half outA = max(mid.a, max(rSample.a, bSample.a));
+        half4 outColor = half4(mix(mid.r, rSample.r, 0.55), mid.g, mix(mid.b, bSample.b, 0.55), outA);
+        outColor.rgb += half3(0.14, 0.14, 0.14) * half(crestHighlight * 0.18) * outA;
+        outColor.rgb = min(outColor.rgb, half3(outA));
+        return outColor;
+    }
+""".trimIndent()
+
 /**
- * Tilted seamlessly looping album columns: each column renders 4 identical cycles so continuous
- * upward/downward drift loops end-to-start smoothly with zero empty top/bottom gaps.
+ * Tilted seamlessly looping album columns warped by concentric Jitter-style radial ripple
+ * displacement on API 33+, fading cleanly into solid [WelcomeBg] below.
  */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun WelcomeMosaicBackdrop(modifier: Modifier = Modifier) {
+private fun WelcomeMosaicBackdrop(
+    ripplePhase: Float,
+    rippleActive: Boolean,
+    rippleCenterInRoot: Offset?,
+    modifier: Modifier = Modifier,
+) {
     val covers = rememberTopMusicAlbumCovers()
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     val active = rememberWelcomeActive()
@@ -496,93 +532,122 @@ private fun WelcomeMosaicBackdrop(modifier: Modifier = Modifier) {
         animationSpec = tween(400, easing = FastOutSlowInEasing),
         label = "wallAlpha",
     )
+    val rippleShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(RADIAL_RIPPLE_AGSL) }.getOrNull()
+        } else null
+    }
+    val strengthPx = with(LocalDensity.current) { 26.dp.toPx() }
+    var mosaicOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     BoxWithConstraints(modifier.alpha(wallAlpha)) {
         val cols = 4
         val gap = 10.dp
         val tile = (maxWidth - gap * (cols + 1)) / cols
         val rowsPerCycle = 4
-        val wallShape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(maxHeight * 0.56f)
-                .clip(wallShape)
-                .background(Color(0xFF0E130F)),
+                .clipToBounds()
+                .background(WelcomeBg),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(gap),
-                modifier = Modifier
-                    .fillMaxSize()
+            val shaderModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && rippleShader != null && rippleActive) {
+                Modifier
+                    .onGloballyPositioned { coords ->
+                        mosaicOriginInRoot = coords.boundsInRoot().topLeft
+                    }
                     .graphicsLayer {
-                        rotationZ = -8f
-                        scaleX = 1.24f
-                        scaleY = 1.24f
+                        if (size.width > 2f && size.height > 2f) {
+                            val localCenter = rippleCenterInRoot
+                                ?.let { it - mosaicOriginInRoot }
+                                ?: Offset(size.width * 0.5f, size.height * 0.65f)
+                            rippleShader.setFloatUniform("iResolution", size.width, size.height)
+                            rippleShader.setFloatUniform("iCenter", localCenter.x, localCenter.y)
+                            rippleShader.setFloatUniform("iProgress", ripplePhase)
+                            rippleShader.setFloatUniform("iStrength", strengthPx)
+                            renderEffect = AndroidRenderEffect
+                                .createRuntimeShaderEffect(rippleShader, "composable")
+                                .asComposeRenderEffect()
+                        }
                     }
-                    .padding(horizontal = gap),
-            ) {
-                for (c in 0 until cols) {
-                    val scrollsUp = (c % 2 == 0)
-                    // Disjoint album slice per column so all 4 columns display different albums.
-                    val colCovers = remember(covers, c) {
-                        covers.filterIndexed { index, _ -> index % cols == c }
-                    }
-                    val colRows = colCovers.size.coerceAtLeast(rowsPerCycle)
-                    val stagger = (c * 0.23f)
-                    val colDrift = (drift + stagger) % 1f
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(gap),
-                        modifier = Modifier
-                            .weight(1f)
-                            .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                            .graphicsLayer {
-                                val stepPx = (tile + gap).toPx()
-                                val cyclePx = stepPx * colRows
-                                // Keep >= 1 cycle above y=0 and >= 2 cycles below y=0 so end-to-start loop never exposes an empty tile.
-                                translationY = if (scrollsUp) -cyclePx - colDrift * cyclePx else -2f * cyclePx + colDrift * cyclePx
-                            },
-                    ) {
-                        // Repeat 4 identical cycles with unbounded height so tiles never clamp or disappear at screen edges.
-                        for (r in 0 until colRows * 4) {
-                            val cycleRow = r % colRows
-                            val coverUrl = if (colCovers.isNotEmpty()) {
-                                colCovers[cycleRow % colCovers.size]
-                            } else null
-                            Box(
-                                modifier = Modifier
-                                    .size(tile)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFF141815))
-                                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp)),
-                            ) {
-                                if (coverUrl != null) {
-                                    GlideImage(
-                                        model = coverUrl,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        requestBuilderTransform = {
-                                            it.override(240, 240).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .alpha(0.86f),
-                                    )
+            } else Modifier
+            Box(Modifier.fillMaxSize().then(shaderModifier).background(WelcomeBg)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationZ = -8f
+                            scaleX = 1.24f
+                            scaleY = 1.24f
+                        }
+                        .padding(horizontal = gap),
+                ) {
+                    for (c in 0 until cols) {
+                        val scrollsUp = (c % 2 == 0)
+                        // Disjoint album slice per column so all 4 columns display different albums.
+                        val colCovers = remember(covers, c) {
+                            covers.filterIndexed { index, _ -> index % cols == c }
+                        }
+                        val colRows = colCovers.size.coerceAtLeast(rowsPerCycle)
+                        val stagger = (c * 0.23f)
+                        val colDrift = (drift + stagger) % 1f
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(gap),
+                            modifier = Modifier
+                                .weight(1f)
+                                .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                                .graphicsLayer {
+                                    val stepPx = (tile + gap).toPx()
+                                    val cyclePx = stepPx * colRows
+                                    // Keep >= 1 cycle above y=0 and >= 2 cycles below y=0 so end-to-start loop never exposes an empty tile.
+                                    translationY = if (scrollsUp) -cyclePx - colDrift * cyclePx else -2f * cyclePx + colDrift * cyclePx
+                                },
+                        ) {
+                            // Repeat 4 identical cycles with unbounded height so tiles never clamp or disappear at screen edges.
+                            for (r in 0 until colRows * 4) {
+                                val cycleRow = r % colRows
+                                val coverUrl = if (colCovers.isNotEmpty()) {
+                                    colCovers[cycleRow % colCovers.size]
+                                } else null
+                                Box(
+                                    modifier = Modifier
+                                        .size(tile)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF141815))
+                                        .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp)),
+                                ) {
+                                    if (coverUrl != null) {
+                                        GlideImage(
+                                            model = coverUrl,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            requestBuilderTransform = {
+                                                it.override(240, 240).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .alpha(0.86f),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-            // Subtle inner dark vignette that preserves the crisp rounded bottom corners of the mosaic panel.
+            // Smooth vertical fade into solid WelcomeBg down the bottom of the mosaic box.
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             0f to WelcomeBg.copy(alpha = 0.14f),
-                            0.55f to WelcomeBg.copy(alpha = 0.34f),
-                            0.84f to WelcomeBg.copy(alpha = 0.62f),
-                            1f to WelcomeBg.copy(alpha = 0.80f),
+                            0.45f to WelcomeBg.copy(alpha = 0.28f),
+                            0.74f to WelcomeBg.copy(alpha = 0.68f),
+                            0.90f to WelcomeBg.copy(alpha = 0.94f),
+                            1f to WelcomeBg,
                         ),
                     ),
             )

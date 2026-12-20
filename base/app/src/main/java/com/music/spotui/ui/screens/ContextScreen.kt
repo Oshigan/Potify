@@ -10,7 +10,6 @@ import com.music.spotui.ui.theme.headerTint
 
 import com.music.spotui.ui.theme.AppMuted
 
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -785,6 +784,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     if (playlistMenu) com.music.spotui.ui.components.PlaylistOptionsSheet(
         page = p,
         onAddSongs = if (p.type == "playlist" && vm.editableContext.value && !p.isBlend) ({ addingSongs = true }) else null,
+        showShare = false,
         onDismiss = { playlistMenu = false },
         onChanged = { vm.reload() },
         onEdited = { name, description -> vm.showDetails(name, description) },
@@ -810,7 +810,12 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         },
     )
     savedInSong?.let { sel ->
-        com.music.spotui.ui.components.SavedInSheet(song = sel, context = context, onDismiss = { savedInSong = null })
+        com.music.spotui.ui.components.SavedInSheet(
+            song = sel,
+            context = context,
+            onDismiss = { savedInSong = null },
+            knownLiked = if (p.type == "liked" || p.type == "liked-artist") true else null,
+        )
     }
     menuSong?.let { sel ->
         val inPlaylist = p.type == "playlist"
@@ -830,23 +835,24 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     // Liked Songs: a track unliked anywhere leaves the list right away. Derived state:
     // recomputed when the page, the search, the sort or a like changes, while a recomposition
     // of the screen with nothing new in them re-sorts nothing (a 900-track list is real work).
-    val findable = p.type == "liked" || p.type == "playlist"
+    val isLikedCollection = p.type == "liked" || p.type == "liked-artist"
+    val findable = isLikedCollection || p.type == "playlist"
     val all by remember(p) {
         derivedStateOf {
-            if (p.type == "liked" || p.type == "liked-artist") p.tracks.filter { SongPlayer.library["spotify:track:${it.spotifyTrackId}"] != false } else p.tracks
+            if (isLikedCollection) p.tracks.filter { SongPlayer.library["spotify:track:${it.spotifyTrackId}"] != false } else p.tracks
         }
     }
     var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
     var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
     var filterBarOpen by remember(p.uri) { mutableStateOf(false) }
-    val genreState = com.music.spotui.ui.components.rememberLikedGenres(if (p.type == "liked") all else emptyList())
+    val genreState = com.music.spotui.ui.components.rememberLikedGenres(if (isLikedCollection) all else emptyList())
     val availableGenres = remember(all, genreState.byArtist) {
-        if (p.type == "liked") com.music.spotui.ui.components.availableLikedGenres(all, genreState) else emptyList()
+        if (isLikedCollection) com.music.spotui.ui.components.availableLikedGenres(all, genreState) else emptyList()
     }
-    val floatingFiltersVisible = p.type == "liked" && all.isNotEmpty() &&
+    val floatingFiltersVisible = isLikedCollection && all.isNotEmpty() &&
         (filterBarOpen || selectedGenre != null) && (availableGenres.isNotEmpty() || genreState.loading)
     val playTracks = remember(all, selectedGenre, genreState.byArtist) {
-        if (p.type == "liked") com.music.spotui.data.api.LikedGenres.filter(all, selectedGenre, genreState.byArtist) else all
+        if (isLikedCollection) com.music.spotui.data.api.LikedGenres.filter(all, selectedGenre, genreState.byArtist) else all
     }
     val playPage = if (selectedGenre != null) p.copy(tracks = playTracks, complete = true) else p
     fun playGenreSong(song: SongsModel) {
@@ -942,16 +948,35 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                     .background(Brush.verticalGradient(listOf(headerTint(tint, 0.25f), com.music.spotui.ui.theme.PageFade)))
                     .statusBarsPadding()
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .padding(12.dp)
-                        .wideClickable { navController.navigateUp() }
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f))
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .wideClickable { navController.navigateUp() }
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f))
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
+                    }
+                    if (!com.music.spotui.data.catalog.CatalogRuntime.isCatalogUri(p.uri) && p.type in setOf("playlist", "album", "liked", "liked-artist")) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .padding(12.dp)
+                                .wideClickable { if (p.type == "playlist") playlistMenu = true else albumMenu = true }
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.35f))
+                        ) {
+                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.content_description_context_menu), tint = AppText)
+                        }
+                    }
                 }
                 // The cover: two thirds of the width as on phones, but never more than 40 % of the
                 // window's height nor 360 dp (it grew to 686 dp on a landscape tablet, the whole
@@ -1010,7 +1035,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                     color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        } else if (p.ownerName.isNotBlank() && p.type != "liked") {
+                        } else if (p.ownerName.isNotBlank() && !isLikedCollection) {
                             Spacer(Modifier.height(10.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1044,7 +1069,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                     ExplicitBadge()
                                     Spacer(Modifier.width(6.dp))
                                 }
-                                val shownMeta = if (p.type == "liked" && selectedGenre != null) {
+                                val shownMeta = if (isLikedCollection && selectedGenre != null) {
                                     val filteredLabel = androidx.compose.ui.res.pluralStringResource(R.plurals.liked_songs_header_metadata_text, playTracks.size, playTracks.size)
                                     "$filteredLabel • ${stringResource(selectedGenre!!.label)}"
                                 } else p.metaLine
@@ -1070,16 +1095,21 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier.padding(end = 4.dp).size(com.music.spotui.ui.components.MinTouch)
                                         .pressable(0.9f) { addingSongs = true }
-                                        .wrapContentSize().size(36.dp).clip(CircleShape).background(AppText.copy(alpha = 0.12f)),
+                                        .wrapContentSize().size(22.dp).clip(CircleShape).background(AppText.copy(alpha = 0.12f)),
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_songs_title), tint = AppText, modifier = Modifier.size(24.dp))
+                                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_songs_title), tint = AppText, modifier = Modifier.size(16.dp))
                                 }
                             }
                             // Saving is for other people's playlists: the user's own are in the library already.
                             // An album of another provider is read only: Spotify can neither save nor download it.
                             val onSpotify = !com.music.spotui.data.catalog.CatalogRuntime.isCatalogUri(p.uri)
-                            if (onSpotify && p.type != "liked" && !(p.type == "playlist" && ownPlaylist)) {
-                                LikeButton(liked = SongPlayer.library[p.uri] ?: contextSaved, size = 28.dp, touch = com.music.spotui.ui.components.MinTouch) { vm.toggleContextSaved(p) }
+                            if (onSpotify && !isLikedCollection && !(p.type == "playlist" && ownPlaylist)) {
+                                LikeButton(
+                                    liked = SongPlayer.library[p.uri] ?: contextSaved,
+                                    size = 24.dp,
+                                    touch = com.music.spotui.ui.components.MinTouch,
+                                    unlikedTint = AppText.copy(alpha = 0.8f),
+                                ) { vm.toggleContextSaved(p) }
                             }
                             // Once per list, not at every redraw of the header (6000 songs, mapped each time).
                             val ids = remember(p.tracks) { p.tracks.map { it.spotifyTrackId }.filter { it.isNotBlank() }.distinct() }
@@ -1120,11 +1150,6 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                         .wrapContentSize()
                                         .size(24.dp),
                                 )
-                            }
-                            if (onSpotify && p.type in setOf("playlist", "album", "liked", "liked-artist")) {
-                                Icon(Icons.Default.MoreVert, stringResource(R.string.content_description_context_menu), tint = AppText.copy(alpha = 0.8f),
-                                    modifier = Modifier.size(com.music.spotui.ui.components.MinTouch).pressable(0.9f) { if (p.type == "playlist") playlistMenu = true else albumMenu = true }
-                                        .wrapContentSize().size(26.dp))
                             }
                             // Sorting stays in reach in the header (the search field above the songs is folded).
                             if (findable && all.isNotEmpty()) {
@@ -1171,7 +1196,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                             playGenreSong(playTracks.random())
                                         }
                                         smart -> { SmartShuffle.on.value = null; playerVm.updateShuffleState(false) }
-                                        shuffle && selectedGenre == null && (p.type == "playlist" || p.type == "liked") -> {
+                                        shuffle && selectedGenre == null && (p.type == "playlist" || isLikedCollection) -> {
                                             SmartShuffle.on.value = p.uri
                                             android.widget.Toast.makeText(context, context.getString(R.string.smart_shuffle_on), android.widget.Toast.LENGTH_SHORT).show()
                                             if (isThisContext) vm.playSmart(p, p.tracks.firstOrNull { it.id == currentSongId })
@@ -1180,11 +1205,11 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                     }
                                 }
                                 .wrapContentSize()
-                                .size(26.dp)
+                                .size(32.dp)
                                 .drawWithContent {
                                     drawContent()
                                     if (shuffleDot > 0f) drawCircle(SpotifyGreen.copy(alpha = shuffleDot), radius = 2.dp.toPx(),
-                                        center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height + 7.dp.toPx()))
+                                        center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height + 3.dp.toPx()))
                                 },
                         )
                         // At the glyph's corner, 11 dp in from the 48 dp touch square's.
@@ -1223,7 +1248,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                 }
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val side = minOf(maxWidth * 0.66f, (window.heightDp * 0.4f).dp, 360.dp)
-                    val showHeaderCover = p.type != "liked"
+                    val showHeaderCover = !isLikedCollection
                     // The action row needs about 380 dp: beside the cover only where that is left,
                     // under both otherwise (a foldable, a portrait tablet).
                     val actionsBeside = showHeaderCover && maxWidth - side - 24.dp >= 380.dp
@@ -1293,7 +1318,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
                 com.music.spotui.ui.components.FindInListField(
                     find, { find = it },
-                    stringResource(if (p.type == "liked") R.string.find_in_context_edit_text_liked_songs_hint else R.string.find_in_context_edit_text_playlist_hint),
+                    stringResource(if (isLikedCollection) R.string.find_in_context_edit_text_liked_songs_hint else R.string.find_in_context_edit_text_playlist_hint),
                     Modifier.weight(1f),
                     onFocused = { findFocused = it },
                 )
@@ -1379,6 +1404,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         }
     }
     val barShown by remember(listState) { androidx.compose.runtime.derivedStateOf { barAlpha.value > 0f } }
+    val hasTopMenu = !com.music.spotui.data.catalog.CatalogRuntime.isCatalogUri(p.uri) && p.type in setOf("playlist", "album", "liked", "liked-artist")
     if (barShown) Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1396,7 +1422,16 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         }
         // Centred, as on the artist page.
         Text(p.name, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f).padding(end = 56.dp).titleMarquee(iterations = 3))
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.weight(1f).then(if (hasTopMenu) Modifier else Modifier.padding(end = 56.dp)).titleMarquee(iterations = 3))
+        if (hasTopMenu) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 8.dp).wideClickable(horizontal = 8.dp, vertical = 8.dp) { if (p.type == "playlist") playlistMenu = true else albumMenu = true }.size(40.dp),
+            ) {
+                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.content_description_context_menu), tint = AppText)
+            }
+        }
     }
     // Opened from a collaborative-playlist invitation (…?pt=): the playlist is joined from here.
     val invite by com.music.spotui.data.api.InviteLinks.pending.collectAsState()
@@ -1888,10 +1923,12 @@ data class TrackOrder(val sort: TrackSort = TrackSort.CUSTOM, val reversed: Bool
 private fun TrackSortButton(sort: TrackOrder, onSort: (TrackOrder) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Icon(androidx.compose.material.icons.Icons.Default.SwapVert,
+        Icon(
+            painter = painterResource(R.drawable.ic_playlist_sort),
             contentDescription = stringResource(R.string.filter_and_sort_sort_section_title),
             tint = if (sort.isCustom) AppText.copy(alpha = 0.8f) else SpotifyGreen,
-            modifier = Modifier.size(com.music.spotui.ui.components.MinTouch).pressable(0.9f) { open = true }.wrapContentSize().size(26.dp))
+            modifier = Modifier.size(com.music.spotui.ui.components.MinTouch).pressable(0.9f) { open = true }.wrapContentSize().size(24.dp),
+        )
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = tone(0xFF282828)) {
             Text(stringResource(R.string.filter_and_sort_sort_section_title), color = AppMuted, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))

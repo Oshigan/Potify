@@ -87,8 +87,32 @@ fun SavedInSheet(
     context: Context,
     onDismiss: () -> Unit,
     onLikedChanged: (Boolean) -> Unit = {},
+    knownLiked: Boolean? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val trackId = remember(song.spotifyTrackId, song.url) {
+        song.spotifyTrackId.ifBlank { song.url.takeIf { it.startsWith("spotify:track:") }.orEmpty() }
+            .substringAfterLast(':')
+            .trim()
+    }
+    val trackUri = remember(trackId) { if (trackId.isNotBlank()) "spotify:track:$trackId" else "" }
+    val likedLabel = stringResource(R.string.collection_liked_songs_title)
+    var liked by remember(trackUri, knownLiked) {
+        mutableStateOf(
+            if (trackUri.isNotBlank()) com.music.spotui.di.SongPlayer.library[trackUri] ?: (knownLiked == true)
+            else false,
+        )
+    }
+    LaunchedEffect(trackUri) {
+        if (trackUri.isNotBlank() && com.music.spotui.di.SongPlayer.library[trackUri] == null) {
+            val saved = withContext(Dispatchers.IO) {
+                com.music.spotui.di.SongPlayer.libraryContains(listOf(trackUri))
+            }
+            liked = trackUri in saved || (knownLiked == true && com.music.spotui.di.SongPlayer.library[trackUri] != false)
+        } else if (trackUri.isNotBlank()) {
+            liked = com.music.spotui.di.SongPlayer.library[trackUri] == true
+        }
+    }
     // playlistId → does it contain this track (filled lazily per row).
     val membership = remember { mutableStateMapOf<String, Boolean>() }
     var creating by remember { mutableStateOf(false) }
@@ -97,6 +121,7 @@ fun SavedInSheet(
     // Folders opened so far (uri to name); the last one is shown.
     val folders = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, String>>() }
     val folder = folders.lastOrNull()
+    val showLikedRow = folder == null && trackUri.isNotBlank() && (query.isBlank() || matchesFind(query, likedLabel))
     val listState = rememberLazyListState()
     val (pager, shown) = rememberPagedPlaylists(folderUri = folder?.first, flat = false, listState = listState, query = query)
     val playlists = pager.items
@@ -109,7 +134,7 @@ fun SavedInSheet(
         val name = newName.trim().ifBlank { context.getString(R.string.my_playlist) }
         creating = false
         newName = ""
-        SpotifySync.createPlaylistWithTrack(context, name, song.spotifyTrackId, folderUri = folder?.first)
+        SpotifySync.createPlaylistWithTrack(context, name, trackId, folderUri = folder?.first)
         onDismiss()
     }
 
@@ -208,16 +233,47 @@ fun SavedInSheet(
                 label = "savedInLoading",
             ) { loading ->
                 when {
-                    loading -> PlaylistPickerSkeleton(rows = 5)
-                    playlists.isNullOrEmpty() -> Text(
+                    loading && !showLikedRow -> PlaylistPickerSkeleton(rows = 5)
+                    playlists.isNullOrEmpty() && !showLikedRow -> Text(
                         stringResource(R.string.add_to_playlist_empty),
                         color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
                     )
-                    shown.isEmpty() && !pager.hasMore -> Text(
+                    shown.isEmpty() && !pager.hasMore && !showLikedRow -> Text(
                         stringResource(R.string.add_to_playlist_no_match, query.trim()),
                         color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
                     )
                     else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
+                    if (showLikedRow) {
+                        item(key = "liked-songs-row") {
+                            SavedInRow(
+                                name = likedLabel,
+                                subtitle = "",
+                                saved = liked,
+                                cover = {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFF8E8EE5), Color(0xFFC4EFD9)))),
+                                    ) {
+                                        Icon(Icons.Default.Favorite, contentDescription = null, tint = AppText, modifier = Modifier.size(20.dp))
+                                    }
+                                },
+                            ) {
+                                val next = !liked
+                                liked = next
+                                com.music.spotui.di.SongPlayer.setSaved(trackUri, next)
+                                onLikedChanged(next)
+                                val text = if (next) context.getString(R.string.local_added_to, likedLabel)
+                                else context.getString(R.string.removed_from, likedLabel)
+                                android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    if (loading) {
+                        item(key = "playlists-skeleton") { PlaylistPickerSkeleton(rows = 4) }
+                    }
                     items(shown.size, key = { shown[it].folderUri ?: shown[it].id }) { i ->
                         val pl = shown[i]
                         if (pl.isFolder) {
@@ -228,10 +284,10 @@ fun SavedInSheet(
                             return@items
                         }
                         // Resolve membership lazily (cached per session in SpotifySync).
-                        LaunchedEffect(pl.id, song.spotifyTrackId) {
-                            if (membership[pl.id] == null && song.spotifyTrackId.isNotBlank()) {
+                        LaunchedEffect(pl.id, trackId) {
+                            if (membership[pl.id] == null && trackId.isNotBlank()) {
                                 membership[pl.id] = withContext(Dispatchers.IO) {
-                                    SpotifySync.playlistTrackIds(context, pl.id).contains(song.spotifyTrackId)
+                                    SpotifySync.playlistTrackIds(context, pl.id).contains(trackId)
                                 }
                             }
                         }
@@ -253,7 +309,7 @@ fun SavedInSheet(
                                 )
                             },
                         ) {
-                            if (song.spotifyTrackId.isBlank()) return@SavedInRow
+                            if (trackId.isBlank()) return@SavedInRow
                             membership[pl.id] = !saved
                             // Refused by Spotify: back to the real state, and say so.
                             // Done or refused: say it, so nobody has to open the playlist to check.
@@ -268,8 +324,8 @@ fun SavedInSheet(
                                     android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }
-                            if (saved) SpotifySync.removeTrackFromPlaylist(context, pl.id, song.spotifyTrackId, done)
-                            else SpotifySync.addTrackToPlaylist(context, pl.id, song.spotifyTrackId, done)
+                            if (saved) SpotifySync.removeTrackFromPlaylist(context, pl.id, trackId, done)
+                            else SpotifySync.addTrackToPlaylist(context, pl.id, trackId, done)
                         }
                     }
                     item(key = "paging-footer") { PagingFooter(pager.loadingMore) }

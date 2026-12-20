@@ -117,7 +117,8 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
 internal fun rememberLiveRadioState(): LiveRadioState {
     val state = rememberSaveable(saver = LiveRadioState.Saver) { LiveRadioState() }
     LaunchedEffect(Unit) { state.loadGenres() }
-    LaunchedEffect(state.query, state.genre, state.drawn) { state.load() }
+    val allowHttp = com.music.spotui.radio.RadioFeaturePref.allowHttp
+    LaunchedEffect(state.query, state.genre, state.drawn, allowHttp) { state.load() }
     return state
 }
 

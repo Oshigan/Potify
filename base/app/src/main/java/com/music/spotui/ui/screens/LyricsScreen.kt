@@ -130,6 +130,8 @@ import com.music.spotui.data.preferences.getLyricTranslateLang
 import com.music.spotui.data.preferences.isLyricsExtraSources
 import com.music.spotui.data.preferences.setLyricsExtraSources
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.ui.components.ShareTarget
+import com.music.spotui.ui.components.SpotifyCode
 import com.music.spotui.ui.components.rememberFrameClock
 import com.music.spotui.ui.components.shareLyricLines
 import com.music.spotui.ui.viewmodel.LyricsViewModel
@@ -656,7 +658,14 @@ fun LyricsScreen(
                         vm.load(t, force = true)
                     },
                     canShare = state is LyricsViewModel.State.Loaded,
-                    onShare = { vm.startSelecting() },
+                    onShare = {
+                        val loaded = lyrics
+                        if (loaded != null) {
+                            SpotifyCode.show(shareTargetForLyrics(title, artist, loaded))
+                        } else {
+                            vm.startSelecting()
+                        }
+                    },
                     canRomanize = lyrics?.hasRomanization == true,
                     romanizing = LyricsRomanizationPref.on,
                     onRomanize = { LyricsRomanizationPref.set(context, !LyricsRomanizationPref.on) },
@@ -811,7 +820,17 @@ fun LyricsScreen(
                     palette = palette,
                     canShare = picked != null,
                     onCancel = { vm.stopSelecting() },
-                    onShare = { picked?.let { shareLyricLines(context, l, it, title, artist); vm.stopSelecting() } },
+                    onShare = {
+                        picked?.let { range ->
+                            val target = shareTargetForLyrics(title, artist, l, pickedRange = range)
+                            if (target.uri.isNotBlank() || target.initialLyricLines.isNotEmpty()) {
+                                SpotifyCode.show(target)
+                            } else {
+                                shareLyricLines(context, l, range, title, artist)
+                            }
+                            vm.stopSelecting()
+                        }
+                    },
                 ) else LyricsControls(
                     palette = palette,
                     position = position,
@@ -827,6 +846,42 @@ fun LyricsScreen(
             }
         }
     }
+}
+
+private fun filteredLyricRange(lines: List<LyricLine>, picked: IntRange): IntRange? {
+    val kept = lines.indices.filter { i ->
+        val t = lines[i].text.trim()
+        t.isNotEmpty() && t != "♪"
+    }
+    if (kept.isEmpty()) return null
+    val mappedStart = kept.indexOfFirst { it >= picked.first }.takeIf { it >= 0 } ?: return null
+    val mappedEnd = kept.indexOfLast { it <= picked.last }.takeIf { it >= mappedStart } ?: mappedStart
+    return mappedStart..mappedEnd
+}
+
+private fun shareTargetForLyrics(
+    title: String,
+    artist: String,
+    lyrics: Lyrics,
+    pickedRange: IntRange? = null,
+): ShareTarget {
+    val now = SongPlayer.nowPlaying.value
+    val uri = now.uri.ifBlank {
+        SongPlayer.currentTrackId.takeIf { it.isNotBlank() }?.let { "spotify:track:$it" }.orEmpty()
+    }
+    val initialRange = pickedRange?.let { filteredLyricRange(lyrics.lines, it) }
+    val coverUri = SongPlayer.currentLyricsTrack()?.coverUrl.orEmpty()
+        .ifBlank { com.music.spotui.di.Graph.currentSongState.coverUri.value }
+    return ShareTarget(
+        uri = uri,
+        title = title,
+        subtitle = artist,
+        coverUri = coverUri,
+        openToLyrics = true,
+        initialLyricRange = initialRange,
+        initialLyricLines = lyrics.lines,
+        initialLyricsTopColor = lyrics.colors?.background,
+    )
 }
 
 @Composable

@@ -78,6 +78,7 @@ object SessionActions {
         com.music.spotui.data.api.Api.HomeCache.clear()
         com.music.spotui.data.api.Api.LikedCache.tracks = null
         com.music.spotui.data.api.TopStats.clear()
+        com.music.spotui.ui.screens.SpotifyRemoteCache.clearSession(app, forget = forget)
         com.music.spotui.data.api.ProfileCache.clearSession()
         // Likes kept for later stay this account's, sent when it signs in again; the next account gets none.
         com.music.spotui.data.LibraryOutbox.signedOut()
@@ -91,8 +92,12 @@ object SessionActions {
             "LikedSongsFromSpotify", "LikedAlbums", "FollowedArtists").forEach { name ->
             app.getSharedPreferences(name, android.content.Context.MODE_PRIVATE).edit().clear().apply()
         }
-        if (forget) com.music.spotui.data.local.ListenHistory.clear()
-        else com.music.spotui.data.local.ListenHistory.park(key)
+        if (forget) {
+            com.music.spotui.data.local.ListenHistory.clear()
+            app.getSharedPreferences("ListenHistoryPrefs", android.content.Context.MODE_PRIVATE).edit().clear().apply()
+        } else {
+            com.music.spotui.data.local.ListenHistory.park(key)
+        }
         AutoBrowser.clearSession()
         // The API's token, username and Jam, and the plan: the next account's are read.
         MyspotiRuntime.accountChanged()

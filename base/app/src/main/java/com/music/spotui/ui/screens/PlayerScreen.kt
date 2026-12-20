@@ -140,6 +140,7 @@ fun PlayerScreen(navController: NavController) {
     val songCoverUri = playerViewModel.currentSongCoverUri.value
     val songPlayingState = playerViewModel.currentSongPlayingState.value
     val audioBuffering = SongPlayer.isBuffering
+    val fastSkipping = SongPlayer.fastSkipping.value
     // T4: the page shows no track during an ad break; an explicit ad state is shown instead.
     val adPlaying = SongPlayer.adPlaying
     val songId = playerViewModel.currentSongId.value
@@ -199,7 +200,8 @@ fun PlayerScreen(navController: NavController) {
     var coverColor by remember { mutableStateOf(Palette.cachedSecond(songCoverUri) ?: AppBackground) }
     var tintColor by remember { mutableStateOf(Palette.cachedFirst(songCoverUri)) }
     var paletteSettledOnce by remember { mutableStateOf(false) }
-    LaunchedEffect(songCoverUri) {
+    LaunchedEffect(songCoverUri, fastSkipping) {
+        if (fastSkipping) return@LaunchedEffect
         if (songCoverUri.isBlank()) {
             coverColor = AppBackground
             tintColor = null
@@ -318,7 +320,8 @@ fun PlayerScreen(navController: NavController) {
     val canvasAllowed = energy.policy.allowCanvas && !com.music.spotui.data.DataSaver.active &&
             !(com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context))
     var canvasSettledOnce by remember { mutableStateOf(false) }
-    LaunchedEffect(displayedTrackId, canvasAllowed, audioBuffering, apiReady) {
+    LaunchedEffect(displayedTrackId, canvasAllowed, audioBuffering, apiReady, fastSkipping) {
+        if (fastSkipping) return@LaunchedEffect
         if (!canvasAllowed || displayedTrackId.isBlank()) {
             playerViewModel.loadCanvas("", allowFetch = false)
             return@LaunchedEffect
@@ -330,7 +333,7 @@ fun PlayerScreen(navController: NavController) {
         canvasSettledOnce = true
         playerViewModel.loadCanvas(
             displayedTrackId,
-            allowFetch = !audioBuffering,
+            allowFetch = !audioBuffering && !fastSkipping,
         )
     }
     val canvas = playerViewModel.canvasState.value
@@ -338,7 +341,7 @@ fun PlayerScreen(navController: NavController) {
     // only follows one frame later): the screen then opens on the Canvas, not on the cover.
     val knownCanvas = remember(displayedTrackId) { com.music.spotui.di.Graph.api.knownCanvas(displayedTrackId)?.getOrNull() }
     val canvasUrl = (if (canvas.trackId == displayedTrackId) canvas.url else knownCanvas).takeIf {
-        canvasAllowed && displayedTrackId.isNotBlank()
+        canvasAllowed && displayedTrackId.isNotBlank() && !fastSkipping
     }
     // The cover stays until the Canvas has drawn its first frame: hiding it earlier showed
     // the bare background for a moment (a flash) between the cover and the clip.
@@ -382,9 +385,9 @@ fun PlayerScreen(navController: NavController) {
         onDispose { mv.detachPlayerScreen() }
     }
     var mvSettledOnce by remember { mutableStateOf(false) }
-    LaunchedEffect(actualTrackId, songTitle, audioBuffering) {
-        // Settings, "Music videos" off: no lookup, no button, no clip.
-        if (!audioBuffering && com.music.spotui.data.preferences.MusicVideoPref.on && actualTrackId.isNotBlank()) {
+    LaunchedEffect(actualTrackId, songTitle, audioBuffering, fastSkipping) {
+        // Settings, "Music videos" off: no lookup, no button, no clip. Defer during rapid skips.
+        if (!fastSkipping && !audioBuffering && com.music.spotui.data.preferences.MusicVideoPref.on && actualTrackId.isNotBlank()) {
             if (!mv.hasCached(actualTrackId) && mvSettledOnce) kotlinx.coroutines.delay(300L)
             mvSettledOnce = true
             mv.prepare(actualTrackId, songTitle, songSinger, SongPlayer.getDuration())
@@ -626,8 +629,8 @@ fun PlayerScreen(navController: NavController) {
                         )
                     }
                     var appleSettledOnce by remember { mutableStateOf(false) }
-                    LaunchedEffect(coverMode, songId, songTitle, songSinger, songAlbum, energy.policy.lowPower, canvasOn, adPlaying, wifiBlocked) {
-                        if (page != 1 || coverMode != com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED ||
+                    LaunchedEffect(coverMode, songId, songTitle, songSinger, songAlbum, energy.policy.lowPower, canvasOn, adPlaying, wifiBlocked, fastSkipping) {
+                        if (page != 1 || fastSkipping || coverMode != com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED ||
                             adPlaying || canvasOn || energy.policy.lowPower || wifiBlocked ||
                             songTitle.isBlank() || songSinger.isBlank()
                         ) {
@@ -666,11 +669,11 @@ fun PlayerScreen(navController: NavController) {
                         val grow = (1f + (1f - shown) * 0.06f) * beat
                         scaleX = grow; scaleY = grow
                     }
-                    val largeCover = app.myspoti.host.android.Covers.large(cover)
+                    val largeCover = if (fastSkipping && page == 1) "" else app.myspoti.host.android.Covers.large(cover)
                     if (page != 1) {
                         GlideImage(
                             modifier = coverBoxMod.graphicsLayer(layerGraphics),
-                            model = largeCover,
+                            model = if (fastSkipping) "" else app.myspoti.host.android.Covers.large(cover),
                             contentScale = ContentScale.Crop,
                             contentDescription = "",
                         )
@@ -756,7 +759,10 @@ fun PlayerScreen(navController: NavController) {
             val pillIn by androidx.compose.animation.core.animateFloatAsState(
                 if (!immersive && (videoReady || videoOn)) 1f else 0f, tween(250), label = "pillIn",
             )
-            val showLyricsStrip = !immersive && !canvasOn && com.music.spotui.data.preferences.PlayerLyricsCardPref.shown && !adPlaying
+            val showLyricsStrip = !immersive && !canvasOn &&
+                com.music.spotui.data.preferences.PlayerLyricsCardPref.shown &&
+                com.music.spotui.data.preferences.PlayerMiniLyricsPref.shown &&
+                !adPlaying
             if (!immersive && pillAboveTitle && pillIn > 0f) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(bottom = if (shortWindow) 4.dp else 10.dp),
@@ -1270,6 +1276,7 @@ fun LikeButton(
     size: androidx.compose.ui.unit.Dp = 28.dp,
     touch: androidx.compose.ui.unit.Dp = size,
     trackKey: Any? = null,
+    unlikedTint: Color = Color.White,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -1308,7 +1315,7 @@ fun LikeButton(
             Icon(
                 painterResource(id = R.drawable.ic_add),
                 contentDescription = if (!liked) stringResource(R.string.aligned_curation_context_menu_item_add_to_liked_songs) else null,
-                tint = Color.White,
+                tint = unlikedTint,
                 modifier = Modifier
                     .size(size)
                     .graphicsLayer { scaleX = plusScale; scaleY = plusScale; alpha = plusAlpha },
@@ -1319,7 +1326,7 @@ fun LikeButton(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(size)
+                    .size(size * 0.84f)
                     .graphicsLayer { scaleX = discScale; scaleY = discScale; alpha = progress.coerceIn(0f, 1f) }
                     .background(accent, CircleShape),
             ) {
@@ -1331,7 +1338,7 @@ fun LikeButton(
                         contentDescription = if (liked) stringResource(R.string.remove_from_liked) else null,
                         tint = Color.Black,
                         modifier = Modifier
-                            .size(size * 0.7f)
+                            .size(size * 0.58f)
                             .graphicsLayer { scaleX = checkScale; scaleY = checkScale; alpha = checkAlpha },
                     )
                 }

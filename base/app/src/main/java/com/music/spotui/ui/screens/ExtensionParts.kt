@@ -413,7 +413,7 @@ internal fun ActionTile(a: Ask, size: Dp = 36.dp) {
 
 /** One action: green-tinted icon, bold label, amber Critical pill if critical, clean subtitle & hosts. */
 @Composable
-internal fun ActionRow(a: Ask, new: Boolean = false) {
+internal fun ActionRow(a: Ask, new: Boolean = false, whyOverride: String? = null) {
     Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
         ActionTile(a, size = 36.dp)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -423,7 +423,8 @@ internal fun ActionRow(a: Ask, new: Boolean = false) {
                 if (a.critical) { androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp)); ExtPill(stringResource(R.string.action_critical), Color.Black, Warning) }
                 if (new) { androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)); ExtPill(stringResource(R.string.extensions_prompt_new), AppAccent, AppAccent.copy(alpha = 0.15f)) }
             }
-            Text(a.why.ifBlank { stringResource(R.string.action_no_why) }, color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
+            val shownWhy = whyOverride?.takeIf { it.isNotBlank() } ?: a.why
+            Text(shownWhy.ifBlank { stringResource(R.string.action_no_why) }, color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
             if (a.hosts.isNotEmpty() && a.hosts != listOf("*")) Text(a.hosts.joinToString(), color = AppMuted.copy(alpha = 0.78f), fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 2.dp))
         }
     }

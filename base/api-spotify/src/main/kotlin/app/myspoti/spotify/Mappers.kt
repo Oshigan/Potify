@@ -240,7 +240,8 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
         ?: d.int("totalLength")
         ?: d.int("count")
     val subtitle = when (type) {
-        "Playlist" -> d.str("ownerV2.data.name") ?: desc
+        "Playlist" -> d.str("ownerV2.data.name")?.takeIf { it.isNotBlank() }
+            ?: if (d.str("ownerV2.data.username").equals("spotify", ignoreCase = true)) "Spotify" else null
         "Album" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
         "Track" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
         "Podcast" -> d.str("publisher.name")

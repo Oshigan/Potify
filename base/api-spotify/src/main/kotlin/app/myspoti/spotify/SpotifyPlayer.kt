@@ -66,9 +66,11 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     /** The page's state, as [state] would be without the engine. */
     val pageState: StateFlow<PlayerState?> = _state
 
-    /** [state] made again from the page's last state and the engine's playback now. */
+    /** [state] and [queue] made again from the page's last snapshot and the engine's playback now. */
     private fun publish() {
-        _shown.value = EngineStates.overlay(_state.value, audio?.takeIf { engineHolds() && !it.mirrors }?.now?.value)
+        val activeEngine = audio?.takeIf { engineHolds() && !it.mirrors }
+        _shown.value = EngineStates.overlay(_state.value, activeEngine?.now?.value)
+        _shownQueue.value = EngineStates.overlayQueue(_pageQueue.value, activeEngine?.queue?.value, activeEngine?.now?.value)
     }
 
     /** The page reported (or the player made) [s]: the page's state, and what is shown. */
@@ -76,8 +78,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         _state.value = s
         publish()
     }
-    private val _queue = MutableStateFlow<Queue?>(null)
-    override val queue: StateFlow<Queue?> = _queue
+    private val _pageQueue = MutableStateFlow<Queue?>(null)
+    private val _shownQueue = MutableStateFlow<Queue?>(null)
+    override val queue: StateFlow<Queue?> = _shownQueue
 
     private var lastTrackState: PlayerState? = null
     private val _adPlaying = MutableStateFlow(false)
@@ -374,9 +377,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         // A station without an order of ours: what came next on this page, taken before it goes
         // (the new page's is a new station, see RepeatRules.stationOrder).
         val nextUp = s?.takeIf { RepeatRules.isStation(it.contextUri) && !it.shuffle && lastOrder?.first != it.contextUri }
-            ?.let { _queue.value?.nextUp }
+            ?.let { _shownQueue.value?.nextUp }
         // The songs the user queued: the new page has no queue, they are added to it again (#144).
-        val queued = _queue.value?.queued.orEmpty().filter { it.kind == ItemKind.TRACK || it.kind == ItemKind.EPISODE }
+        val queued = _shownQueue.value?.queued.orEmpty().filter { it.kind == ItemKind.TRACK || it.kind == ItemKind.EPISODE }
         ownReload = true
         try {
             runCatching {
@@ -580,7 +583,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         // The queue the page reports after the song it plays on.
         delay(REQUEUE_WAIT_MS)
         val playing = _state.value?.item?.uri
-        val has = _queue.value?.queued.orEmpty().map { it.uri }
+        val has = _pageQueue.value?.queued.orEmpty().map { it.uri }
         val missing = PageRecoveryRules.requeued(queued.map { it.uri }, playing, has)
         if (missing.isEmpty()) return
         bridge.logger?.invoke("page back after a reload: ${missing.size} queued songs added to the queue again")
@@ -1136,9 +1139,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
 
     private fun liveIntent(): Intent? = intent?.takeIf { clock() - it.at < INTENT_MAX_MS }
 
-    /** The songs after the last real one, as the page listed them (queued first). */
+    /** The songs after the last real one, as shown (queued first). */
     private fun upcoming(): List<NowPlaying> =
-        _queue.value?.let { it.queued + it.nextUp }.orEmpty().filter { it.kind == ItemKind.TRACK || it.kind == ItemKind.EPISODE }
+        _shownQueue.value?.let { it.queued + it.nextUp }.orEmpty().filter { it.kind == ItemKind.TRACK || it.kind == ItemKind.EPISODE }
 
     /**
      * A skip the page cannot take: the intent moves [by] songs from where it is (or from the
@@ -1230,7 +1233,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             return
         }
         val ctx = s.contextUri
-        val onward = onwardItem(s, nextUp ?: _queue.value?.nextUp.orEmpty())
+        val onward = onwardItem(s, nextUp ?: _shownQueue.value?.nextUp.orEmpty())
         val target = onward?.uri
         // A song autoplay brought is not in the list the page names: a new play of the list would start it over (#135).
         val fromAutoplay = onward?.provider == "autoplay"
@@ -1754,8 +1757,13 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         set(value) {
             field = value
             audioWatch?.cancel()
-            // Each change of the engine's playback is shown at once, page or no page.
-            audioWatch = value?.now?.let { now -> scope.launch { now.collect { publish() } } }
+            // Each change of the engine's playback or state-machine queue is shown at once, page or no page.
+            audioWatch = value?.let { a ->
+                scope.launch {
+                    a.now?.let { now -> launch { now.collect { publish() } } }
+                    a.queue?.let { q -> launch { q.collect { publish() } } }
+                }
+            }
             publish()
         }
     private var audioWatch: Job? = null
@@ -2274,15 +2282,28 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     }
 
     private fun applyQueueUpdate(q: Queue) {
-        _queue.value = q.copy(nextUp = q.nextUp.filter { it.kind != ItemKind.AD })
+        val cleaned = q.copy(nextUp = q.nextUp.filter { it.kind != ItemKind.AD })
+        if (engineHolds()) {
+            val engineUri = audio?.now?.value?.uri
+            val qCur = cleaned.current?.uri
+            if (engineUri != null && qCur != null && qCur != engineUri && _pageQueue.value?.current?.uri == engineUri) {
+                return
+            }
+        }
+        _pageQueue.value = cleaned
+        publish()
     }
 
     private suspend fun awaitQueueBridge() {
         if (!bridge.ready.value) kotlinx.coroutines.withTimeoutOrNull(QUEUE_READY_WAIT_MS) { bridge.ready.first { it } }
     }
 
-    private suspend fun refreshQueueNow() {
-        runCatching { readQueue()?.let(::applyQueueUpdate) }
+    private suspend fun refreshQueueNow(skipIfMatches: Queue? = null) {
+        runCatching {
+            val next = readQueue() ?: return
+            if (skipIfMatches != null && next == skipIfMatches) return
+            applyQueueUpdate(next)
+        }
     }
 
     override suspend fun addToQueue(uris: List<Uri>) {
@@ -2307,7 +2328,10 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         refreshQueueNow()
     }
 
-    private fun ref(item: NowPlaying) = buildJsonObject { put("uri", item.uri); item.uid?.let { put("uid", it) } }
+    private fun ref(item: NowPlaying) = buildJsonObject {
+        put("uri", item.uri)
+        item.uid?.takeIf { it.isNotBlank() }?.let { put("uid", it) }
+    }
 
     /** The last state with a song: a reloading page reports none for a moment. */
     private fun lastWithSong(): PlayerState? = lastTrackState?.takeIf { it.item != null } ?: lastSong
@@ -2357,11 +2381,12 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
 
     override suspend fun moveInQueue(item: NowPlaying, target: NowPlaying, after: Boolean) {
         awaitQueueBridge()
+        val before = _pageQueue.value
         bridge.call("queue.reorder", buildJsonObject {
             putJsonArray("items") { add(ref(item)) }
             put(if (after) "after" else "before", ref(target))
         })
-        refreshQueueNow()
+        refreshQueueNow(skipIfMatches = before)
     }
 
     override suspend fun setSpeed(speed: Double) {
@@ -2434,7 +2459,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     /** Pulls the state once, e.g. right after the bridge is ready. */
     suspend fun refresh() {
         onState(playerState(bridge.call("player.state") as? JsonObject))
-        _queue.value = readQueue()
+        readQueue()?.let(::applyQueueUpdate) ?: run { _pageQueue.value = null; publish() }
     }
 
     /**
@@ -2443,8 +2468,14 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      */
     suspend fun refreshState() {
         val before = _state.value?.item?.uri
+        val beforeShown = _shown.value?.item?.uri
         onState(playerState(bridge.call("player.state", quiet = true) as? JsonObject))
-        if (_state.value?.item?.uri != before) _queue.value = queue(bridge.call("player.queue", quiet = true))
+        val curShown = _shown.value?.item?.uri
+        if (_state.value?.item?.uri != before || curShown != beforeShown ||
+            (curShown != null && _pageQueue.value?.current?.uri != curShown)
+        ) {
+            readQueue()?.let(::applyQueueUpdate)
+        }
     }
 
     companion object {
