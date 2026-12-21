@@ -6,6 +6,9 @@ import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.AppMuted
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -37,12 +41,18 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +87,8 @@ private val ChevronRing = Color(0xFF8A8A8A)
 
 /** Rows per request: what the Web Player asks for its own list page. */
 private const val PAGE = 50
+private const val PAGE_TIMEOUT_MS = 8_000L
+private const val MAX_EMPTY_FILTERED_PAGES = 2
 
 /** The Liked Songs collection's uri, the row Spotify badges with a heart. */
 private const val LIKED_URI = "spotify:collection:tracks"
@@ -96,17 +108,58 @@ fun RecentlyPlayedScreen(navController: NavController) {
     // Spotify's list holds thousands of rows: the next pages load as the end comes into view.
     var nextOffset by remember { mutableStateOf<Int?>(null) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
+    var retryTick by remember { mutableStateOf(0) }
+    var emptyFilteredStreak by remember { mutableStateOf(0) }
     var podcasts by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     val listState = rememberLazyListState()
+    val pageScope = rememberCoroutineScope()
+    val podcastsShown = com.music.spotui.data.api.Features.PODCASTS
+    val effectivePodcasts = podcasts && podcastsShown
 
     LaunchedEffect(Unit) {
-        runCatching { MyspotiRuntime.api.recents.recentEntries(0, PAGE) }
-            .onSuccess { page ->
-                entries = page.items
-                nextOffset = page.nextOffset
+        try {
+            val page = withTimeout(PAGE_TIMEOUT_MS) { MyspotiRuntime.api.recents.recentEntries(0, PAGE) }
+            entries = page.items
+            nextOffset = if (page.items.isEmpty()) null else page.nextOffset
+        } catch (e: TimeoutCancellationException) {
+            failure = "Timed out"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = e.message ?: e.toString()
+        }
+    }
+
+    LaunchedEffect(effectivePodcasts) {
+        emptyFilteredStreak = 0
+    }
+
+    fun loadNextPage() {
+        val offset = nextOffset ?: return
+        if (loadingMore || loadMoreError != null) return
+        loadingMore = true
+        loadMoreError = null
+        val prevVisible = groupRecents(entries.orEmpty()).sumOf { s -> s.groups.count { it.music != effectivePodcasts } }
+        pageScope.launch {
+            try {
+                val page = withTimeout(PAGE_TIMEOUT_MS) { MyspotiRuntime.api.recents.recentEntries(offset, PAGE) }
+                val updated = entries.orEmpty() + page.items
+                entries = updated
+                nextOffset = if (page.items.isEmpty() || page.nextOffset == offset) null else page.nextOffset
+                val nextVisible = groupRecents(updated).sumOf { s -> s.groups.count { it.music != effectivePodcasts } }
+                emptyFilteredStreak = if (nextVisible > prevVisible) 0 else emptyFilteredStreak + 1
+            } catch (e: TimeoutCancellationException) {
+                loadMoreError = "Timed out"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                loadMoreError = e.message ?: e.toString()
+            } finally {
+                loadingMore = false
             }
-            .onFailure { failure = it.message ?: it.toString() }
+        }
     }
 
     val atEnd by remember {
@@ -116,22 +169,14 @@ fun RecentlyPlayedScreen(navController: NavController) {
             info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
         }
     }
-    LaunchedEffect(atEnd, nextOffset) {
-        val offset = nextOffset ?: return@LaunchedEffect
-        if (!atEnd || loadingMore) return@LaunchedEffect
-        loadingMore = true
-        runCatching { MyspotiRuntime.api.recents.recentEntries(offset, PAGE) }
-            .onSuccess { page ->
-                entries = entries.orEmpty() + page.items
-                nextOffset = if (page.items.isEmpty()) null else page.nextOffset
-            }
-        loadingMore = false
+    LaunchedEffect(atEnd, nextOffset, loadingMore, loadMoreError, emptyFilteredStreak, retryTick) {
+        if (atEnd && nextOffset != null && !loadingMore && loadMoreError == null && emptyFilteredStreak < MAX_EMPTY_FILTERED_PAGES) {
+            loadNextPage()
+        }
     }
 
     // Grouping runs on the raw rows, then the pill drops what the tab does not show: a heading
     // whose rows are all gone disappears with them.
-    val podcastsShown = com.music.spotui.data.api.Features.PODCASTS
-    val effectivePodcasts = podcasts && podcastsShown
     val sections = remember(entries, effectivePodcasts) {
         groupRecents(entries.orEmpty()).mapNotNull { section ->
             val groups = section.groups.filter { it.music != effectivePodcasts }
@@ -209,17 +254,53 @@ fun RecentlyPlayedScreen(navController: NavController) {
                         }
                     }
                 }
-                if (loadingMore) {
-                    item(key = "loading-more") {
+                if ((nextOffset != null && emptyFilteredStreak < MAX_EMPTY_FILTERED_PAGES) || loadMoreError != null || loadingMore) {
+                    item(key = "recents-footer") {
                         Box(
-                            Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(
-                                color = com.music.spotui.ui.theme.AppAccent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(24.dp),
-                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = loadingMore,
+                                enter = fadeIn(tween(180)),
+                                exit = fadeOut(tween(160)),
+                            ) {
+                                CircularProgressIndicator(
+                                    color = com.music.spotui.ui.theme.AppAccent,
+                                    trackColor = AppText.copy(alpha = 0.14f),
+                                    strokeWidth = 2.5.dp,
+                                    strokeCap = StrokeCap.Round,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !loadingMore && loadMoreError != null && nextOffset != null,
+                                enter = fadeIn(tween(180)),
+                                exit = fadeOut(tween(140)),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            loadMoreError = null
+                                            emptyFilteredStreak = 0
+                                            retryTick++
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(loadMoreError.orEmpty(), color = Subtle, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        stringResource(R.string.retry_button),
+                                        color = com.music.spotui.ui.theme.AppAccent,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
