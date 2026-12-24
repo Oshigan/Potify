@@ -60,10 +60,18 @@ fun rememberLikedGenres(tracks: List<SongsModel>): LikedGenreState {
     return state
 }
 
-fun availableLikedGenres(tracks: List<SongsModel>, state: LikedGenreState): List<LikedGenre> =
-    LikedGenre.entries.filter { genre ->
-        tracks.any { song -> genre in LikedGenres.songGenres(song, state.byArtist) }
+fun availableLikedGenres(tracks: List<SongsModel>, state: LikedGenreState): List<LikedGenre> {
+    if (tracks.isEmpty() || state.byArtist.isEmpty()) return emptyList()
+    val counts = LinkedHashMap<LikedGenre, Int>()
+    for (song in tracks) {
+        for (g in LikedGenres.songGenres(song, state.byArtist)) {
+            counts[g] = (counts[g] ?: 0) + 1
+        }
     }
+    return counts.entries
+        .sortedByDescending { it.value }
+        .map { it.key }
+}
 
 /**
  * Spotify-style Filter pill shown below the Liked Songs header controls.

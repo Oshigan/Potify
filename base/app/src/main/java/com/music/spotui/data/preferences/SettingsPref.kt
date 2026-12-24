@@ -319,6 +319,46 @@ object HideAudiobooksPref {
     }
 }
 
+/** Whether to show only free audiobooks (default) or both free and paid audiobooks. */
+object AudiobookModePref {
+    enum class Mode { FREE_ONLY, FREE_AND_PAID }
+
+    private const val KEY = "audiobook_mode"
+    var mode by androidx.compose.runtime.mutableStateOf(
+        runCatching {
+            val raw = prefs(com.music.spotui.di.Graph.app).getString(KEY, Mode.FREE_ONLY.name)
+            Mode.valueOf(raw ?: Mode.FREE_ONLY.name)
+        }.getOrDefault(Mode.FREE_ONLY)
+    )
+        private set
+
+    val freeOnly: Boolean get() = mode == Mode.FREE_ONLY
+
+    fun set(c: Context, value: Mode) {
+        mode = value
+        prefs(c).edit().putString(KEY, value.name).apply()
+    }
+}
+
+/** Cached count of saved episodes in Spotify's `listenlater` ("Your Episodes") collection. */
+object SavedEpisodesPref {
+    private const val KEY = "saved_episodes_count"
+    var count by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getInt(KEY, 0).coerceAtLeast(0) }.getOrDefault(0)
+    )
+        private set
+
+    fun setCount(c: Context, value: Int) {
+        val clamped = value.coerceAtLeast(0)
+        count = clamped
+        prefs(c).edit().putInt(KEY, clamped).apply()
+    }
+
+    fun adjust(c: Context, delta: Int) {
+        setCount(c, count + delta)
+    }
+}
+
 fun getCrossfadeSeconds(c: Context): Int =
     prefs(c).getInt(KEY_CROSSFADE, 0).coerceIn(0, CrossfadePref.MAX)
 

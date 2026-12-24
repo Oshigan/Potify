@@ -20,6 +20,12 @@ object LikedSyncStore {
         val durationMs: Long,
     )
 
+    data class UnmatchedTrack(
+        val id: String,
+        val title: String,
+        val artist: String,
+    )
+
     data class Snapshot(
         val enabled: Boolean = false,
         val enabledAtMs: Long = 0L,
@@ -34,6 +40,8 @@ object LikedSyncStore {
         val spotifyToYtm: Map<String, String> = emptyMap(),
         val ytmToSpotify: Map<String, String> = emptyMap(),
         val trackMeta: Map<String, TrackMeta> = emptyMap(),
+        val unmatchedSpotify: List<UnmatchedTrack> = emptyList(),
+        val unmatchedYtm: List<UnmatchedTrack> = emptyList(),
     )
 
     interface Backend {
@@ -157,6 +165,8 @@ object LikedSyncStore {
                 })
             }
         })
+        put("unmatchedSpotify", encodeUnmatched(s.unmatchedSpotify))
+        put("unmatchedYtm", encodeUnmatched(s.unmatchedYtm))
     }.toString()
 
     internal fun decode(raw: String?): Snapshot {
@@ -177,8 +187,33 @@ object LikedSyncStore {
                 spotifyToYtm = readMap(o.optJSONObject("spotifyToYtm")),
                 ytmToSpotify = readMap(o.optJSONObject("ytmToSpotify")),
                 trackMeta = readMeta(o.optJSONObject("trackMeta")),
+                unmatchedSpotify = readUnmatched(o.optJSONArray("unmatchedSpotify")),
+                unmatchedYtm = readUnmatched(o.optJSONArray("unmatchedYtm")),
             )
         }.getOrDefault(Snapshot())
+    }
+
+    private fun encodeUnmatched(list: List<UnmatchedTrack>): JSONArray = JSONArray().apply {
+        for (u in list) {
+            put(JSONObject().apply {
+                put("id", u.id)
+                put("t", u.title)
+                put("a", u.artist)
+            })
+        }
+    }
+
+    private fun readUnmatched(arr: JSONArray?): List<UnmatchedTrack> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<UnmatchedTrack>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val id = item.optString("id")
+            val t = item.optString("t")
+            val a = item.optString("a")
+            if (id.isNotBlank() && t.isNotBlank()) out += UnmatchedTrack(id, t, a)
+        }
+        return out
     }
 
     private fun readMeta(obj: JSONObject?): Map<String, TrackMeta> {

@@ -13,9 +13,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -152,24 +154,53 @@ private data class LyricsPalette(val background: Color, val text: Color, val hig
 
 private fun paletteFor(lyrics: Lyrics?, accent: Color): LyricsPalette {
     lyrics?.colors?.let { c ->
-        // Spotify's colours for the song, with the sung white kept readable: on some songs the
-        // background is light enough for white words to fade into it (reported on one song,
-        // fine on another). The background is darkened only as much as that takes.
+        // Spotify's colours for the song, with the sung highlight kept readable: on some songs the
+        // background is light enough for white words to fade into it. The background is darkened
+        // only as much as that takes.
         val hi = Color(c.highlight)
         var bg = Color(c.background)
         var step = 0
         while (contrast(hi, bg) < MIN_CONTRAST && step < 8) { bg = lerp(bg, if (hi.luminance() > 0.5f) Color.Black else Color.White, 0.12f); step++ }
-        // Upcoming lines (often black in Spotify's colours) stay readable on that background too.
-        val text = Color(c.text).let { t -> if (contrast(t.copy(alpha = 1f), bg) < 1.8f) hi.copy(alpha = 0.55f) else t }
+        // Upcoming lines stay a balanced lighter or darker shade of the box colour itself:
+        // neither too dark/muddy on bright cards nor too bright/washed on dark cards.
+        val text = secondaryShade(bg, hi)
         return LyricsPalette(bg, text, hi)
     }
     // No Spotify colours (fallback source): the artwork colour, like Spotify's own fallback.
     val bg = lerp(accent, Color.Black, 0.15f)
-    // B23: upcoming lines were black at 55 % — invisible on a dark (AMOLED) card. On a dark
-    // background they are drawn in a slightly dimmed white instead, the sung lines staying
-    // the full highlight colour.
-    val text = if (bg.luminance() > 0.35f) Color.Black.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.72f)
+    val text = secondaryShade(bg, Color.White)
     return LyricsPalette(bg, text, Color.White)
+}
+
+/**
+ * Computes a harmonious muted shade of [bg] for non-playing lyric lines that sits cleanly in a
+ * readable mid-contrast band (never too dark or too washed out).
+ */
+internal fun secondaryShade(bg: Color, highlight: Color): Color {
+    val bgLum = bg.luminance()
+    return if (bgLum > 0.13f) {
+        // Brighter card: darken gently toward black so it reads clearly without turning muddy black.
+        var t = 0.24f
+        var c = lerp(bg, Color.Black, t)
+        while (contrast(c, bg) < 2.0f && t < 0.36f) {
+            t += 0.02f
+            c = lerp(bg, Color.Black, t)
+        }
+        c
+    } else {
+        // Darker card: tint lightly toward highlight/white without jumping too close to full brightness.
+        var t = 0.22f
+        var c = lerp(bg, highlight, t)
+        while (contrast(c, bg) < 2.1f && t < 0.34f) {
+            t += 0.02f
+            c = lerp(bg, highlight, t)
+        }
+        while (contrast(c, bg) > 3.1f && t > 0.14f) {
+            t -= 0.02f
+            c = lerp(bg, highlight, t)
+        }
+        c
+    }
 }
 
 /** WCAG contrast ratio of two colours (1 = the same, 21 = black on white). */
@@ -291,12 +322,73 @@ private const val LYRICS_AWAKE_MS = 10 * 60_000L
 /** How often a kept screen looks whether the phone was put on or off its charger. */
 private const val LYRICS_AWAKE_RECHECK_MS = 60_000L
 
+private val LyricAdvanceEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/**
+ * Glides [listState] smoothly to put [targetIndex] at [targetOffsetPx] from the top edge.
+ * Using `animateScrollBy` for visible items avoids Compose's abrupt default snap curve.
+ */
+private suspend fun smoothScrollToLine(
+    listState: LazyListState,
+    targetIndex: Int,
+    targetOffsetPx: Int,
+    reduceMotion: Boolean,
+    stagger: com.music.spotui.ui.look.LyricsStagger? = null,
+) {
+    if (reduceMotion) {
+        listState.scrollToItem(targetIndex, -targetOffsetPx)
+        return
+    }
+    val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+    if (item != null) {
+        val delta = (item.offset - targetOffsetPx).toFloat()
+        if (kotlin.math.abs(delta) > 1f) {
+            if (stagger != null) {
+                stagger.anchorRow = targetIndex
+                listState.scroll {
+                    var previous = 0f
+                    androidx.compose.animation.core.animate(
+                        initialValue = 0f,
+                        targetValue = delta,
+                        animationSpec = tween(durationMillis = 560, easing = LyricAdvanceEasing),
+                    ) { value, _ ->
+                        val step = value - previous
+                        previous = value
+                        val consumed = scrollBy(step)
+                        if (consumed != 0f) {
+                            for (visible in listState.layoutInfo.visibleItemsInfo) {
+                                if (visible.index > targetIndex) {
+                                    stagger.holdBack(visible.index, consumed)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                listState.animateScrollBy(
+                    value = delta,
+                    animationSpec = tween(durationMillis = 520, easing = LyricAdvanceEasing),
+                )
+            }
+        }
+    } else {
+        listState.animateScrollToItem(targetIndex, -targetOffsetPx)
+    }
+}
+
 /**
  * Keeps the active line about a third down the view, like Spotify. A manual scroll
  * pauses the follow for 3 s.
  */
 @Composable
-private fun AutoFollow(listState: LazyListState, activeIndex: Int, offsetPx: Int, enabled: Boolean) {
+private fun AutoFollow(
+    listState: LazyListState,
+    activeIndex: Int,
+    offsetPx: Int,
+    enabled: Boolean,
+    stagger: com.music.spotui.ui.look.LyricsStagger? = null,
+) {
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     var userScrollAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect {
@@ -305,13 +397,13 @@ private fun AutoFollow(listState: LazyListState, activeIndex: Int, offsetPx: Int
     }
     // The first placement is instant: the screen opens (container transform) already on the
     // current line instead of scrolling there from the top while it grows.
-    var placed by remember { mutableStateOf(false) }
+    var placed by remember(listState) { mutableStateOf(false) }
     LaunchedEffect(activeIndex, enabled) {
         if (!enabled || activeIndex < 0) return@LaunchedEffect
         if (!placed) { placed = true; listState.scrollToItem(activeIndex, -offsetPx); return@LaunchedEffect }
         val wait = 3000 - (System.currentTimeMillis() - userScrollAt)
         if (wait > 0) delay(wait)
-        listState.animateScrollToItem(activeIndex, -offsetPx)
+        smoothScrollToLine(listState, activeIndex, offsetPx, reduce, if (reduce) null else stagger)
     }
 }
 
@@ -336,8 +428,12 @@ private fun LyricLineText(
     duet: Boolean = false,
     annotated: Boolean = false,
     onHold: (() -> Unit)? = null,
-    /** Picked to be shared: the line sits on a soft pill. */
+    /** Picked to be shared: solid white pill with deep tinted text (Spotify style). */
     selected: Boolean = false,
+    /** Adjacent line suggested to extend the selection: subtle translucent pill. */
+    suggested: Boolean = false,
+    /** Selection mode active: keep unselected lines clean white without dotted underlines. */
+    selecting: Boolean = false,
     amStyle: Boolean = false,
     amClock: MutableLongState? = null,
     nextLineMs: Long? = null,
@@ -347,14 +443,28 @@ private fun LyricLineText(
     val appearance = com.music.spotui.ui.components.rememberLyricsAppearance()
     val shownPalette = palette.copy(text = appearance.color(palette.text), highlight = appearance.color(palette.highlight))
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    val selectedInk = remember(palette.background) { lerp(palette.background, Color.Black, 0.55f) }
     val target = when {
+        selected -> selectedInk
+        suggested -> Color.White
+        selecting -> Color.White.copy(alpha = 0.88f)
         amStyle && state == 0 -> shownPalette.highlight
         amStyle && state < 0 -> shownPalette.text.copy(alpha = shownPalette.text.alpha * 0.72f)
         amStyle && state == 1 -> shownPalette.text.copy(alpha = shownPalette.text.alpha * 0.85f)
         state == 1 -> shownPalette.text
         else -> shownPalette.highlight
     }
-    val color by animateColorAsState(target, tween(240), label = "lyricColor")
+    val color by animateColorAsState(target, tween(380, easing = FastOutSlowInEasing), label = "lyricColor")
+    val amDimAlpha by animateFloatAsState(
+        targetValue = if (state == 0) 0.44f else 0.36f,
+        animationSpec = tween(380, easing = FastOutSlowInEasing),
+        label = "amDimAlpha",
+    )
+    val amGlowAlpha by animateFloatAsState(
+        targetValue = if (state == 0) com.music.spotui.ui.look.GLOW_ALPHA else 0f,
+        animationSpec = tween(380, easing = FastOutSlowInEasing),
+        label = "amGlowAlpha",
+    )
     val amBlur by animateDpAsState(
         targetValue = if (!amStyle || reduce || state == 2 || state == 0 || unblur) 0.dp else (lineDistance.coerceIn(1, 4) * 0.9f).dp,
         animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
@@ -364,20 +474,40 @@ private fun LyricLineText(
     var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     var pressAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val swept = remember(line) { line.toSwept() }
-    val picked by animateFloatAsState(if (selected) 1f else 0f, tween(180), label = "lyricPicked")
+    val picked by animateFloatAsState(if (selected) 1f else 0f, tween(160), label = "lyricPicked")
+    val suggestedAmt by animateFloatAsState(if (!selected && suggested) 1f else 0f, tween(160), label = "lyricSuggested")
     // Duet: the second voice at the end of the row (right in left-to-right), the first and the
     // lines sung together at the start. The text fills the row so its wrapped rows align as one block.
     val align = if (duet && line.voice == 2) TextAlign.End else TextAlign.Start
+    val pillShape = RoundedCornerShape(10.dp)
+    val pillColor = when {
+        picked > 0f -> Color.White.copy(alpha = picked)
+        suggestedAmt > 0f -> Color.White.copy(alpha = 0.18f * suggestedAmt)
+        else -> Color.Transparent
+    }
+    val lineScale by animateFloatAsState(
+        targetValue = if (amStyle && !selecting && !reduce && state == 0) 1.032f else 1f,
+        animationSpec = tween(durationMillis = 440, easing = LyricAdvanceEasing),
+        label = "amLineScale",
+    )
+    val amPivotX = if (duet && line.voice == 2) 1f else 0f
     val lineModifier = modifier
         .fillMaxWidth()
-        .drawBehind {
-            if (picked > 0f) drawRoundRect(
-                palette.highlight.copy(alpha = 0.2f * picked),
-                Offset(-10.dp.toPx(), -5.dp.toPx()),
-                Size(size.width + 20.dp.toPx(), size.height + 10.dp.toPx()),
-                CornerRadius(12.dp.toPx()),
-            )
+        .graphicsLayer {
+            scaleX = lineScale
+            scaleY = lineScale
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(amPivotX, 0.5f)
         }
+        .then(
+            if (selecting) {
+                Modifier
+                    .clip(pillShape)
+                    .background(pillColor, pillShape)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            } else {
+                Modifier
+            },
+        )
         .then(
             if (onTap != null || onHold != null) Modifier.secondaryClick(onHold)
                 .lastPress { at, _ -> pressAt = at }
@@ -401,11 +531,11 @@ private fun LyricLineText(
     val words = line.words
     // Keep font scale and inner glow room uniform across every line in AM mode so adjacent lines never
     // shrink, swell, or wrap-shift when the active line advances.
-    val amModifier = if (amStyle && state != 2 && amBlur > 0.01.dp) {
+    val amModifier = if (!selecting && amStyle && state != 2 && amBlur > 0.01.dp) {
         lineModifier.blur(amBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
     } else lineModifier
     Column(amModifier) {
-        if (amStyle && words != null && swept.isWordSynced && amClock != null && state != 2) {
+        if (!selecting && amStyle && words != null && swept.isWordSynced && amClock != null && state != 2) {
             val amSwept = remember(line, nextLineMs) { line.toSwept(nextLineMs) }
             val lineTextStyle = androidx.compose.ui.text.TextStyle(
                 fontFamily = com.music.spotui.ui.theme.AppSans,
@@ -418,17 +548,18 @@ private fun LyricLineText(
                 line = amSwept,
                 clock = amClock,
                 style = lineTextStyle,
-                dimAlpha = if (state == 0) 0.44f else 0.36f,
-                glowAlpha = if (state == 0) com.music.spotui.ui.look.GLOW_ALPHA else 0f,
+                dimAlpha = amDimAlpha,
+                glowAlpha = amGlowAlpha,
                 glowRoom = com.music.spotui.ui.look.GLOW_ROOM,
                 feather = true,
                 rise = true,
                 alignEnd = align == TextAlign.End,
                 laneLocked = duet,
                 color = shownPalette.highlight,
-                modifier = Modifier.fillMaxWidth().then(underline),
+                annotatedUnderline = annotated,
+                modifier = Modifier.fillMaxWidth(),
             )
-        } else if (state == 0 && words != null && swept.isWordSynced) {
+        } else if (!selecting && state == 0 && words != null && swept.isWordSynced) {
             // Karaoke: each word wipes continuously at display refresh rate.
             val shown = remember(line) { words.joinToString("") { it.text }.trimEnd() }
             val starts = remember(line) { var c = 0; words.map { w -> c.also { c += w.text.length } } }
@@ -473,6 +604,24 @@ private fun LyricLineText(
                 )
             }
         } else {
+            val amPadding = if (amStyle && state != 2) com.music.spotui.ui.look.GLOW_ROOM else 0.dp
+            val plainUnderline = if (!annotated) Modifier else Modifier.drawBehind {
+                val t = layout ?: return@drawBehind
+                val dot = 2.dp.toPx()
+                val inset = amPadding.toPx()
+                val effect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(0.01f, dot * 2.5f))
+                for (r in 0 until t.lineCount) {
+                    val y = inset + t.getLineBaseline(r) + 5.dp.toPx()
+                    drawLine(
+                        color.copy(alpha = color.alpha * 0.55f),
+                        androidx.compose.ui.geometry.Offset(inset + t.getLineLeft(r), y),
+                        androidx.compose.ui.geometry.Offset(inset + t.getLineRight(r), y),
+                        strokeWidth = dot,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        pathEffect = effect,
+                    )
+                }
+            }
             Text(
                 text = line.text,
                 color = color,
@@ -483,55 +632,262 @@ private fun LyricLineText(
                 textAlign = align,
                 onTextLayout = { layout = it },
                 modifier = Modifier.fillMaxWidth()
-                    .then(if (amStyle && state != 2) Modifier.padding(com.music.spotui.ui.look.GLOW_ROOM) else Modifier)
-                    .then(underline),
+                    .then(plainUnderline)
+                    .then(if (amPadding > 0.dp) Modifier.padding(amPadding) else Modifier),
             )
         }
         // Under the line, smaller and dimmer: its backing vocals, the romanization, the translation.
-        // They take the line's colour, so they light with it. The romanization is set in italics, as a
-        // transliteration is, and the translation a little apart: one says how the line sounds, the
-        // other what it means.
+        // Backing vocals follow their own word timings when available (never flashing white before
+        // their cue), sweeping word-by-word in both Spotify and Apple Music styles; when only
+        // line-timed, colour smoothly cross-fades instead of snapping ahead of the main line.
+        val extraHorizontalPad = if (amStyle && !selecting && state != 2) com.music.spotui.ui.look.GLOW_ROOM else 0.dp
+        val bgWordsData = remember(line) { buildBackgroundWords(line) }
+        val bgSwept = remember(line, nextLineMs, state) {
+            if (state != 2) buildBackgroundSwept(line, nextLineMs) else null
+        }
+        val bgTimingState by remember(bgWordsData, state, nextLineMs, position) {
+            derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+                if (state == 2) 2
+                else if (bgWordsData != null) {
+                    val ws = bgWordsData.second
+                    val startMs = ws.first().startMs
+                    val last = ws.last()
+                    val endMs = last.endMs.takeIf { it > last.startMs }
+                        ?: nextLineMs?.takeIf { it > last.startMs }
+                        ?: (last.startMs + 600L)
+                    val now = position() + LINE_LEAD_MS
+                    when {
+                        now < startMs -> 1
+                        now <= endMs -> 0
+                        else -> -1
+                    }
+                } else state
+            }
+        }
+        val bgAlpha by animateFloatAsState(
+            targetValue = when (bgTimingState) {
+                0 -> 0.92f
+                -1 -> 0.50f
+                2 -> 0.65f
+                else -> 0.42f
+            },
+            animationSpec = tween(
+                durationMillis = 400,
+                delayMillis = if (bgWordsData == null && bgTimingState == 0 && !reduce) 90 else 0,
+                easing = LyricAdvanceEasing,
+            ),
+            label = "bgVocalAlpha",
+        )
+        val bgShiftY by animateDpAsState(
+            targetValue = if (reduce || bgTimingState == 2) 0.dp else when (bgTimingState) {
+                0 -> 0.dp
+                -1 -> (-1).dp
+                else -> 3.dp
+            },
+            animationSpec = tween(
+                durationMillis = 400,
+                delayMillis = if (bgWordsData == null && bgTimingState == 0) 90 else 0,
+                easing = LyricAdvanceEasing,
+            ),
+            label = "bgVocalShift",
+        )
+        val bgScale by animateFloatAsState(
+            targetValue = if (reduce || bgTimingState == 0 || bgTimingState == 2) 1f else 0.97f,
+            animationSpec = tween(
+                durationMillis = 400,
+                delayMillis = if (bgWordsData == null && bgTimingState == 0) 90 else 0,
+                easing = LyricAdvanceEasing,
+            ),
+            label = "bgVocalScale",
+        )
+        val bgLineTargetColor = when {
+            selected -> selectedInk
+            suggested -> Color.White
+            selecting -> Color.White.copy(alpha = 0.88f)
+            bgTimingState == 1 -> shownPalette.text
+            amStyle && bgTimingState < 0 -> shownPalette.text
+            else -> shownPalette.highlight
+        }
+        val bgLineColor by animateColorAsState(
+            targetValue = bgLineTargetColor,
+            animationSpec = tween(
+                durationMillis = 380,
+                delayMillis = if (bgWordsData == null && bgTimingState == 0 && !reduce) 90 else 0,
+                easing = FastOutSlowInEasing,
+            ),
+            label = "bgVocalColor",
+        )
+        val bgDimAlpha by animateFloatAsState(
+            targetValue = if (bgTimingState == -1) 0.56f else 0.44f,
+            animationSpec = tween(380, easing = FastOutSlowInEasing),
+            label = "bgVocalDimAlpha",
+        )
+        val bgSungHighlightAlpha by animateFloatAsState(
+            targetValue = if (bgTimingState == -1) 0.54f else 1f,
+            animationSpec = tween(380, easing = FastOutSlowInEasing),
+            label = "bgSungHighlightAlpha",
+        )
+        val extraAlpha by animateFloatAsState(
+            targetValue = when (state) {
+                0 -> 0.86f
+                -1 -> 0.50f
+                2 -> 0.68f
+                else -> 0.44f
+            },
+            animationSpec = tween(durationMillis = 400, easing = LyricAdvanceEasing),
+            label = "extraLyricAlpha",
+        )
+        val extraShiftY by animateDpAsState(
+            targetValue = if (reduce || state == 2) 0.dp else when (state) {
+                0 -> 0.dp
+                -1 -> (-1).dp
+                else -> 3.dp
+            },
+            animationSpec = tween(durationMillis = 400, easing = LyricAdvanceEasing),
+            label = "extraLyricShift",
+        )
+        val extraColor by animateColorAsState(
+            targetValue = if (state == 0) shownPalette.highlight else color,
+            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+            label = "extraLyricColor",
+        )
+        val extraPivotX = if (align == TextAlign.End) 1f else 0f
         AnimatedVisibility(
             visible = !line.background.isNullOrBlank(),
-            enter = expandVertically(tween(260)) + fadeIn(tween(260)),
-            exit = shrinkVertically(tween(260)) + fadeOut(tween(260)),
+            enter = expandVertically(tween(300, easing = LyricAdvanceEasing)) + fadeIn(tween(300, easing = LyricAdvanceEasing)),
+            exit = shrinkVertically(tween(260, easing = FastOutSlowInEasing)) + fadeOut(tween(240)),
         ) {
-            Text(
-                text = line.background.orEmpty(),
-                color = color.copy(alpha = color.alpha * 0.6f),
-                fontSize = (fontSize.value * 0.7f).sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = align,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-            )
+            val bgFontSize = (fontSize.value * 0.7f).sp
+            val bgLineHeight = (fontSize.value * 0.88f).sp
+            val bgFontWeight = if (bgTimingState == 0) FontWeight.SemiBold else FontWeight.Medium
+            val bgMod = Modifier
+                .fillMaxWidth()
+                .padding(start = extraHorizontalPad, end = extraHorizontalPad, top = 2.dp)
+                .graphicsLayer {
+                    translationY = bgShiftY.toPx()
+                    scaleX = bgScale
+                    scaleY = bgScale
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(extraPivotX, 0.5f)
+                }
+            if (!selecting && amStyle && bgSwept != null && amClock != null && state != 2) {
+                com.music.spotui.ui.look.SweptLyricLine(
+                    line = bgSwept,
+                    clock = amClock,
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontFamily = com.music.spotui.ui.theme.AppSans,
+                        fontSize = bgFontSize,
+                        lineHeight = bgLineHeight,
+                        fontWeight = bgFontWeight,
+                        textAlign = align,
+                    ),
+                    dimAlpha = bgDimAlpha,
+                    feather = true,
+                    rise = true,
+                    alignEnd = align == TextAlign.End,
+                    laneLocked = duet,
+                    color = shownPalette.highlight,
+                    modifier = bgMod.graphicsLayer { alpha = bgAlpha },
+                )
+            } else if (!selecting && bgWordsData != null && state != 2) {
+                val (bgShown, bgWords) = bgWordsData
+                val bgStarts = remember(bgWordsData) { var c = 0; bgWords.map { w -> c.also { c += w.text.length } } }
+                var bgFill by remember(bgWordsData) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+                Box(bgMod) {
+                    Text(
+                        text = bgShown,
+                        color = shownPalette.text.copy(alpha = shownPalette.text.alpha * if (bgTimingState == 0) 0.90f else 0.76f),
+                        fontFamily = com.music.spotui.ui.theme.AppSans,
+                        fontSize = bgFontSize,
+                        lineHeight = bgLineHeight,
+                        fontWeight = bgFontWeight,
+                        textAlign = align,
+                        onTextLayout = { bgFill = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = bgShown,
+                        color = shownPalette.highlight.copy(alpha = shownPalette.highlight.alpha * bgSungHighlightAlpha),
+                        fontFamily = com.music.spotui.ui.theme.AppSans,
+                        fontSize = bgFontSize,
+                        lineHeight = bgLineHeight,
+                        fontWeight = bgFontWeight,
+                        textAlign = align,
+                        modifier = Modifier.fillMaxWidth().drawWithContent {
+                            val l = bgFill ?: return@drawWithContent
+                            val maxLen = bgShown.length
+                            if (maxLen == 0) return@drawWithContent
+                            val off = sungChars(bgWords, bgStarts, position() + LINE_LEAD_MS).coerceAtMost(maxLen.toFloat())
+                            if (off <= 0f) return@drawWithContent
+                            if (off >= maxLen) { drawContent(); return@drawWithContent }
+                            val whole = off.toInt().coerceIn(0, maxLen - 1)
+                            val row = l.getLineForOffset(whole)
+                            val x0 = l.getHorizontalPosition(whole, true)
+                            val nextOff = (whole + 1).coerceAtMost(maxLen)
+                            val x1 = if (nextOff < maxLen && l.getLineForOffset(nextOff) == row) {
+                                l.getHorizontalPosition(nextOff, true)
+                            } else l.getLineRight(row)
+                            val x = x0 + (x1 - x0) * (off - whole)
+                            val path = androidx.compose.ui.graphics.Path()
+                            for (r in 0 until row) {
+                                path.addRect(androidx.compose.ui.geometry.Rect(0f, l.getLineTop(r), size.width, l.getLineBottom(r)))
+                            }
+                            path.addRect(androidx.compose.ui.geometry.Rect(0f, l.getLineTop(row), x, l.getLineBottom(row)))
+                            clipPath(path) { this@drawWithContent.drawContent() }
+                        },
+                    )
+                }
+            } else {
+                Text(
+                    text = line.background.orEmpty(),
+                    color = bgLineColor.copy(alpha = bgLineColor.alpha * bgAlpha),
+                    fontFamily = com.music.spotui.ui.theme.AppSans,
+                    fontSize = bgFontSize,
+                    lineHeight = bgLineHeight,
+                    fontWeight = bgFontWeight,
+                    textAlign = align,
+                    modifier = bgMod,
+                )
+            }
         }
         AnimatedVisibility(
             visible = !romanization.isNullOrBlank(),
-            enter = expandVertically(tween(260)) + fadeIn(tween(260)),
-            exit = shrinkVertically(tween(260)) + fadeOut(tween(260)),
+            enter = expandVertically(tween(300, easing = LyricAdvanceEasing)) + fadeIn(tween(300, easing = LyricAdvanceEasing)),
+            exit = shrinkVertically(tween(260, easing = FastOutSlowInEasing)) + fadeOut(tween(240)),
         ) {
             Text(
                 text = romanization.orEmpty(),
-                color = color.copy(alpha = color.alpha * 0.7f),
+                color = extraColor.copy(alpha = extraColor.alpha * extraAlpha),
+                fontFamily = com.music.spotui.ui.theme.AppSans,
                 fontSize = 15.sp * appearance.scale,
-                fontWeight = FontWeight.Normal,
+                fontWeight = if (state == 0) FontWeight.Medium else FontWeight.Normal,
                 fontStyle = FontStyle.Italic,
                 textAlign = align,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = extraHorizontalPad, end = extraHorizontalPad, top = 2.dp)
+                    .graphicsLayer { translationY = extraShiftY.toPx() },
             )
         }
         AnimatedVisibility(
             visible = !translation.isNullOrBlank(),
-            enter = expandVertically(tween(260)) + fadeIn(tween(260)),
-            exit = shrinkVertically(tween(260)) + fadeOut(tween(260)),
+            enter = expandVertically(tween(300, easing = LyricAdvanceEasing)) + fadeIn(tween(300, easing = LyricAdvanceEasing)),
+            exit = shrinkVertically(tween(260, easing = FastOutSlowInEasing)) + fadeOut(tween(240)),
         ) {
             Text(
                 text = translation.orEmpty(),
-                color = color.copy(alpha = color.alpha * 0.7f),
+                color = extraColor.copy(alpha = extraColor.alpha * extraAlpha),
+                fontFamily = com.music.spotui.ui.theme.AppSans,
                 fontSize = 15.sp * appearance.scale,
-                fontWeight = FontWeight.Normal,
+                fontWeight = if (state == 0) FontWeight.Medium else FontWeight.Normal,
                 textAlign = align,
-                modifier = Modifier.fillMaxWidth().padding(top = if (romanization.isNullOrBlank()) 2.dp else 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = extraHorizontalPad,
+                        end = extraHorizontalPad,
+                        top = if (romanization.isNullOrBlank()) 2.dp else 8.dp,
+                    )
+                    .graphicsLayer { translationY = extraShiftY.toPx() },
             )
         }
     }
@@ -586,15 +942,16 @@ fun LyricsScreen(
     // Looked up when the song started (App.kt): here at once, and still here on coming back.
     val lang = com.music.spotui.ui.components.readerLanguage()
     val trackId = SongPlayer.nowPlaying.value.uri.substringAfterLast(':')
-    val meaning = com.music.spotui.data.api.GeniusMeaning.currentFor(trackId)
+    val geniusOn = com.music.spotui.data.preferences.GeniusPref.on
+    val meaning = if (geniusOn) com.music.spotui.data.api.GeniusMeaning.currentFor(trackId) else null
     var meaningOpen by remember { mutableStateOf(false) }
     var noteOpen by remember { mutableStateOf<Int?>(null) }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val hintPrefs = remember { context.getSharedPreferences("lyrics", android.content.Context.MODE_PRIVATE) }
     var hintSeen by remember { mutableStateOf(hintPrefs.getBoolean("genius_hold_hint_seen", false)) }
-    LaunchedEffect(trackId, title, artist) {
-        // Opened before the look-up began (or it failed): asked now.
-        if (meaning == null) com.music.spotui.data.api.GeniusMeaning.prefetch(trackId, title, artist, lang)
+    LaunchedEffect(trackId, title, artist, geniusOn) {
+        // Opened before the look-up began (or it failed): asked now while Genius is on.
+        if (geniusOn && meaning == null) com.music.spotui.data.api.GeniusMeaning.prefetch(trackId, title, artist, lang)
     }
 
     Column(
@@ -738,17 +1095,28 @@ fun LyricsScreen(
                         userScrolling = false
                     }
                 }
+                val amStagger = remember(l) { com.music.spotui.ui.look.LyricsStagger(l.lines.size + 4) }
+                LaunchedEffect(amStagger, amStyle) {
+                    if (amStyle) amStagger.run()
+                }
+                val rowOffset = (if (notes.isNotEmpty() && !hintSeen) 1 else 0) + (if (!l.synced) 1 else 0)
                 // Lines near the current one rise in one after the other, the first just
                 // above it; the rest of the screen's lines have no visible entrance.
                 val staggerBase = remember(l) { (active - 4).coerceAtLeast(0) }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val offsetPx = with(LocalDensity.current) { (maxHeight * 0.28f).roundToPx() }
-                    AutoFollow(listState, active, offsetPx, enabled = l.synced && !selecting)
+                    AutoFollow(
+                        listState = listState,
+                        activeIndex = if (active >= 0) active + rowOffset else -1,
+                        offsetPx = offsetPx,
+                        enabled = l.synced && !selecting,
+                        stagger = if (amStyle && !selecting) amStagger else null,
+                    )
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(if (amStyle) 14.dp else 24.dp, 8.dp, if (amStyle) 14.dp else 24.dp, 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (amStyle) 4.dp else 14.dp),
+                        contentPadding = PaddingValues(if (amStyle && !selecting) 14.dp else if (selecting) 14.dp else 24.dp, 8.dp, if (amStyle && !selecting) 14.dp else if (selecting) 14.dp else 24.dp, 48.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (amStyle && !selecting) 4.dp else if (selecting) 6.dp else 14.dp),
                     ) {
                         if (notes.isNotEmpty() && !hintSeen) item(key = "genius-hint") {
                             Text(
@@ -766,6 +1134,10 @@ fun LyricsScreen(
                             )
                         }
                         itemsIndexed(l.lines, key = { i, _ -> i }) { i, line ->
+                            val isSelected = picked?.let { i in it } == true
+                            val canExtend = picked != null && (picked!!.last - picked!!.first + 1) < LyricsViewModel.MAX_SHARED_LINES
+                            val isSuggested = selecting && canExtend && line.text.trim().isNotEmpty() && line.text.trim() != "♪" &&
+                                (i == picked!!.first - 1 || i == picked!!.last + 1)
                             LyricLineText(
                                 line = line,
                                 state = lineState(l, i, active),
@@ -782,7 +1154,7 @@ fun LyricsScreen(
                                     userScrolling = false
                                     jumpTo(it)
                                 }) else null,
-                                annotated = i in notes,
+                                annotated = !selecting && i in notes,
                                 // A line Genius explains opens its note; any other starts picking lines to share.
                                 onHold = if (selecting) null else notes[i]?.let { n -> {
                                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
@@ -792,13 +1164,21 @@ fun LyricsScreen(
                                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                     vm.startSelecting(i)
                                 },
-                                selected = picked?.let { i in it } == true,
+                                selected = isSelected,
+                                suggested = isSuggested,
+                                selecting = selecting,
                                 amStyle = amStyle,
                                 amClock = amClock,
                                 nextLineMs = l.lines.getOrNull(i + 1)?.timeMs,
                                 lineDistance = if (active >= 0) kotlin.math.abs(i - active) else 0,
                                 unblur = selecting || userScrolling,
-                                modifier = Modifier.revealIn(reveal, 0.35f + 0.045f * (i - staggerBase).coerceIn(0, 8), 22f),
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        if (amStyle && !selecting) {
+                                            translationY = amStagger.lagOf(i + rowOffset)
+                                        }
+                                    }
+                                    .revealIn(reveal, 0.35f + 0.045f * (i - staggerBase).coerceIn(0, 8), 22f),
                             )
                         }
                         l.provider?.let { p ->
@@ -818,6 +1198,7 @@ fun LyricsScreen(
                 val sameLanguage = LyricsViewModel.sameLanguage(state.sourceLanguage, targetLanguage)
                 if (selecting) LyricsSelectionBar(
                     palette = palette,
+                    selectedCount = picked?.let { it.last - it.first + 1 } ?: 0,
                     canShare = picked != null,
                     onCancel = { vm.stopSelecting() },
                     onShare = {
@@ -902,6 +1283,7 @@ private fun LyricsMenu(
 ) {
     val context = LocalContext.current
     var extra by remember(expanded) { mutableStateOf(isLyricsExtraSources(context)) }
+    var genius by remember(expanded) { mutableStateOf(com.music.spotui.data.preferences.GeniusPref.on) }
     var words by remember(expanded) { mutableStateOf(com.music.spotui.data.preferences.isLyricsWordSync(context)) }
     val dividerColor = Color.White.copy(alpha = 0.08f)
     val accent = com.music.spotui.ui.theme.AppAccent
@@ -979,6 +1361,24 @@ private fun LyricsMenu(
                 LyricsApi.extraSources = extra
                 LyricsApi.extraSourcesOff = !extra
                 LyricsApi.forgetAll()
+                onDismiss()
+                onReload()
+            },
+        )
+        HorizontalDivider(color = dividerColor)
+        DropdownMenuItem(
+            text = {
+                Column(Modifier.padding(vertical = 2.dp)) {
+                    Text(stringResource(R.string.settings_genius_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.settings_genius_detail), fontSize = 12.sp, color = Color(0xFFB3B3B3), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            trailingIcon = { if (genius) Icon(Icons.Default.Check, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp)) },
+            onClick = {
+                genius = !genius
+                com.music.spotui.data.preferences.GeniusPref.set(context, genius)
+                LyricsApi.forgetAll()
+                LyricsApi.bumpSources()
                 onDismiss()
                 onReload()
             },
@@ -1071,9 +1471,14 @@ private fun LyricsChip(label: String, icon: Painter?, active: Boolean, loading: 
 
 /** Where the controls are while lines are being picked: what to do, then Cancel and Share. */
 @Composable
-private fun LyricsSelectionBar(palette: LyricsPalette, canShare: Boolean, onCancel: () -> Unit, onShare: () -> Unit) {
+private fun LyricsSelectionBar(palette: LyricsPalette, selectedCount: Int, canShare: Boolean, onCancel: () -> Unit, onShare: () -> Unit) {
+    val hint = when {
+        selectedCount >= LyricsViewModel.MAX_SHARED_LINES -> stringResource(R.string.lyrics_selected_max)
+        selectedCount > 0 -> stringResource(R.string.lyrics_selected_count, selectedCount)
+        else -> stringResource(R.string.lyrics_select_hint)
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 16.dp)) {
-        Text(stringResource(R.string.lyrics_select_hint), color = palette.highlight.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+        Text(hint, color = palette.highlight.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LyricsChip(stringResource(R.string.cancel), null, false, false, palette, onCancel)
             // Nothing picked yet: the chip waits, dimmed.
@@ -1172,6 +1577,27 @@ private fun LyricsSeekBar(progress: () -> Float, color: Color, onSeek: (Float) -
     }
 }
 
+/** Cleans surrounding brackets from backing vocal words while preserving word offsets and timings. */
+private fun buildBackgroundWords(line: LyricLine): Pair<String, List<LyricWord>>? {
+    val cleaned = line.backgroundWords.orEmpty()
+        .map { it.copy(text = it.text.replace("(", "").replace(")", "")) }
+        .filter { it.text.isNotEmpty() }
+    val firstIdx = cleaned.indexOfFirst { it.text.isNotBlank() }
+    if (firstIdx < 0) return null
+    val trimmed = cleaned.drop(firstIdx).toMutableList()
+    trimmed[0] = trimmed[0].copy(text = trimmed[0].text.trimStart())
+    val words = trimmed.filter { it.text.isNotEmpty() }
+    val shown = words.joinToString("") { it.text }.trimEnd()
+    if (shown.isBlank()) return null
+    return shown to words
+}
+
+/** Builds a [SweptLine] from a line's word-timed backing vocals for Apple Music style sweep rendering. */
+private fun buildBackgroundSwept(line: LyricLine, nextLineMs: Long?): com.music.spotui.ui.look.SweptLine? {
+    val (shown, words) = buildBackgroundWords(line) ?: return null
+    return LyricLine(words.first().startMs, shown, words).toSwept(nextLineMs).takeIf { it.isWordSynced }
+}
+
 private fun formatLyricsTime(timeMs: Long): String {
     val totalSeconds = timeMs.coerceAtLeast(0L) / 1000L
     return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
@@ -1204,13 +1630,16 @@ fun InlineLyrics(
     val position = rememberPosition(com.music.spotui.di.Graph.currentSongState.playingState.value)
     val active by remember(l) { derivedStateOf { activeIndexFor(l, position()) } }
     val listState = rememberLazyListState()
+    val reduceInline = com.music.spotui.ui.look.rememberReduceMotion()
     LaunchedEffect(active, l) {
-        if (l.synced && active >= 0) listState.animateScrollToItem((active - 1).coerceAtLeast(0))
+        if (l.synced && active >= 0) {
+            smoothScrollToLine(listState, (active - 1).coerceAtLeast(0), 0, reduceInline)
+        }
     }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp, 8.dp, 16.dp, 40.dp)
+            .padding(16.dp, 8.dp, 16.dp, 12.dp)
             // The card's live bounds are read when the lyrics open / close (see LyricsOverlay).
             .onGloballyPositioned { LyricsCardAnchor.coords = it }
             .clip(RoundedCornerShape(12.dp))
@@ -1245,6 +1674,7 @@ fun InlineLyrics(
                     translation = null,
                     onTap = null,
                     duet = l.hasDuet,
+                    nextLineMs = l.lines.getOrNull(i + 1)?.timeMs,
                 )
             }
         }

@@ -174,117 +174,11 @@ fun SongOptionsSheet(
                 }
             }
             HorizontalDivider(color = tone(0xFF3E3E3E), thickness = 0.5.dp)
-            Spacer(Modifier.height(8.dp))
 
-            if (!nowPlaying) {
-                MenuRow(
-                    icon = if (liked) null else Icons.Outlined.AddCircleOutline,
-                    label = stringResource(if (liked) R.string.collection_liked_songs_title else R.string.aligned_curation_context_menu_item_add_to_liked_songs),
-                    enabled = hasId,
-                    leading = if (liked) ({ LikedBadge() }) else null,
-                ) {
-                    SongPlayer.setTrackSaved(song.spotifyTrackId, !liked)
-                    toast(context.getString(if (liked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs))
-                    onDismiss()
-                }
-            }
-            MenuRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_playlist), enabled = hasId) { showSavedIn = true }
-            // Only where a playlist is on screen (A11): the row disappears at once, the
-            // screen tells the user and offers Undo.
-            if (onRemoveFromPlaylist != null) {
-                MenuRow(Icons.Outlined.Delete, stringResource(R.string.context_menu_remove_from_playlist), enabled = hasId) {
-                    onDismiss()
-                    onRemoveFromPlaylist()
-                }
-            }
-            if (!nowPlaying) {
-                MenuRow(Icons.AutoMirrored.Filled.PlaylistPlay, stringResource(R.string.context_menu_play_next), enabled = SongQueue.canQueue(song)) {
-                    SongQueue.add(context, song, next = true)
-                    onDismiss()
-                }
-            }
-            MenuRow(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.context_menu_add_to_queue), enabled = !isRadio && SongQueue.canQueue(song)) {
-                SongQueue.add(context, song)
-                onDismiss()
-            }
-            val offline = com.music.spotui.data.offline.OfflineStore.statusOf(downloadKey)
-            when {
-                offline == com.music.spotui.data.offline.OfflineStatus.Done -> MenuRow(
-                    null, stringResource(R.string.context_menu_undownload),
-                    leading = { DownloadBadge(offline, size = 22.dp) },
-                ) {
-                    // An episode is kept by its own key (no list holds it): it goes straight.
-                    val gone = if (episodeKey != null) {
-                        com.music.spotui.data.offline.PodcastDownloader.remove(downloadKey)
-                        true
-                    } else com.music.spotui.data.offline.OfflineCollections.removeSong(downloadKey)
-                    toast(if (gone) context.getString(R.string.toast_undownload) else com.music.spotui.data.offline.OfflineCollections.keptMessage(context, downloadKey))
-                    onDismiss()
-                }
-                offline == com.music.spotui.data.offline.OfflineStatus.Queued ||
-                    offline is com.music.spotui.data.offline.OfflineStatus.Downloading -> MenuRow(
-                    null, stringResource(R.string.download_cancel),
-                    leading = { DownloadBadge(offline, size = 22.dp) },
-                ) {
-                    if (episodeKey != null) com.music.spotui.data.offline.PodcastDownloader.cancel(downloadKey)
-                    else com.music.spotui.data.offline.OfflineDownloader.cancel(downloadKey)
-                    onDismiss()
-                }
-                // Enabled for episodes too: refused ones keep the error badge, and a tap tries
-                // again (the audio URL is resolved at that moment, so a retry can succeed).
-                else -> MenuRow(
-                    Icons.Outlined.ArrowCircleDown, stringResource(R.string.context_menu_download),
-                    enabled = downloadKey.isNotBlank(),
-                    leading = if (offline != null) ({ DownloadBadge(offline, size = 22.dp) }) else null,
-                ) {
-                    if (episodeKey != null) {
-                        // No quality dialog: it is the publisher's own file, encoded once.
-                        com.music.spotui.data.offline.PodcastDownloader.enqueue(song)
-                    } else com.music.spotui.ui.components.DownloadAsk.start(context) { q ->
-                        com.music.spotui.data.offline.OfflineCollections.downloadSong(song, q)
-                        com.music.spotui.di.Haptics.confirm()
-                        toast(context.getString(R.string.download_notification_downloading))
-                    }
-                    onDismiss()
-                }
-            }
-            MenuRow(Icons.Outlined.Radio, stringResource(R.string.context_menu_go_to_song_radio), enabled = hasId) {
-                onDismiss()
-                playerViewModel.goToSongRadio(song.spotifyTrackId, song.title,
-                    navigate = { route -> navController.navigate(route) },
-                    onFailed = { toast(context.getString(R.string.song_radio_failed)) })
-            }
-            MenuRow(Icons.Default.Album, stringResource(R.string.context_menu_browse_album), enabled = !isRadio && (song.album.isNotBlank() || song.albumId.isNotBlank())) {
-                onDismiss()
-                navController.navigate(albumRoute(song.album, song.singer, song.albumId))
-            }
-            MenuRow(Icons.Outlined.Person, stringResource(R.string.context_menu_browse_artist), enabled = !isRadio && song.singer.isNotBlank()) {
-                onDismiss()
-                playerViewModel.goToArtist(song.spotifyTrackId, song.singer) { route -> navController.navigate(route) }
-            }
-            MenuRow(Icons.Outlined.Info, stringResource(R.string.track_credits), enabled = hasId) { showCredits = true }
-            // "Not interested": kept on this phone only; the song leaves the queue and lists skip it.
-            if (hasId && episodeKey == null) {
-                val hidden = com.music.spotui.data.preferences.HiddenSongs.isHidden(song.spotifyTrackId)
-                MenuRow(Icons.Outlined.ThumbDownOffAlt, stringResource(if (hidden) R.string.show_song_again else R.string.hide_song)) {
-                    if (hidden) com.music.spotui.data.preferences.HiddenSongs.show(context, song.spotifyTrackId) else SongPlayer.hideSong(song)
-                    onDismiss()
-                }
-            }
-            // Taste profile: the server says whether the track is excluded (the page's own cache can lag).
             val trackUri = "spotify:track:${song.spotifyTrackId}"
             val excluded by androidx.compose.runtime.produceState<Boolean?>(null, trackUri) {
                 value = if (!hasId) null else runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.isExcludedFromTaste(listOf(trackUri)).single() }.getOrNull()
             }
-            MenuRow(Icons.Outlined.Block, stringResource(if (excluded == true) R.string.include_taste else R.string.exclude_taste), enabled = hasId && excluded != null) {
-                val exclude = excluded != true
-                app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                    runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setExcludedFromTaste(trackUri, exclude) }
-                }
-                com.music.spotui.di.Haptics.confirm()
-                onDismiss()
-            }
-            // "Don't play this artist": the track's first artist, kept out of radios and mixes.
             val artistBan by androidx.compose.runtime.produceState<Pair<String, Boolean>?>(null, trackUri) {
                 if (!hasId) return@produceState
                 val api = app.myspoti.host.android.MyspotiRuntime.api
@@ -293,68 +187,227 @@ fun SongOptionsSheet(
                     artist to api.extras.isArtistBanned(listOf(artist)).single()
                 }.getOrNull()
             }
-            MenuRow(Icons.Outlined.Block, stringResource(if (artistBan?.second == true) R.string.artist_unban else R.string.artist_ban),
-                enabled = artistBan != null) {
-                val (artist, banned) = artistBan ?: return@MenuRow
-                app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                    runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setArtistBanned(artist, !banned) }
-                }
-                toast(context.getString(if (banned) R.string.artist_unbanned else R.string.artist_banned, song.singer.substringBefore(",").trim()))
-                com.music.spotui.di.Haptics.confirm()
-                onDismiss()
+            val isEpisode = song.url.startsWith("episode:")
+            val episodeUri = "spotify:episode:" + song.url.removePrefix("episode:")
+            val episodeSaved by androidx.compose.runtime.produceState<Boolean?>(null, episodeUri, isEpisode) {
+                value = if (!isEpisode) null else runCatching { app.myspoti.host.android.MyspotiRuntime.api.library.contains(listOf(episodeUri)).single() }.getOrNull()
             }
-            // An episode: in or out of Your Episodes.
-            if (song.url.startsWith("episode:")) {
-                val episodeUri = "spotify:episode:" + song.url.removePrefix("episode:")
-                val saved by androidx.compose.runtime.produceState<Boolean?>(null, episodeUri) {
-                    value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.library.contains(listOf(episodeUri)).single() }.getOrNull()
+            val offline = com.music.spotui.data.offline.OfflineStore.statusOf(downloadKey)
+            val allItems = buildList {
+                if (!nowPlaying) {
+                    add(
+                        PinnableMenuItem(
+                            id = "like",
+                            icon = if (liked) null else Icons.Outlined.AddCircleOutline,
+                            label = stringResource(if (liked) R.string.collection_liked_songs_title else R.string.aligned_curation_context_menu_item_add_to_liked_songs),
+                            enabled = hasId,
+                            leading = if (liked) ({ LikedBadge() }) else null,
+                        ) {
+                            SongPlayer.setTrackSaved(song.spotifyTrackId, !liked)
+                            toast(context.getString(if (liked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs))
+                            onDismiss()
+                        },
+                    )
                 }
-                MenuRow(Icons.Outlined.Bookmark, stringResource(if (saved == true) R.string.episode_unsave else R.string.episode_save), enabled = saved != null) {
-                    val save = saved != true
-                    app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                        runCatching { app.myspoti.host.android.MyspotiRuntime.api.podcasts.setEpisodeSaved(episodeUri, save) }
+                add(PinnableMenuItem("add_playlist", Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_playlist), enabled = hasId) { showSavedIn = true })
+                if (onRemoveFromPlaylist != null) {
+                    add(
+                        PinnableMenuItem("remove_playlist", Icons.Outlined.Delete, stringResource(R.string.context_menu_remove_from_playlist), enabled = hasId) {
+                            onDismiss()
+                            onRemoveFromPlaylist()
+                        },
+                    )
+                }
+                if (!nowPlaying) {
+                    add(
+                        PinnableMenuItem("play_next", Icons.AutoMirrored.Filled.PlaylistPlay, stringResource(R.string.context_menu_play_next), enabled = SongQueue.canQueue(song)) {
+                            SongQueue.add(context, song, next = true)
+                            onDismiss()
+                        },
+                    )
+                }
+                add(
+                    PinnableMenuItem("add_queue", Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.context_menu_add_to_queue), enabled = !isRadio && SongQueue.canQueue(song)) {
+                        SongQueue.add(context, song)
+                        onDismiss()
+                    },
+                )
+                when {
+                    offline == com.music.spotui.data.offline.OfflineStatus.Done -> add(
+                        PinnableMenuItem(
+                            id = "download",
+                            icon = null,
+                            label = stringResource(R.string.context_menu_undownload),
+                            leading = { DownloadBadge(offline, size = 22.dp) },
+                        ) {
+                            val gone = if (episodeKey != null) {
+                                com.music.spotui.data.offline.PodcastDownloader.remove(downloadKey)
+                                true
+                            } else com.music.spotui.data.offline.OfflineCollections.removeSong(downloadKey)
+                            toast(if (gone) context.getString(R.string.toast_undownload) else com.music.spotui.data.offline.OfflineCollections.keptMessage(context, downloadKey))
+                            onDismiss()
+                        },
+                    )
+                    offline == com.music.spotui.data.offline.OfflineStatus.Queued ||
+                        offline is com.music.spotui.data.offline.OfflineStatus.Downloading -> add(
+                        PinnableMenuItem(
+                            id = "download",
+                            icon = null,
+                            label = stringResource(R.string.download_cancel),
+                            leading = { DownloadBadge(offline, size = 22.dp) },
+                        ) {
+                            if (episodeKey != null) com.music.spotui.data.offline.PodcastDownloader.cancel(downloadKey)
+                            else com.music.spotui.data.offline.OfflineDownloader.cancel(downloadKey)
+                            onDismiss()
+                        },
+                    )
+                    else -> add(
+                        PinnableMenuItem(
+                            id = "download",
+                            icon = Icons.Outlined.ArrowCircleDown,
+                            label = stringResource(R.string.context_menu_download),
+                            enabled = downloadKey.isNotBlank(),
+                            leading = if (offline != null) ({ DownloadBadge(offline, size = 22.dp) }) else null,
+                        ) {
+                            if (episodeKey != null) {
+                                com.music.spotui.data.offline.PodcastDownloader.enqueue(song)
+                            } else com.music.spotui.ui.components.DownloadAsk.start(context) { q ->
+                                com.music.spotui.data.offline.OfflineCollections.downloadSong(song, q)
+                                com.music.spotui.di.Haptics.confirm()
+                                toast(context.getString(R.string.download_notification_downloading))
+                            }
+                            onDismiss()
+                        },
+                    )
+                }
+                add(
+                    PinnableMenuItem("song_radio", Icons.Outlined.Radio, stringResource(R.string.context_menu_go_to_song_radio), enabled = hasId) {
+                        onDismiss()
+                        playerViewModel.goToSongRadio(song.spotifyTrackId, song.title,
+                            navigate = { route -> navController.navigate(route) },
+                            onFailed = { toast(context.getString(R.string.song_radio_failed)) })
+                    },
+                )
+                add(
+                    PinnableMenuItem("album", Icons.Default.Album, stringResource(R.string.context_menu_browse_album), enabled = !isRadio && (song.album.isNotBlank() || song.albumId.isNotBlank())) {
+                        onDismiss()
+                        navController.navigate(albumRoute(song.album, song.singer, song.albumId))
+                    },
+                )
+                add(
+                    PinnableMenuItem("artist", Icons.Outlined.Person, stringResource(R.string.context_menu_browse_artist), enabled = !isRadio && song.singer.isNotBlank()) {
+                        onDismiss()
+                        playerViewModel.goToArtist(song.spotifyTrackId, song.singer) { route -> navController.navigate(route) }
+                    },
+                )
+                add(PinnableMenuItem("credits", Icons.Outlined.Info, stringResource(R.string.track_credits), enabled = hasId) { showCredits = true })
+                if (hasId && episodeKey == null) {
+                    val hidden = com.music.spotui.data.preferences.HiddenSongs.isHidden(song.spotifyTrackId)
+                    add(
+                        PinnableMenuItem("hide_song", Icons.Outlined.ThumbDownOffAlt, stringResource(if (hidden) R.string.show_song_again else R.string.hide_song)) {
+                            if (hidden) com.music.spotui.data.preferences.HiddenSongs.show(context, song.spotifyTrackId) else SongPlayer.hideSong(song)
+                            onDismiss()
+                        },
+                    )
+                }
+                add(
+                    PinnableMenuItem("exclude_taste", Icons.Outlined.Block, stringResource(if (excluded == true) R.string.include_taste else R.string.exclude_taste), enabled = hasId && excluded != null) {
+                        val exclude = excluded != true
+                        app.myspoti.host.android.MyspotiRuntime.scope.launch {
+                            runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setExcludedFromTaste(trackUri, exclude) }
+                        }
+                        com.music.spotui.di.Haptics.confirm()
+                        onDismiss()
+                    },
+                )
+                add(
+                    PinnableMenuItem("artist_ban", Icons.Outlined.Block, stringResource(if (artistBan?.second == true) R.string.artist_unban else R.string.artist_ban), enabled = artistBan != null) {
+                        val (artist, banned) = artistBan ?: return@PinnableMenuItem
+                        app.myspoti.host.android.MyspotiRuntime.scope.launch {
+                            runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setArtistBanned(artist, !banned) }
+                        }
+                        toast(context.getString(if (banned) R.string.artist_unbanned else R.string.artist_banned, song.singer.substringBefore(",").trim()))
+                        com.music.spotui.di.Haptics.confirm()
+                        onDismiss()
+                    },
+                )
+                if (isEpisode) {
+                    add(
+                        PinnableMenuItem("save_episode", Icons.Outlined.Bookmark, stringResource(if (episodeSaved == true) R.string.episode_unsave else R.string.episode_save), enabled = episodeSaved != null) {
+                            val save = episodeSaved != true
+                            app.myspoti.host.android.MyspotiRuntime.scope.launch {
+                                runCatching { app.myspoti.host.android.MyspotiRuntime.api.podcasts.setEpisodeSaved(episodeUri, save) }
+                            }
+                            com.music.spotui.di.Haptics.confirm()
+                            onDismiss()
+                        },
+                    )
+                }
+                if (nowPlaying && (isEpisode || (com.music.spotui.di.LocalPlayer.active.value && !com.music.spotui.cast.CastPlayback.active && !isRadio))) {
+                    add(PinnableMenuItem("speed", Icons.Outlined.Speed, stringResource(R.string.playback_speed)) { showSpeed = true })
+                }
+                if (nowPlaying && com.music.spotui.di.LocalPlayer.active.value) {
+                    add(
+                        PinnableMenuItem("equalizer", Icons.Outlined.GraphicEq, stringResource(R.string.equalizer_title)) {
+                            onDismiss()
+                            navController.navigate(com.music.spotui.ui.navigation.Routes.Equalizer.route)
+                        },
+                    )
+                }
+                add(
+                    PinnableMenuItem("share", Icons.Outlined.Share, stringResource(R.string.context_menu_share), enabled = hasId || isRadio) {
+                        if (isRadio) com.music.spotui.radio.RadioPlayer.share(context)
+                        else SpotifyCode.show(ShareTarget("spotify:track:${song.spotifyTrackId}", song.title, song.singer, song.coverUri))
+                        onDismiss()
+                    },
+                )
+                if (hasId && !isRadio) {
+                    add(
+                        PinnableMenuItem("copy_link", Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) {
+                            SpotifyCode.copyLink(context, "spotify:track:${song.spotifyTrackId}"); onDismiss()
+                        },
+                    )
+                }
+                if (nowPlaying) {
+                    val active = SongPlayer.sleepEndsAt.value != null
+                    add(
+                        PinnableMenuItem("sleep_timer", Icons.Default.Bedtime, stringResource(R.string.context_menu_sleep_timer), tint = if (active) MenuGreen else null) { showSleep = true },
+                    )
+                    val ab = SongPlayer.abLoop.value
+                    add(
+                        PinnableMenuItem("ab_loop", Icons.Outlined.Repeat, stringResource(R.string.ab_loop_title), tint = if (ab.aMs != null || ab.bMs != null) MenuGreen else null) { showAbLoop = true },
+                    )
+                    if (!com.music.spotui.data.preferences.PlayerSourceLinePref.shown) {
+                        add(PinnableMenuItem("quality", Icons.Outlined.GraphicEq, stringResource(R.string.quality_sheet_title)) { showQuality = true })
                     }
-                    com.music.spotui.di.Haptics.confirm()
-                    onDismiss()
+                    add(PinnableMenuItem("nerd", Icons.Outlined.Analytics, stringResource(R.string.nerd_title)) { showNerd = true })
                 }
             }
-            if (nowPlaying && (song.url.startsWith("episode:") || (com.music.spotui.di.LocalPlayer.active.value && !com.music.spotui.cast.CastPlayback.active && !isRadio))) {
-                MenuRow(Icons.Outlined.Speed, stringResource(R.string.playback_speed)) { showSpeed = true }
+            val radioOnlyHide = setOf("ab_loop", "quality")
+            val visibleItems = if (isRadio) {
+                allItems.filter { it.enabled && it.id !in radioOnlyHide }
+            } else {
+                allItems
             }
-            // The app's own playback (extensions, downloads, files): its equalizer, speed and silences.
-            if (nowPlaying && com.music.spotui.di.LocalPlayer.active.value) {
-                MenuRow(Icons.Outlined.GraphicEq, stringResource(R.string.equalizer_title)) {
-                    onDismiss()
-                    navController.navigate(com.music.spotui.ui.navigation.Routes.Equalizer.route)
-                }
+            val pins = MenuPins.songPins
+            val byId = visibleItems.associateBy { it.id }
+            val pinnedItems = pins.mapNotNull { byId[it] }
+            val pinnedIds = pinnedItems.map { it.id }.toSet()
+            val unpinnedItems = visibleItems.filter { it.id !in pinnedIds }
+
+            if (pinnedItems.isNotEmpty()) {
+                PinnedMenuGrid(pinnedItems, onUnpin = { MenuPins.toggleSong(context, it) }, horizontalPadding = 16.dp)
+                HorizontalDivider(color = tone(0xFF3E3E3E), thickness = 0.5.dp)
             }
-            MenuRow(Icons.Outlined.Share, stringResource(R.string.context_menu_share), enabled = hasId || isRadio) {
-                // A station has no Spotify uri: shared as plain text, never through a Spotify Code.
-                if (isRadio) com.music.spotui.radio.RadioPlayer.share(context)
-                else SpotifyCode.show(ShareTarget("spotify:track:${song.spotifyTrackId}", song.title, song.singer, song.coverUri))
-                onDismiss()
-            }
-            if (hasId && !isRadio) MenuRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) {
-                SpotifyCode.copyLink(context, "spotify:track:${song.spotifyTrackId}"); onDismiss()
-            }
-            if (nowPlaying) {
-                val active = SongPlayer.sleepEndsAt.value != null
-                MenuRow(
-                    Icons.Default.Bedtime,
-                    stringResource(R.string.context_menu_sleep_timer),
-                    tint = if (active) MenuGreen else MenuIconColor,
-                ) { showSleep = true }
-                val ab = SongPlayer.abLoop.value
-                MenuRow(
-                    Icons.Outlined.Repeat,
-                    stringResource(R.string.ab_loop_title),
-                    tint = if (ab.aMs != null || ab.bMs != null) MenuGreen else MenuIconColor,
-                ) { showAbLoop = true }
-                // The source line of the player is turned off: its sheet is here instead.
-                if (!com.music.spotui.data.preferences.PlayerSourceLinePref.shown) {
-                    MenuRow(Icons.Outlined.GraphicEq, stringResource(R.string.quality_sheet_title)) { showQuality = true }
-                }
-                MenuRow(Icons.Outlined.Analytics, stringResource(R.string.nerd_title)) { showNerd = true }
+            Spacer(Modifier.height(6.dp))
+            unpinnedItems.forEach { item ->
+                PinnableMenuRow(
+                    item = item,
+                    defaultIconTint = MenuIconColor,
+                    horizontalPadding = 16.dp,
+                    rowHeight = 56.dp,
+                    onLongPressPin = { MenuPins.toggleSong(context, it) },
+                )
             }
             // Entries from extensions (menu.items), after the app's own; each names its extension.
             if (hasId) com.music.spotui.extensions.ExtensionMenuEntries(

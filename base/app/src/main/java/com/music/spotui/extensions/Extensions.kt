@@ -106,7 +106,7 @@ object Extensions {
      * a source whose server timed out held the tap silent 12 s, up to [AUDIO_MS]). The extension
      * is asked again for the next songs; one timing out several times in a row is set aside a while.
      */
-    const val PICK_AUDIO_MS = 3_000L
+    const val PICK_AUDIO_MS = 6_500L
     /** A download-source hook call (an extension may try several places). */
     const val DOWNLOAD_MS = HookBudgets.DOWNLOAD
     private const val TRACK_MS = HookBudgets.TRACK
@@ -162,6 +162,57 @@ object Extensions {
     private val logs = ConcurrentHashMap<String, ExtensionLog>()
     private val failures = FailureCounter()
 
+    /**
+     * Default audio extensions offered on the welcome screen and installed automatically once
+     * when updating to this release (1.4.3 only). Uninstalling afterwards sticks.
+     */
+    data class DefaultExtension(val id: String, val name: String, val repo: String)
+
+    val DEFAULT_BUNDLE = listOf(
+        DefaultExtension("audio.lossless.flac", "Lossless FLAC", "gitlab:solidsnakeater/lossless-flac-myspoti"),
+        DefaultExtension("io.github.you.qobuz", "Qobuz", "github:itenai/qbz-api"),
+        DefaultExtension("io.github.prakha194.melzo.stream", "Melzo - Spotify Pro", "github:prakha194/Melzo-Extension"),
+    )
+
+    private const val AUTO_BUNDLE_PREFS = "myspoti_prefs"
+    private const val AUTO_BUNDLE_KEY_1_4_3 = "auto_bundle_1_4_3_done"
+
+    /** Installs any missing [DEFAULT_BUNDLE] extensions once when running version 1.4.3 online. */
+    suspend fun installDefaultBundle(onProgress: ((String) -> Unit)? = null): Int = withContext(Dispatchers.IO) {
+        var added = 0
+        for (def in DEFAULT_BUNDLE) {
+            if (_registry.value.find(def.id) != null) continue
+            onProgress?.invoke(def.name)
+            runCatching {
+                val repo = app.myspoti.extensions.GitHubRepo.parse(def.repo) ?: return@runCatching
+                val fetched = ExtensionUpdates.fromGitHub(repo)
+                val grants = Grants.keys(fetched.pkg.manifest)
+                install(
+                    fetched.zip, fetched.pkg, grants,
+                    fetched.origin?.page() ?: def.repo,
+                    origin = fetched.origin,
+                )
+                added++
+            }.onFailure { AppLog.d("ext: default bundle ${def.name} failed: ${it.message}") }
+        }
+        added
+    }
+
+    private suspend fun installBundledDefaultsIfNeeded() {
+        if (app.myspoti.engine.BuildConfig.VERSION_NAME != "1.4.3") return
+        val prefs = ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0)
+        if (prefs.getBoolean(AUTO_BUNDLE_KEY_1_4_3, false)) return
+        if (!isOnline()) return
+        val missingBefore = DEFAULT_BUNDLE.any { _registry.value.find(it.id) == null }
+        if (!missingBefore) {
+            prefs.edit().putBoolean(AUTO_BUNDLE_KEY_1_4_3, true).apply()
+            return
+        }
+        installDefaultBundle()
+        // Mark done only after running online so a user who uninstalls any extension keeps it removed.
+        prefs.edit().putBoolean(AUTO_BUNDLE_KEY_1_4_3, true).apply()
+    }
+
     val isReady: Boolean get() = ::dir.isInitialized
 
     fun init(application: Application) {
@@ -198,6 +249,7 @@ object Extensions {
             started.complete(Unit)
             refreshProvided()
             probeAll()
+            installBundledDefaultsIfNeeded()
             ExtensionUpdates.daily()
         }
         watchTracks()
@@ -984,7 +1036,11 @@ object Extensions {
         // A source cut short because one above it answered was not needed.
         val all = skipped + asked.map { (id, _) -> answers[id] ?: PlayAttempt.Ask(id, Outcome.Skipped().key, ms, "not needed: another source answered first") }
         if (found == null) {
-            AppLog.d("audio: no extension had $label ($ms ms)"); if (!noIsrcCold) misses.record(track.id, ahead)
+            // Only record a short-lived miss when sources actually answered "not found" — never when
+            // cancelled, timed out, or still cold-starting (which wrongly held Melzo silent after launch).
+            val transient = answers.values.any { it.outcome != Outcome.NotFound.key }
+            AppLog.d("audio: no extension had $label ($ms ms, transient=$transient)")
+            if (!noIsrcCold && !transient) misses.record(track.id, ahead)
             attempts.update(attempt) { it.copy(asked = all, fallback = "Spotify: no extension had it") }
             return null
         }
@@ -1083,8 +1139,8 @@ object Extensions {
             p.edit().putString(id, isrc).apply()
         }
     }
-    private const val ISRC_WAIT_MS = 10_000L
-    private const val ISRC_COLD_WAIT_MS = 2_500L
+    private const val ISRC_WAIT_MS = 650L
+    private const val ISRC_COLD_WAIT_MS = 450L
 
     /** For the player's loading thread (never the main one). */
     fun audioBlocking(track: TrackInfo, ahead: Boolean = false): AudioStream? = runBlocking(Dispatchers.IO) { audio(track, ahead = ahead) }
@@ -1368,10 +1424,10 @@ object Extensions {
             while (true) {
                 // Once a second while something plays; nothing playing (stopped for 3 s), every 3 s.
                 kotlinx.coroutines.delay(if (idle >= 3) 3_000 else 1_000)
-                if (runtimes.values.none { it.listens(ExtensionRuntime.EVENT_PLAYBACK) }) {
+                val hasExtListener = runtimes.values.any { it.listens(ExtensionRuntime.EVENT_PLAYBACK) }
+                if (!hasExtListener) {
                     if (listening) { playback.observe(null, System.currentTimeMillis()); listening = false }
-                    // No extension listens (the usual case): a look every ten seconds for one that
-                    // starts to, not a wake of the main thread every second for as long as the app lives.
+                    // No extension listens: check every ten seconds.
                     kotlinx.coroutines.delay(NO_LISTENER_MS)
                     continue
                 }
@@ -1380,7 +1436,9 @@ object Extensions {
                 // A blank moment between two songs is not a stop: three seconds of nothing is.
                 idle = if (snap == null) idle + 1 else 0
                 if (snap == null && idle < 3) continue
-                playback.observe(snap, System.currentTimeMillis()).forEach { playbackOut.trySend(it.toJson()) }
+                playback.observe(snap, System.currentTimeMillis()).forEach { ev ->
+                    playbackOut.trySend(ev.toJson())
+                }
             }
         }
     }

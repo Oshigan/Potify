@@ -72,7 +72,12 @@ object ExtStreamCache {
         }
         override fun getUri(): Uri? = active.uri
         override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
-        override fun close() { opened = null; active.close() }
+        override fun close() {
+            val wasCached = active !== plain
+            opened = null
+            active.close()
+            if (wasCached) CachedSongsStore.bump()
+        }
     }
 
     /** Encoded file identity, deliberately not the track-level analysis identity. */
@@ -89,12 +94,17 @@ object ExtStreamCache {
      * frames no longer matched its header, read as one 11 MB frame, and the song stopped (heard as a
      * cut, the player then asking the extension again). Returns whether it was dropped.
      */
-    fun answered(context: Context, trackId: String, stream: app.myspoti.extensions.AudioStream): Boolean {
+    /** Track id currently playing in LocalPlayer (set by LocalPlayer to avoid coupling or Graph init). */
+    @Volatile var activeTrackId: String? = null
+
+    fun answered(context: Context, trackId: String, stream: app.myspoti.extensions.AudioStream, protectActive: Boolean = true): Boolean {
         if (trackId.isBlank()) return false
         val prefs = context.getSharedPreferences(IDENTITIES, Context.MODE_PRIVATE)
         val now = identity(stream)
         val before = prefs.getString(trackId, null)
         if (!mustDrop(before, now)) return false
+        // Never wipe a track's SimpleCache resource while LocalPlayer is actively reading it.
+        if (protectActive && activeTrackId == trackId) return false
         val edit = prefs.edit()
         if (prefs.all.size >= IDENTITIES_MAX) edit.clear()
         edit.putString(trackId, now).apply()
@@ -116,10 +126,11 @@ object ExtStreamCache {
     fun cacheAhead(context: Context, uri: Uri, keepGoing: () -> Boolean) {
         if (uri.scheme != ExtensionAudio.SCHEME) return
         val cap = com.music.spotui.data.AppStorage.mediaCacheLimit() / 2
+        if (cap <= 0L) return
         val spec = DataSpec.Builder().setUri(uri).setLength(cap).build()
         val writer = CacheWriter(cached(context).createDataSource(), spec, null) { _, _, _ -> }
         val watch = Thread {
-            while (keepGoing()) runCatching { Thread.sleep(250) }.onFailure { return@Thread }
+            while (keepGoing()) runCatching { Thread.sleep(150) }.onFailure { return@Thread }
             writer.cancel()
         }.apply { isDaemon = true; name = "ext-cache-watch"; start() }
         try { writer.cache() } finally { watch.interrupt() }

@@ -196,6 +196,8 @@ fun SweptLyricLine(
     laneLocked: Boolean = false,
     /** What the words are set in. */
     color: Color = Color.White,
+    /** Draw Genius-style dotted underline right below each line's baseline. */
+    annotatedUnderline: Boolean = false,
 ) {
     var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
 
@@ -297,9 +299,32 @@ fun SweptLyricLine(
         }
     }
 
+    val underline = if (!annotatedUnderline) Modifier else Modifier.drawWithContent {
+        val t = layout
+        if (t != null) {
+            val dot = 2.dp.toPx()
+            val inset = glowRoom.toPx()
+            val effect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(0.01f, dot * 2.5f))
+            val lineColor = color.copy(alpha = (dimAlpha + 0.2f).coerceAtMost(0.65f))
+            val rightAligned = alignsRight(line.text, alignEnd, laneLocked)
+            val xOff = if (rightAligned) (size.width - inset * 2f - t.size.width).coerceAtLeast(0f) else 0f
+            for (r in 0 until t.lineCount) {
+                val y = inset + t.getLineBaseline(r) + 4.5.dp.toPx()
+                drawLine(
+                    lineColor,
+                    Offset(inset + xOff + t.getLineLeft(r), y),
+                    Offset(inset + xOff + t.getLineRight(r), y),
+                    strokeWidth = dot,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    pathEffect = effect,
+                )
+            }
+        }
+        drawContent()
+    }
     val right = alignsRight(line.text, alignEnd, laneLocked)
     Box(
-        modifier,
+        modifier.then(underline),
         contentAlignment = if (right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft,
     ) {
         Text(

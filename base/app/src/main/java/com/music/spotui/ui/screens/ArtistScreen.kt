@@ -286,7 +286,7 @@ private fun ArtistOverviewContent(
                     if (overview.verified) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(18.dp).clip(CircleShape).background(SpotifyGreen),
+                            modifier = Modifier.size(18.dp).clip(CircleShape).background(AppAccent),
                         ) {
                             Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(13.dp))
                         }
@@ -384,8 +384,7 @@ private fun ArtistOverviewContent(
                             }
                         }
                         .size(56.dp)
-                        .clip(CircleShape)
-                        .background(SpotifyGreen)
+                        .clip(CircleShape).background(AppAccent)
                         ,
                         contentAlignment = Alignment.Center,
                     ) {
@@ -917,7 +916,7 @@ private fun ReleaseFilterChip(label: String, selected: Boolean, onClick: () -> U
         contentAlignment = Alignment.Center,
         modifier = Modifier.pressable(0.96f) { onClick() }
             .clip(RoundedCornerShape(50))
-            .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+            .background(if (selected) AppAccent else tone(0xFF2A2A2A))
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Text(

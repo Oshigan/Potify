@@ -39,5 +39,10 @@ class SettingsSearchTest {
         assertEquals("6", place(SettingsSearch.classic, app.myspoti.engine.R.string.settings_connect_mirror_title))
         assertEquals("6", place(SettingsSearch.classic, app.myspoti.engine.R.string.pass_receive))
         assertEquals("7", place(SettingsSearch.classic, app.myspoti.engine.R.string.live_radio_settings_title))
+        assertEquals("7", place(SettingsSearch.classic, app.myspoti.engine.R.string.live_radio_allow_http_title))
+        assertEquals("3", place(SettingsSearch.classic, app.myspoti.engine.R.string.settings_storage_media_cache))
+        assertEquals("4", place(SettingsSearch.classic, app.myspoti.engine.R.string.settings_player_mini_lyrics_title))
+        assertEquals("5", place(SettingsSearch.classic, app.myspoti.engine.R.string.about_donate_title))
+        assertEquals("1", place(SettingsSearch.classic, app.myspoti.engine.R.string.extensions_auto_update_title))
     }
 }

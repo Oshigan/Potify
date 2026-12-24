@@ -32,7 +32,7 @@ class LyricsViewModel constructor() : ViewModel() {
 
     companion object {
         /** How many consecutive lines one share takes (Spotify's own card takes five). */
-        const val MAX_SHARED_LINES = 6
+        const val MAX_SHARED_LINES = 5
 
         /** Whether [source] is [target]'s language, regions apart: nothing to translate then. */
         fun sameLanguage(source: String?, target: String): Boolean =

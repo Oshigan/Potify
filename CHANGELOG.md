@@ -2,6 +2,23 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.3
+
+### What's new
+
+#### Features
+- **Cached Songs & Smarter Offline Downloads**: Added the **Cached** Library folder with an **Auto** or custom cache limit (evicting oldest tracks instead of wiping everything), instant local Cache-to-Downloads saving with partial HTTP Range resume, bottom-up **⋮** menus, swipe-down search, sort controls, and updated **Downloads**, **Cached**, and **Your Episodes** artwork.
+- **Redesigned Podcasts & Free Audiobooks**: Refreshed show, episode, and audiobook screens, added a **Free / Free + Paid** audiobook mode in Settings (default **Free**, via LibriVox), and rebuilt the podcast player with short-paragraph live read-along captions (forward-only square highlight and distinct played vs. upcoming colors) plus scrollable About cards.
+- **Equalizer, Pinned Menus & Default Extensions**: Added a curve **Equalizer**, hidden long-press pinning (`2×3` grid, up to 6 actions) in song and playlist **⋮** menus, an **Auto-update extensions** toggle, a **Donate** option in **Settings → About**, an unmatched-tracks list for **Liked Music Sync**, and one-time bundled **Lossless FLAC**, **Qobuz**, and **Melzo - Spotify Pro** setup/update installs.
+
+#### UI & Polish
+- **Lyrics, Share Cards & Welcome Screen**: Added a **Genius** toggle in the lyrics **⋮** menu, Spotify-style line selection and suggestions, dynamic quote font sizing, background-derived shading for inactive and backing-vocal lines, smoother Apple Music & Spotify line transitions (with dotted Genius underlines below text), redesigned stats share cards, and an aurora-glow **Welcome** screen with dynamic album columns and calmer glass waves.
+- **Live Radio, Extensions & Updater**: Streamlined **Live Radio** (removed top cover, added swipe-down search, redesigned heart icon, added region picker with India and type filters, hid non-working menu items), decluttered extension pages (pinned risk checkbox with scroll cue, collapsible details and logs, icon-toggled search, hyphen normalization, full multi-sentence translation), and added formatted Markdown update notes.
+
+#### Bug Fixes
+- **Playback, Auto-play & Prefetch**: Fixed unexpected auto-play/auto-resume after pausing or when extensions reload, fixed mid-song restarts/skips/pauses and stale podcast metadata when switching episodes, prevented next-song prefetch from slowing current-song fetches or active downloads, and improved extension racing, cold Melzo matching, and search speed.
+- **Library, Queue & Settings**: Hid **Your Episodes** when no episode is saved (while keeping it under **Podcasts** and **Saved in** when populated), fixed live Queue shuffle updates, **Settings** search scrolling and one-shot highlighting (clearing behind the miniplayer and resetting on back/re-search), **Liked Songs** filters, **Home** shelf parity, and **Live Radio** favorite drag jumping.
+
 ## 1.4.2
 
 ### What's new

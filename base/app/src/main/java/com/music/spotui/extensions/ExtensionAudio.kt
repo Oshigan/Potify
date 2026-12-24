@@ -93,7 +93,7 @@ object ExtensionAudio {
      */
     private object Saved {
         private const val PREFS = "extension_answers"
-        private const val MAX = 4
+        private const val MAX = 16
         private val prefs get() = com.music.spotui.di.Graph.app.getSharedPreferences(PREFS, 0)
         @Volatile private var loaded = false
 
@@ -181,6 +181,7 @@ object ExtensionAudio {
     private const val START_WAIT_MS = 5_000L
     /** Taps being answered ([playList]): asking ahead waits, the extension's one thread is theirs. */
     private val picking = java.util.concurrent.atomic.AtomicInteger()
+    internal val isResolvingCurrent: Boolean get() = picking.get() > 0
 
     /**
      * A page just opened: the first of its [songs] are asked ahead, and a DASH answer's index and
@@ -198,13 +199,14 @@ object ExtensionAudio {
             .forEach { s ->
                 // A tap came meanwhile: its song is asked, not these (a slow source held the tap
                 // behind three asks ahead of up to 15 s each, seen with a large Liked Songs).
-                if (picking.get() > 0) return
+                if (picking.get() > 0 || com.music.spotui.data.offline.OfflineDownloader.hasActiveDownloads) return
                 if (!warming.add(s.spotifyTrackId)) return@forEach
                 try {
                     val a = withContext(Dispatchers.IO) {
                         Extensions.audio(Extensions.trackInfo(s.spotifyTrackId, s.title, s.singer, s.album, s.durationMs.toLong(), s.coverUri), timeoutMs = Extensions.PICK_AUDIO_MS)
                     } ?: return@forEach
                     keep(s.spotifyTrackId, a)
+                    com.music.spotui.data.offline.CachedSongsStore.record(com.music.spotui.di.Graph.app, s)
                     a.manifest?.let { m ->
                         withContext(Dispatchers.IO) {
                             runCatching { com.music.spotui.data.offline.DashLive.open(m, a.headers, com.music.spotui.data.offline.OfflineDownloader.DownloadUa).warm() }
@@ -255,7 +257,13 @@ object ExtensionAudio {
         val mine = java.util.concurrent.CompletableFuture<AudioStream?>()
         asking[key] = mine
         return try {
-            Extensions.audioBlocking(track(u), ahead)?.also { keep(key, it) }.also { mine.complete(it) }
+            val info = track(u)
+            Extensions.audioBlocking(info, ahead)?.also {
+                keep(key, it)
+                com.music.spotui.data.offline.CachedSongsStore.recordMeta(
+                    com.music.spotui.di.Graph.app, key, info.title, info.artist, info.album.orEmpty(), u.getQueryParameter("cover").orEmpty(), info.durationMs,
+                )
+            }.also { mine.complete(it) }
         } catch (t: Throwable) {
             mine.complete(null); throw t
         } finally {
@@ -299,7 +307,7 @@ object ExtensionAudio {
             val wasStarting = Extensions.starting()
             val info = Extensions.trackInfo(picked.spotifyTrackId, picked.title, picked.singer, picked.album, picked.durationMs.toLong(), picked.coverUri)
             val first = try {
-                cached ?: withTimeoutOrNull(Extensions.PICK_AUDIO_MS + 1_000) {
+                cached ?: withTimeoutOrNull(Extensions.PICK_AUDIO_MS + 2_000L) {
                     Extensions.audio(info, timeoutMs = Extensions.AUDIO_MS)
                         ?: if (wasStarting && Extensions.awaitStarted(START_WAIT_MS)) Extensions.audio(info, timeoutMs = Extensions.AUDIO_MS) else null
                 }
@@ -308,6 +316,7 @@ object ExtensionAudio {
                 return false
             }
             if (cached == null) withContext(Dispatchers.Main) { if (isLatest()) keep(picked.spotifyTrackId, first) }
+            com.music.spotui.data.offline.CachedSongsStore.record(com.music.spotui.di.Graph.app, picked)
         }
         // A newer tap answered meanwhile: nothing to build. The queue of a list of thousands (Liked
         // Songs) is built off the main thread: built on it, it held the screen until an ANR (#.money0).

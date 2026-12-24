@@ -142,18 +142,28 @@ fun ExtensionsScreen(navController: NavController) {
     val hasStoreEntries = remember(repos, storeSources, discovered) {
         storeSources.any { repos[it]?.catalog?.extensions?.any { e -> !ExtensionStore.isYouTubeAccountEntry(e) } == true } || discovered.isNotEmpty()
     }
-    val showSearchBar = tab == 1 || hasStoreEntries || searchOpen || query.isNotEmpty()
+    val showSearchBar = searchOpen || query.isNotEmpty()
+
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) runCatching { searchFocus.requestFocus() }
+    }
 
     Page(
         R.string.extensions_title,
         navController,
         onSearch = {
-            searchOpen = true
-            runCatching { searchFocus.requestFocus() }
+            if (showSearchBar && query.isEmpty()) {
+                searchOpen = false
+            } else {
+                searchOpen = true
+                runCatching { searchFocus.requestFocus() }
+            }
         },
         top = { Tabs(tab, updates.size) { tab = it } },
     ) {
-        if (showSearchBar) SearchField(query, searchFocus) { query = it }
+        androidx.compose.animation.AnimatedVisibility(visible = showSearchBar) {
+            SearchField(query, searchFocus) { query = it }
+        }
         Text(
             text = stringResource(R.string.extensions_performance_warning),
             color = AppMuted,
@@ -220,6 +230,42 @@ fun ExtensionsScreen(navController: NavController) {
             }
             if (registry.extensions.isEmpty()) {
                 InstalledEmptyState(onBrowse = { tab = 0 })
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(tone(0xFF171717))
+                        .border(1.dp, tone(0xFF282828), RoundedCornerShape(14.dp))
+                        .clickable {
+                            com.music.spotui.extensions.ExtensionUpdates.setAutoUpdate(
+                                ctx, !com.music.spotui.extensions.ExtensionUpdates.autoUpdate,
+                            )
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            stringResource(R.string.extensions_auto_update_title),
+                            color = AppText,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            stringResource(R.string.extensions_auto_update_detail),
+                            color = AppMuted,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = com.music.spotui.extensions.ExtensionUpdates.autoUpdate,
+                        onCheckedChange = { com.music.spotui.extensions.ExtensionUpdates.setAutoUpdate(ctx, it) },
+                    )
+                }
             }
             // A source that said its account needs a sign-in: its page, where the extension offers it.
             signIns.forEach { (id, detail) ->
@@ -235,10 +281,11 @@ fun ExtensionsScreen(navController: NavController) {
                     }
                 }
             }
-            // By area: the extensions acting there, in order; an area without any is not listed.
+            // Show each installed extension once (under its primary area) while keeping Area.group intact for priority lookups.
             val grouped = remember(registry) { Extensions.byArea() }
+            val shownExtIds = HashSet<String>()
             grouped.forEach { (area, list) ->
-                val shown = list.filter(matches)
+                val shown = list.filter { e -> matches(e) && shownExtIds.add(e.id) }
                 if (shown.isNotEmpty()) AreaSection(area, shown, errors, statuses, updates, enable,
                     onOpen = { navController.navigate(installedRoute(it)) })
             }
@@ -328,33 +375,33 @@ private fun SearchField(query: String, focus: FocusRequester = remember { FocusR
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp)
-            .height(48.dp)
-            .clip(RoundedCornerShape(50))
-            .background(tone(0xFF1B1B1B))
-            .border(1.dp, tone(0xFF2E2E2E), RoundedCornerShape(50))
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .height(52.dp)
+            .background(tone(0xFF2A2A2A))
+            .padding(horizontal = 12.dp),
     ) {
-        Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, tint = AppMuted, modifier = Modifier.size(20.dp))
+        Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, tint = AppText)
         TextField(
             value = query,
             onValueChange = onChange,
             singleLine = true,
             textStyle = TextStyle.Default.copy(
-                fontSize = 15.sp,
+                fontSize = 16.sp,
                 color = AppText,
+                fontWeight = FontWeight(500),
                 fontFamily = com.music.spotui.ui.theme.AppSans,
             ),
             placeholder = {
                 Text(
                     stringResource(R.string.extensions_search),
                     color = AppMuted,
-                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
-            trailingIcon = if (query.isEmpty()) null else { { SearchClearButton(focus, AppMuted) { onChange("") } } },
+            trailingIcon = if (query.isEmpty()) null else { { SearchClearButton(focus, AppText) { onChange("") } } },
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent,
                 unfocusedContainerColor = Color.Transparent,
@@ -389,7 +436,7 @@ private fun CategoryChips(categories: List<Category>, selected: Category?, onSel
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(if (on) chipOn else chipOff)
-                    .then(if (on) Modifier else Modifier.border(1.dp, tone(0xFF3E3E3E), RoundedCornerShape(50)))
+                    .then(if (!on) Modifier.border(1.dp, tone(0xFF3E3E3E), RoundedCornerShape(50)) else Modifier)
                     .clickable { onSelect(if (on) null else c) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
@@ -552,7 +599,7 @@ private fun StoreRow(
         else -> null
     }
     val tr = rememberDescriptionTranslation(if (notWorkingReason == null) e.description else "")
-    val displaySummary = if (e.description.isNotBlank()) tr.text else rawSummary
+    val displaySummary = (if (e.description.isNotBlank()) tr.text else rawSummary).cleanExtDashes()
     val lineText = if (displaySummary.isNotBlank()) "$displaySummary · $versionTag" else versionTag
     val showDisabledToast: () -> Unit = {
         Toast.makeText(ctx, notWorkingReason ?: ctx.getString(R.string.extension_not_working), Toast.LENGTH_SHORT).show()
@@ -569,7 +616,7 @@ private fun StoreRow(
     ) {
         ExtIcon(e.id, e.name, iconOf(repo, e), null, size = 48.dp)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(e.name, color = if (notWorkingReason != null) AppMuted else AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(e.name.cleanExtDashes(), color = if (notWorkingReason != null) AppMuted else AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             when {
                 notWorkingReason != null -> Text(
                     notWorkingReason,
@@ -727,7 +774,7 @@ private fun InstalledRow(e: InstalledExtension, error: String?, status: app.mysp
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        e.name,
+                        e.name.cleanExtDashes(),
                         color = if (notWorkingReason == null && e.enabled) AppText else AppMuted,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -743,7 +790,7 @@ private fun InstalledRow(e: InstalledExtension, error: String?, status: app.mysp
                     notWorkingReason != null -> Text(notWorkingReason, color = AppMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     !e.enabled -> Text(stringResource(R.string.extension_off), color = AppMuted, fontSize = 12.sp)
                     else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        val shown = tr.text.ifBlank { authorLine(e.author, e.origin?.repo) }
+                        val shown = tr.text.ifBlank { authorLine(e.author, e.origin?.repo) }.cleanExtDashes()
                         Text(shown, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (tr.eligible) {
                             Spacer(Modifier.width(4.dp))
@@ -758,7 +805,7 @@ private fun InstalledRow(e: InstalledExtension, error: String?, status: app.mysp
         IconButton(onClick = { askUninstall = true }) {
             Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.extension_uninstall), tint = AppMuted)
         }
-        Switch(
+        androidx.compose.material3.Switch(
             checked = e.enabled,
             onCheckedChange = { want ->
                 if (want && notWorkingReason != null && com.music.spotui.extensions.ExtensionUpdates.blocked(e.id, e.sha256) != null) {

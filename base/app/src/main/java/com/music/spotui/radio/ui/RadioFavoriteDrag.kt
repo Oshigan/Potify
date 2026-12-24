@@ -149,9 +149,11 @@ fun rememberRadioFavoriteDrag(listState: LazyListState, keyOf: (String) -> Strin
 fun LazyItemScope.movableFavorite(drag: RadioFavoriteDrag, id: String, lifted: Color): Modifier {
     val held = drag.dragged == id
     val still = com.music.spotui.ui.look.rememberReduceMotion()
+    // Only animate placement while an actual drag reorder is in progress so toggling drag mode never jumps rows.
+    val animateMoves = !held && !still && drag.order != null
     return Modifier
         .animateItem(fadeInSpec = null, fadeOutSpec = null,
-            placementSpec = if (held || still) null else spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold))
+            placementSpec = if (animateMoves) spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold) else null)
         .zIndex(if (held) 1f else 0f)
         .graphicsLayer { translationY = if (held) drag.offset else 0f }
         .background(if (held) lifted else Color.Transparent)

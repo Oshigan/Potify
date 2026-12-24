@@ -1,6 +1,9 @@
 package com.music.spotui.radio
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -39,6 +42,51 @@ data class RadioStation(
 )
 
 data class RadioTag(val name: String, val stationCount: Int)
+
+/**
+ * A selectable region preset in Live Radio: either [code] == "" (All), a single ISO 3166-1
+ * alpha-2 country code (e.g. "IN", "US"), or a macro-region spanning several [countries]
+ * queried in parallel (e.g. "WEST", "EUROPE", "ASIA").
+ */
+data class RadioRegion(
+    val code: String,
+    val label: String,
+    val countries: List<String> = if (code.isBlank()) emptyList() else listOf(code),
+)
+
+val RADIO_REGIONS: List<RadioRegion> = listOf(
+    RadioRegion("", "All"),
+    RadioRegion("IN", "India"),
+    RadioRegion("US", "United States"),
+    RadioRegion("GB", "United Kingdom"),
+    RadioRegion("CA", "Canada"),
+    RadioRegion("AU", "Australia"),
+    RadioRegion("WEST", "West", listOf("US", "CA", "GB", "DE", "FR", "AU")),
+    RadioRegion("EUROPE", "Europe", listOf("GB", "DE", "FR", "ES", "IT", "NL")),
+    RadioRegion("ASIA", "Asia", listOf("IN", "JP", "KR", "SG", "PH", "ID")),
+    RadioRegion("DE", "Germany"),
+    RadioRegion("FR", "France"),
+    RadioRegion("JP", "Japan"),
+    RadioRegion("KR", "South Korea"),
+    RadioRegion("BR", "Brazil"),
+    RadioRegion("MX", "Mexico"),
+    RadioRegion("ES", "Spain"),
+    RadioRegion("IT", "Italy"),
+    RadioRegion("NL", "Netherlands"),
+    RadioRegion("SE", "Sweden"),
+    RadioRegion("IE", "Ireland"),
+    RadioRegion("NZ", "New Zealand"),
+    RadioRegion("SG", "Singapore"),
+    RadioRegion("ZA", "South Africa"),
+    RadioRegion("AE", "UAE"),
+    RadioRegion("AR", "Argentina"),
+    RadioRegion("PH", "Philippines"),
+    RadioRegion("ID", "Indonesia"),
+    RadioRegion("PK", "Pakistan"),
+)
+
+internal fun radioRegionByCode(code: String): RadioRegion =
+    RADIO_REGIONS.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: RADIO_REGIONS.first()
 
 /**
  * A search's answer: the stations the app plays, and how many more matched that it cannot (an
@@ -124,25 +172,63 @@ object RadioBrowserApi {
     private fun forgetHost() { resolvedHost = null }
 
     /**
-     * Stations matching [query] (name search) and/or [tag]; [limit] at most, ordered by vote
-     * count (the directory's own measure of a station's popularity), broken streams and the
-     * ones this app cannot play (see [playable]) left out. An empty [query] with a [tag] browses
-     * that tag. Throws an [java.io.IOException] when no mirror of the directory answers.
+     * Stations matching [query] (name search), [tag], and/or [regionCode] (an ISO-2 code like "IN"
+     * or a macro-region preset from [RADIO_REGIONS] like "WEST"); [limit] at most, ordered by vote
+     * count, broken streams and unplayable streams left out. Throws [java.io.IOException] when no
+     * mirror of the directory answers.
      */
     suspend fun search(
         query: String = "",
         tag: String = "",
         limit: Int = 40,
         order: String = "votes",
+        regionCode: String = "",
     ): RadioResults = withContext(Dispatchers.IO) {
-        // Not is_https=true: the stations the app cannot play are counted (see RadioResults), so
-        // twice as many are asked for to still fill the list with the ones it can.
+        val region = radioRegionByCode(regionCode)
+        if (region.countries.size <= 1) {
+            val code = region.countries.firstOrNull().orEmpty()
+            return@withContext results(
+                getArray(searchPath(query = query, tag = tag, limit = limit * 2, order = order, countryCode = code)),
+                limit,
+            )
+        }
+        val perCountry = ((limit * 2) / region.countries.size).coerceAtLeast(12)
+        val answers = coroutineScope {
+            region.countries.map { cc ->
+                async {
+                    runCatching {
+                        results(
+                            getArray(searchPath(query = query, tag = tag, limit = perCountry, order = order, countryCode = cc)),
+                            perCountry,
+                        )
+                    }.getOrNull()
+                }
+            }.awaitAll()
+        }
+        val ok = answers.filterNotNull()
+        if (ok.isEmpty()) throw java.io.IOException("radio-browser.info did not answer")
+        val merged = ok.flatMap { it.stations }
+            .distinctBy { it.stationUuid }
+            .sortedByDescending { if (order == "clickcount") it.clickCount else it.votes }
+            .take(limit)
+        RadioResults(merged, unplayable = ok.sumOf { it.unplayable })
+    }
+
+    internal fun searchPath(
+        query: String = "",
+        tag: String = "",
+        limit: Int = 80,
+        order: String = "votes",
+        countryCode: String = "",
+    ): String {
+        // Not is_https=true: the stations the app cannot play are counted (see RadioResults).
         val params = buildString {
-            append("hidebroken=true&limit=${limit * 2}&order=${enc(order)}&reverse=true")
+            append("hidebroken=true&limit=$limit&order=${enc(order)}&reverse=true")
             if (query.isNotBlank()) append("&name=${enc(query)}")
             if (tag.isNotBlank()) append("&tag=${enc(tag)}")
+            if (countryCode.isNotBlank()) append("&countrycode=${enc(countryCode.uppercase(java.util.Locale.ROOT))}")
         }
-        results(getArray("/json/stations/search?$params"), limit)
+        return "/json/stations/search?$params"
     }
 
     /**

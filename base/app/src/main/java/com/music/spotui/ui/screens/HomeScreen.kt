@@ -216,16 +216,49 @@ fun HomeFeedContent(
     // Kept between recompositions: a new list for every one of them would restart the rows below.
     val hideDj = com.music.spotui.data.preferences.HideDjPref.hidden
     val audiobooksShown = !com.music.spotui.data.preferences.HideAudiobooksPref.on
+    val freeAudiobooksOnly = com.music.spotui.data.preferences.AudiobookModePref.freeOnly
     val podcastsShown = com.music.spotui.data.api.Features.PODCASTS
+    val homeCtx = LocalContext.current
+    val isAudiobooksTab = facet.startsWith("audiobooks")
+    val freeBookShelves by androidx.compose.runtime.produceState<List<HomeSection>>(
+        initialValue = if (freeAudiobooksOnly && audiobooksShown) {
+            com.music.spotui.audiobook.FreeAudiobooks.cachedShelves(homeCtx).orEmpty()
+        } else emptyList(),
+        freeAudiobooksOnly,
+        audiobooksShown,
+        isAudiobooksTab,
+    ) {
+        if (freeAudiobooksOnly && audiobooksShown) {
+            value = com.music.spotui.audiobook.FreeAudiobooks.freeShelves(homeCtx)
+        } else {
+            value = emptyList()
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(podcastsShown, audiobooksShown, facet) {
         val parent = com.music.spotui.data.entity.HomeSubChips.parentOf(facet) ?: facet
         if ((!podcastsShown && parent == "podcasts-chip") || (!audiobooksShown && parent == "audiobooks-chip")) {
             onFacet("")
         }
     }
-    val sections = remember(feed, hideDj, podcastsShown, audiobooksShown) {
-        val all = feed.sections.withoutPodcastShows().withoutUpcomingReleases()
-        if (hideDj && feed.provider == "spotify") all.withoutDj() else all
+    val sections = remember(feed, hideDj, podcastsShown, audiobooksShown, freeAudiobooksOnly, isAudiobooksTab, freeBookShelves) {
+        if (isAudiobooksTab && freeAudiobooksOnly) {
+            freeBookShelves
+        } else {
+            val base = feed.sections.withoutPodcastShows().withoutUpcomingReleases()
+            val cleaned = if (freeAudiobooksOnly) {
+                base.map { s ->
+                    s.copy(items = s.items.filterNot { item ->
+                        item is HomeItem.Show &&
+                            (item.uri.startsWith("spotify:audiobook:") || item.uri.startsWith("spotify:chapter:")) &&
+                            !item.id.startsWith(com.music.spotui.audiobook.FreeAudiobooks.LV_PREFIX)
+                    })
+                }.filter { it.items.isNotEmpty() }
+            } else base
+            val noDj = if (hideDj && feed.provider == "spotify") cleaned.withoutDj() else cleaned
+            if (freeAudiobooksOnly && audiobooksShown && facet.isEmpty() && freeBookShelves.isNotEmpty()) {
+                noDj + freeBookShelves.first()
+            } else noDj
+        }
     }
         val untitled = remember(sections) {
             sections.takeWhile { it.title.isBlank() && it.headerTitle.isBlank() && it.headerImageUrl.isBlank() }
@@ -237,7 +270,9 @@ fun HomeFeedContent(
         }
         // Liked Songs leads the shortcuts when Spotify's grid does not carry it.
         val likedName = stringResource(R.string.collection_liked_songs_title)
-        val shortcuts = remember(gridItems, sections, facet, likedName) { homeShortcuts(gridItems, sections.isEmpty(), facet, likedName) }
+        val shortcuts = remember(gridItems, sections, facet, likedName) {
+            if (isAudiobooksTab) null else homeShortcuts(gridItems, sections.isEmpty(), facet, likedName)
+        }
     // The shortcuts at the top load in the background, ready before a tap.
     androidx.compose.runtime.LaunchedEffect(shortcuts) { prefetchHomeShortcuts(shortcuts) }
 
@@ -533,7 +568,7 @@ private fun HomePill(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .clip(shape)
-            .background(containerColor)
+            .background(if (selected) AppAccent else if (containerColor == Color.Transparent) Color.Transparent else tone(0xFF2A2A2A))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
@@ -842,7 +877,7 @@ private fun HomeFeedSection(
     val showItems = section.items.filterIsInstance<HomeItem.Show>()
     val allShows = section.items.isNotEmpty() && showItems.size == section.items.size
     if (allShows || (isShowFacet && showItems.isNotEmpty())) {
-        if (isShowFacet || showItems.size == 1) {
+        if ((isShowFacet && !isAudiobookFreeShelf(section)) || showItems.size == 1) {
             showItems.forEachIndexed { idx, showItem ->
                 PodcastAudiobookSpotlightCard(
                     navController = navController,
@@ -853,6 +888,15 @@ private fun HomeFeedSection(
                     isAudiobookHint = facet.startsWith("audiobooks"),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 )
+            }
+        } else if (isAudiobookFreeShelf(section)) {
+            val showKeys = remember(section) { uniqueKeys(showItems.map { it.uri.ifBlank { it.name } + "|" + it.imageUrl }) }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            ) {
+                items(showItems.size, key = { showKeys[it] }) { i ->
+                    HomeFeedCard(showItems[i]) { onHomeItemClick(navController, showItems[i]) }
+                }
             }
         } else {
             val showKeys = remember(section) { uniqueKeys(showItems.map { it.uri.ifBlank { it.name } + "|" + it.imageUrl }) }
@@ -1602,6 +1646,9 @@ private fun PodcastAudiobookSpotlightCard(
         }
     }
 }
+
+private fun isAudiobookFreeShelf(section: HomeSection): Boolean =
+    section.sectionUri.startsWith("potify:free-audiobooks:")
 
 private fun formatSpotifyShortDate(iso: String): String {
     if (iso.isBlank()) return ""

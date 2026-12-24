@@ -1,5 +1,6 @@
 package com.music.spotui.ui.screens
 
+
 import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -427,11 +428,6 @@ internal object StatsDrilldown {
 /** Clean borderless pill selector with smooth color transition for Listening stats time ranges. */
 @Composable
 internal fun StatsChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by androidx.compose.animation.animateColorAsState(
-        if (selected) AppAccent else tone(0xFF222222),
-        animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        label = "statsChipBg",
-    )
     val fg by androidx.compose.animation.animateColorAsState(
         if (selected) Color.Black else AppText,
         animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
@@ -445,7 +441,7 @@ internal fun StatsChip(label: String, selected: Boolean, onClick: () -> Unit) {
         maxLines = 1,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(bg)
+            .background(if (selected) AppAccent else tone(0xFF222222))
             .clickable(onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 9.dp),
     )
@@ -1186,8 +1182,13 @@ internal fun PeriodMinutesChart(period: Int, modifier: Modifier = Modifier) {
                         Modifier
                             .fillMaxWidth()
                             .height((96f * bar.minutes / max).coerceAtLeast(2f).dp)
-                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                            .background(if (i == bars.lastIndex) AppAccent else tone(0xFF535353)),
+                            .then(
+                                if (i == bars.lastIndex) {
+                                    Modifier.clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(AppAccent)
+                                } else {
+                                    Modifier.clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(tone(0xFF535353))
+                                },
+                            ),
                     )
                 }
             }
@@ -1722,7 +1723,11 @@ private fun FriendRow(f: FriendActivity, now: Long, navController: NavController
                     )
                 }
                 if (f.isNowPlaying(now)) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(AppAccent))
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape).background(AppAccent),
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.friends_now), color = AppAccent, fontSize = 12.sp, maxLines = 1)
                 } else if (f.timestampMs > 0) {

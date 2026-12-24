@@ -104,14 +104,26 @@ object RadioPlayer {
     }
 
     /**
-     * Shares the stream address the station is playing from, and nothing else (no name, no homepage):
-     * the very URL [LocalPlayer] was handed ([track]'s uri), for an HLS station its playlist.
+     * Shares both the rendered radio station card image and its stream link together so the
+     * player's Share button and the three-dot menu Share action match completely.
      */
     fun share(context: Context) {
         val station = current() ?: return
         val url = LocalPlayer.current()?.uri?.toString()?.takeIf { it.isNotBlank() } ?: station.streamUrl
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
-        context.startActivity(Intent.createChooser(send, context.getString(app.myspoti.engine.R.string.action_share_label)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val subtitle = station.tags.firstOrNull()?.ifBlank { null } ?: station.country
+        val coverUri = station.favicon.takeIf { it.isNotBlank() }
+            ?: "android.resource://${context.packageName}/drawable/live_radio_cover"
+        val chooserTitle = context.getString(app.myspoti.engine.R.string.action_share_label)
+        scope.launch {
+            com.music.spotui.ui.components.ShareCard.share(
+                context = context,
+                title = station.name,
+                artist = subtitle,
+                coverUri = coverUri,
+                chooserTitle = chooserTitle,
+                shareText = url,
+            )
+        }
     }
 
     /** The synthetic song id LocalPlayer/SongPlayer show [station] under, to match against Graph.currentSongState. */

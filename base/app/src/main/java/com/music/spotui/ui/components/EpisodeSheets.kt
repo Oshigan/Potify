@@ -134,12 +134,21 @@ fun EpisodeOptionsSheet(
                 onDismiss()
                 shareEpisode(context, song)
             }
-            SheetAction(
-                if (saved) Icons.Default.Check else Icons.Outlined.Add,
-                stringResource(if (saved) R.string.episode_unsave else R.string.episode_save),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clickable {
+                    SongPlayer.setSaved(song.spotifyUri, !saved)
+                    onDismiss()
+                }.padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
-                SongPlayer.setSaved(song.spotifyUri, !saved)
-                onDismiss()
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.episodes_cover),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(24.dp).clip(RoundedCornerShape(4.dp)),
+                )
+                Spacer(Modifier.width(14.dp))
+                Text(stringResource(if (saved) R.string.episode_unsave else R.string.episode_save), color = AppText, fontSize = 15.sp)
             }
             if (!song.isChapter) when {
                 status == OfflineStatus.Done -> SheetAction(Icons.Outlined.DeleteOutline, stringResource(R.string.episode_download_remove)) {

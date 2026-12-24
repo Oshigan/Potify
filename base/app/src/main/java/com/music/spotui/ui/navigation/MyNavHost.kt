@@ -99,6 +99,10 @@ fun MyNavHost(
             com.music.spotui.ui.screens.DownloadsScreen(navHostController)
         }
 
+        page(Routes.Cached.route){
+            com.music.spotui.ui.screens.CachedScreen(navHostController)
+        }
+
         page(Routes.HiddenSongs.route) {
             com.music.spotui.ui.screens.HiddenSongsScreen(navHostController)
         }

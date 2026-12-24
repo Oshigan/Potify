@@ -78,4 +78,19 @@ class RadioStationFilterTest {
         assertEquals(null, RadioBrowserApi.asStationUuid(id.dropLast(1)))
         assertEquals(null, RadioBrowserApi.asStationUuid(""))
     }
+
+    @Test fun regionFilterBuildsValidCountryCodeAndPresets() {
+        assertEquals("IN", radioRegionByCode("IN").code)
+        assertEquals(listOf("IN"), radioRegionByCode("in").countries)
+        assertTrue(radioRegionByCode("WEST").countries.containsAll(listOf("US", "GB", "CA")))
+        assertEquals("", radioRegionByCode("UNKNOWN").code)
+        assertTrue(
+            RadioBrowserApi.searchPath(query = "air", tag = "news", limit = 40, order = "votes", countryCode = "in")
+                .contains("&countrycode=IN"),
+        )
+        assertFalse(
+            RadioBrowserApi.searchPath(query = "jazz", countryCode = "")
+                .contains("countrycode="),
+        )
+    }
 }

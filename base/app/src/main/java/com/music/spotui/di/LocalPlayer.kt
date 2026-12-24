@@ -83,7 +83,13 @@ object LocalPlayer {
         .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
             com.music.spotui.data.offline.ExtStreamCache.Factory(Graph.app)).setLoadErrorHandlingPolicy(NoAudioNotRetried))
         .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(12_000, 30_000, 350, 1_200)
+            // Buffer ahead sequentially on ExoPlayer's single reader thread (no competing CacheWriter
+            // locks on SimpleCache): keeps playback smooth, stores settled songs for offline play,
+            // and aborts immediately when skipping rapidly.
+            .setBufferDurationsMs(15_000, 180_000, 500, 1_500)
+            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(20_000, true)
             .build())
         .build()
         // The speed and the silence skipping of the settings (the fading-out copy too: both are heard).
@@ -231,6 +237,14 @@ object LocalPlayer {
             log("state ${stateName(state)} at ${p.currentPosition} ms, item ${p.currentMediaItemIndex + 1}/${p.mediaItemCount}")
             // Casting: this player keeps the queue only, stopped; the song plays on the device.
             if (CastPlayback.active && state != Player.STATE_IDLE) { p.stop(); return }
+            if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
+                com.music.spotui.data.offline.ExtStreamCache.activeTrackId = null
+                allowAheadTransfer = false
+            } else {
+                com.music.spotui.data.offline.ExtStreamCache.activeTrackId = p.currentMediaItem?.localConfiguration?.uri
+                    ?.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment
+                allowAheadTransfer = state == Player.STATE_READY && p.totalBufferedDuration >= AHEAD_MIN_BUFFER_MS
+            }
             if (state == Player.STATE_READY) checkLength(p)
             // A station's server that closes the stream: a drop like any other, never "the end".
             val station = current()?.takeIf { it.isRadio }
@@ -283,6 +297,8 @@ object LocalPlayer {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && wentPastRepeat(p, p.previousMediaItemIndex)) return
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) startsAtZero(p)
             if (skipHidden(p, reason)) return
+            com.music.spotui.data.offline.ExtStreamCache.activeTrackId = p.currentMediaItem?.localConfiguration?.uri
+                ?.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment
             prefetchNext(p); continueIfLast(p)
         }
 
@@ -312,13 +328,14 @@ object LocalPlayer {
                 return
             }
             if (SongPlayer.playUnavailableOnSpotify(t, p.currentPosition)) return
+            val shouldPlay = p.playWhenReady
             when (errors.failed(item.toString(), p.hasNextMediaItem())) {
                 StreamErrors.Step.SKIP -> {
                     log("skipped ${t.title}: no extension had it and Spotify cannot play it now")
                     android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable_skipped, t.title), android.widget.Toast.LENGTH_SHORT).show()
                     p.seekToNextMediaItem()
                     p.prepare()
-                    p.play()
+                    if (shouldPlay) p.play()
                 }
                 else -> {
                     log("stopped on ${t.title}: it cannot be played, and the songs after it failed too or none follows")
@@ -341,47 +358,73 @@ object LocalPlayer {
     private val prefetch = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     private var ahead: kotlinx.coroutines.Job? = null
+    @Volatile private var allowAheadTransfer = false
+
+    /** Immediately cancels any in-flight next-song resolution or cache-ahead transfer. */
+    fun cancelPrefetch() {
+        allowAheadTransfer = false
+        ahead?.cancel()
+        ahead = null
+    }
 
     /**
      * Resolves the next item's audio ahead (ExtensionAudio keeps the answer for its data source),
      * and reads its start: the first bytes of a url (StreamHead), the index and first segment of a
      * DASH answer, so a skip starts at once, then the song itself into the cache (ExtStreamCache).
-     * Off a metered network only, apart from the answer and the DASH index; the next song
-     * changing abandons it.
+     * Waits until the current song is buffered and ready so prefetch never competes with or slows
+     * down the current track or active downloads; yields immediately if buffering or a user pick starts.
      */
     private fun prefetchNext(p: ExoPlayer) {
-        ahead?.cancel()
+        cancelPrefetch()
         val i = p.nextMediaItemIndex
         if (i == C.INDEX_UNSET) return
         val uri = p.getMediaItemAt(i).localConfiguration?.uri ?: return
         if (uri.scheme != com.music.spotui.extensions.ExtensionAudio.SCHEME) return
         ahead = prefetch.launch {
-            // Not at once: a song skipped in its first seconds would have cost its source an ask
-            // for nothing, and sources limit how often they are asked (the song is asked anyway
-            // when it starts).
             kotlinx.coroutines.delay(AHEAD_DELAY_MS)
+            // Wait until the current song is comfortably buffered and no tap/download needs bandwidth.
+            while (isActive) {
+                val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    exo === p && p.playbackState == Player.STATE_READY && p.totalBufferedDuration >= AHEAD_MIN_BUFFER_MS
+                }
+                val busy = com.music.spotui.extensions.ExtensionAudio.isResolvingCurrent ||
+                    com.music.spotui.data.offline.OfflineDownloader.hasActiveDownloads
+                if (ready && !busy) {
+                    allowAheadTransfer = true
+                    break
+                }
+                allowAheadTransfer = false
+                kotlinx.coroutines.delay(500L)
+            }
+            if (!isActive) return@launch
+            val keepGoing: () -> Boolean = {
+                isActive && allowAheadTransfer &&
+                    !com.music.spotui.extensions.ExtensionAudio.isResolvingCurrent &&
+                    !com.music.spotui.data.offline.OfflineDownloader.hasActiveDownloads
+            }
             // Over the network, which no player state shows: the service's Wi-Fi lock covers it.
             app.myspoti.host.android.PlaybackService.noteNetworkLoad()
             runCatching {
                 val s = com.music.spotui.extensions.ExtensionAudio.resolve(uri, ahead = true) ?: return@launch
+                if (!keepGoing()) return@launch
                 val cheap = !com.music.spotui.data.DataSaver.metered
                 if (s.manifest != null) {
                     val live = com.music.spotui.data.offline.DashLive.open(s.manifest!!, s.headers, com.music.spotui.data.offline.OfflineDownloader.DownloadUa)
-                    if (cheap && isActive) live.warm()
-                } else if (cheap && isActive) {
+                    if (cheap && keepGoing()) live.warm()
+                } else if (cheap && keepGoing()) {
                     com.music.spotui.data.offline.StreamHead.fetch(uri.lastPathSegment.orEmpty(), s.url, s.headers,
-                        System.currentTimeMillis() + s.keepMs(HEAD_KEEP_MS)) { isActive }
+                        System.currentTimeMillis() + s.keepMs(HEAD_KEEP_MS), keepGoing)
                 }
                 // The whole next song (or its start, a long one) into the cache: it plays on if
-                // the network drops meanwhile, airplane mode included (reported: the song after
-                // skipped a few seconds into a flight).
-                if (cheap && isActive && !com.music.spotui.data.DataSaver.active)
-                    com.music.spotui.data.offline.ExtStreamCache.cacheAhead(Graph.app, uri) { isActive }
+                // the network drops meanwhile, airplane mode included.
+                if (cheap && keepGoing() && !com.music.spotui.data.DataSaver.active)
+                    com.music.spotui.data.offline.ExtStreamCache.cacheAhead(Graph.app, uri, keepGoing)
             }
         }
     }
 
-    private const val AHEAD_DELAY_MS = 2_000L
+    private const val AHEAD_DELAY_MS = 6_000L
+    private const val AHEAD_MIN_BUFFER_MS = 12_000L
 
     /**
      * The audio-source extensions changed (see SongPlayer.audioSourcesChanged): the next song is
@@ -393,8 +436,11 @@ object LocalPlayer {
         errors.played()
         val item = p.currentMediaItem?.localConfiguration?.uri
         if (p.playerError != null && item?.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME) {
-            log("${current()?.title}: the audio sources changed, asked again")
-            p.prepare(); p.play()
+            // Never auto-start a paused session when an extension finishes loading or updates.
+            val shouldPlay = p.playWhenReady
+            log("${current()?.title}: the audio sources changed, asked again (play=$shouldPlay)")
+            p.prepare()
+            if (shouldPlay) p.play()
         }
         com.music.spotui.automix.AutoMix.sourcesChanged()
         autoMixSettingsChanged()
@@ -482,17 +528,21 @@ object LocalPlayer {
             log("${t.title}: its download was deleted, it plays from its source")
             // From where it was (a seek into a song whose file went reopens it).
             val at = p.currentPosition
+            val shouldPlay = p.playWhenReady
             swap(p, i, com.music.spotui.extensions.ExtensionAudio.localTrack(song))
-            p.seekTo(i, at); p.prepare(); p.play()
+            p.seekTo(i, at); p.prepare()
+            if (shouldPlay) p.play()
             return
         }
         // No retry: a file that is not there will not be on a second open.
         errors.alreadyRetried(uri.toString())
+        val shouldPlay = p.playWhenReady
         when (errors.failed(uri.toString(), p.hasNextMediaItem())) {
             StreamErrors.Step.SKIP -> {
                 log("skipped ${t.title}: its file is gone")
                 android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable_skipped, t.title), android.widget.Toast.LENGTH_SHORT).show()
-                p.seekToNextMediaItem(); p.prepare(); p.play()
+                p.seekToNextMediaItem(); p.prepare()
+                if (shouldPlay) p.play()
             }
             else -> {
                 log("stopped on ${t.title}: its file is gone, and the songs after it failed too or none follows")
@@ -510,6 +560,7 @@ object LocalPlayer {
      * is put there paused (another source picked for it while it was paused), the user's play starts it.
      */
     fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false) {
+        cancelPrefetch()
         MixedPlaylistQueue.clear()
         if (list.isEmpty()) return
         // Another song picked: repeat once was for the song left.
@@ -565,6 +616,7 @@ object LocalPlayer {
 
     /** Back to Spotify: stop and forget the local queue. */
     fun stop() {
+        cancelPrefetch()
         if (!active.value) return
         CastPlayback.stop(back = false)
         endFade()
@@ -1562,6 +1614,7 @@ object LocalPlayer {
         override fun run() {
             handler.removeCallbacks(this)
             val p = exo ?: return
+            allowAheadTransfer = p.playbackState == Player.STATE_READY && p.totalBufferedDuration >= AHEAD_MIN_BUFFER_MS / 2
             if (outgoing != null && mix == null) {
                 val t = CrossfadeRamp.progress(p.currentPosition, fadeMs)
                 p.volume = CrossfadeRamp.incomingGain(t)

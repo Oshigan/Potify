@@ -573,7 +573,12 @@ private fun PickRow(name: String, detail: String, cover: String?, onClick: () ->
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
-        if (cover == null) Image(painterResource(R.drawable.local_files_cover), null, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)))
+        if (cover == null) androidx.compose.foundation.Image(
+            painterResource(R.drawable.local_files_cover),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)),
+        )
         else GlideImage(model = cover, contentDescription = null, contentScale = ContentScale.Crop,
             loading = placeholder(R.drawable.placeholder), failure = placeholder(R.drawable.placeholder),
             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)))

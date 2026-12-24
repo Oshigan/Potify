@@ -95,7 +95,7 @@ class SpotifyFirstRouteTest {
         assertEquals(2_000L, testScheduler.currentTime)
     }
 
-    @Test fun fastLowerPriorityAnswerDoesNotTakeOverWhilePreferredSourceIsPending() = runTest {
+    @Test fun fastLowerPriorityAnswerRacesAfterGraceWindow() = runTest {
         val handoffs = mutableListOf<Pair<String, Long>>()
         spotifyFirstRoute(
             startSpotify = { handoffs += "Spotify" to testScheduler.currentTime },
@@ -108,6 +108,6 @@ class SpotifyFirstRouteTest {
             awaitPlaying = { true }, handoff = { 1_000L }, isCurrent = { true },
             startLocal = { source, _ -> handoffs += source to testScheduler.currentTime },
         )
-        assertEquals(listOf("Spotify" to 0L, "preferred" to 3_000L), handoffs)
+        assertEquals(listOf("Spotify" to 0L, "second" to 100L + HookDispatch.AUDIO_RACE_GRACE_MS), handoffs)
     }
 }

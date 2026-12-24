@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -492,7 +493,15 @@ fun PlayerScreen(navController: NavController) {
         // The content comes in after the sheet's background (see PlayerOverlay).
         val reveal = com.music.spotui.ui.navigation.LocalPlayerReveal.current
         val revealShift = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
+        val playerListState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val stickyThresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) { (pageHeight * 0.65f).roundToPx() }
+        val showScrolledHeader by remember(stickyThresholdPx) {
+            derivedStateOf {
+                playerListState.firstVisibleItemIndex > 0 || playerListState.firstVisibleItemScrollOffset > stickyThresholdPx
+            }
+        }
         androidx.compose.foundation.lazy.LazyColumn(
+            state = playerListState,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { val r = reveal(); alpha = r; translationY = (1f - r) * revealShift }
@@ -826,48 +835,100 @@ fun PlayerScreen(navController: NavController) {
                     },
                 )
 
-                // Seek bar: follows the finger while dragging, seeks once on release.
-                var isDragging by remember { mutableStateOf(false) }
-                var dragValue by remember { mutableStateOf(0f) }
-                // The outgoing song's times until half way through a crossfade, as its words.
-                val duration = outgoing?.durationMs ?: mv.duration()
-                val outgoingAt = blend?.takeIf { outgoing != null }
-                SpotifySeekBar(
-                    fraction = {
-                        frame.value // redraw each frame
-                        if (isDragging) dragValue else {
-                            val d = if (outgoingAt != null) duration else mv.duration()
-                            val at = outgoingAt?.positionMs() ?: mv.position()
-                            if (d > 0) (at.toFloat() / d).coerceIn(0f, 1f) else 0f
+                if (radioActive) {
+                    val station = com.music.spotui.radio.RadioPlayer.current()
+                    val kbps = com.music.spotui.radio.RadioStreamInfo.measured()
+                        ?: station?.bitrateKbps?.takeIf { it > 0 }
+                    val meta = listOfNotNull(
+                        station?.country?.takeIf { it.isNotBlank() },
+                        kbps?.let { "$it kbps" },
+                    ).joinToString(" · ")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .padding(top = if (shortWindow) 10.dp else 16.dp, bottom = if (shortWindow) 4.dp else 8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFF453A)),
+                            )
+                            Text(
+                                text = stringResource(R.string.live_radio_badge),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                            )
                         }
-                    },
-                    onDrag = { isDragging = true; dragValue = it },
-                    onRelease = {
-                        val target = (dragValue * mv.duration()).toLong()
-                        mv.seekTo(target)
-                        isDragging = false
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .padding(top = if (shortWindow) 6.dp else 11.dp),
-                )
-                PlayerTimeLabels(Modifier.padding(horizontal = 24.dp)) {
-                    ElapsedLabel(songPlayingState, if (isDragging) (dragValue * duration).toLong() else null,
-                        position = outgoingAt?.let { o -> { o.positionMs() } } ?: mv::position) {
-                        playerViewModel.formatDuration(it)
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                text = meta,
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Text(
-                        text = playerViewModel.formatDuration(duration.coerceAtLeast(0)),
-                        color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 13.sp,
-                        lineHeight = 14.sp,
-                        style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                } else {
+                    // Seek bar: follows the finger while dragging, seeks once on release.
+                    var isDragging by remember { mutableStateOf(false) }
+                    var dragValue by remember { mutableStateOf(0f) }
+                    // The outgoing song's times until half way through a crossfade, as its words.
+                    val duration = outgoing?.durationMs ?: mv.duration()
+                    val outgoingAt = blend?.takeIf { outgoing != null }
+                    SpotifySeekBar(
+                        fraction = {
+                            frame.value // redraw each frame
+                            if (isDragging) dragValue else {
+                                val d = if (outgoingAt != null) duration else mv.duration()
+                                val at = outgoingAt?.positionMs() ?: mv.position()
+                                if (d > 0) (at.toFloat() / d).coerceIn(0f, 1f) else 0f
+                            }
+                        },
+                        onDrag = { isDragging = true; dragValue = it },
+                        onRelease = {
+                            val target = (dragValue * mv.duration()).toLong()
+                            mv.seekTo(target)
+                            isDragging = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .padding(top = if (shortWindow) 6.dp else 11.dp),
                     )
+                    PlayerTimeLabels(Modifier.padding(horizontal = 24.dp)) {
+                        ElapsedLabel(songPlayingState, if (isDragging) (dragValue * duration).toLong() else null,
+                            position = outgoingAt?.let { o -> { o.positionMs() } } ?: mv::position) {
+                            playerViewModel.formatDuration(it)
+                        }
+                        Text(
+                            text = playerViewModel.formatDuration(duration.coerceAtLeast(0)),
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 13.sp,
+                            lineHeight = 14.sp,
+                            style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                        )
+                    }
                 }
 
-                com.music.spotui.ui.components.PlaybackSpeedNote(Color.White.copy(alpha = 0.8f), com.music.spotui.ui.theme.AppAccent,
-                    Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp))
+                if (!radioActive) {
+                    com.music.spotui.ui.components.PlaybackSpeedNote(Color.White.copy(alpha = 0.8f), com.music.spotui.ui.theme.AppAccent,
+                        Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp))
+                }
                 PlayerFull(
                     songPlayingState,
                     playerViewModel,
@@ -876,6 +937,7 @@ fun PlayerScreen(navController: NavController) {
                     repeat,
                     queueSongs,
                     compact = shortWindow,
+                    isRadio = radioActive,
                     onStepAnim = classicStepAnim,
                 )
 
@@ -942,6 +1004,60 @@ fun PlayerScreen(navController: NavController) {
                 onExpand = { if (!radioActive) showLyrics = true },
             )
         }
+        if (!immersive && !adPlaying && !radioActive && displayedTrackId.isNotBlank()) {
+            item(key = "about-artist") {
+                AboutArtistCard(
+                    trackId = displayedTrackId,
+                    fallbackArtist = songSinger,
+                    onOpenArtist = { name, id -> navController.navigate(artistRoute(name, id)) },
+                )
+            }
+        }
+        item(key = "player-bottom-space") {
+            Spacer(Modifier.navigationBarsPadding().height(24.dp))
+        }
+        }
+        // Compact miniplayer-style header pinned at the top while scrolled down to Lyrics / About the artist.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !immersive && !showLyrics && !adPlaying && showScrolledHeader,
+            enter = androidx.compose.animation.slideInVertically(tween(220)) { -it } + androidx.compose.animation.fadeIn(tween(180)),
+            exit = androidx.compose.animation.slideOutVertically(tween(180)) { -it } + androidx.compose.animation.fadeOut(tween(140)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            val currentLiked = com.music.spotui.radio.RadioPlayer.likedOr(isLiked.value)
+            ScrolledPlayerHeader(
+                title = songTitle,
+                artist = songSinger,
+                tint = dominentColor,
+                liked = currentLiked,
+                playing = songPlayingState,
+                loading = audioBuffering && !adPlaying,
+                onTapBar = { titleScope.launch { playerListState.animateScrollToItem(0) } },
+                onDevices = { showDevices = true },
+                onLike = {
+                    val wasLiked = currentLiked
+                    playerViewModel.updateLikeState(!wasLiked)
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(if (wasLiked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                },
+                onLongLike = if (SongPlayer.canLike) {
+                    {
+                        com.music.spotui.di.Haptics.confirm()
+                        showSavedIn = true
+                    }
+                } else null,
+                onPlayPause = {
+                    if (SongPlayer.isPlaying() || audioBuffering) SongPlayer.pause() else SongPlayer.play()
+                },
+                fraction = {
+                    frame.value
+                    val d = mv.duration()
+                    if (d > 0) (mv.position().toFloat() / d).coerceIn(0f, 1f) else 0f
+                },
+            )
         }
         // Immersive: one compact strip at the bottom of the full-bleed artwork, the official
         // app's collapsed layout. It swallows taps, so only the artwork leaves the mode.
@@ -1094,6 +1210,319 @@ private fun VideoFullscreen() {
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         com.music.spotui.ui.components.VideoSurface(fitHeight = true)
         com.music.spotui.ui.components.VideoFullscreenOverlay()
+    }
+}
+
+private object AboutArtistCache {
+    private val map = object : LinkedHashMap<String, app.myspoti.api.ArtistPage>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, app.myspoti.api.ArtistPage>) = size > 16
+    }
+    fun get(id: String): app.myspoti.api.ArtistPage? = synchronized(map) { map[id] }
+    fun put(id: String, page: app.myspoti.api.ArtistPage) = synchronized(map) { map[id] = page }
+}
+
+/**
+ * Sticky miniplayer bar shown above the scrolled Lyrics / About the artist cards when the main
+ * transport controls scroll off screen.
+ */
+@Composable
+private fun ScrolledPlayerHeader(
+    title: String,
+    artist: String,
+    tint: Color,
+    liked: Boolean,
+    playing: Boolean,
+    loading: Boolean,
+    onTapBar: () -> Unit,
+    onDevices: () -> Unit,
+    onLike: () -> Unit,
+    onLongLike: (() -> Unit)?,
+    onPlayPause: () -> Unit,
+    fraction: () -> Float,
+) {
+    val bg = remember(tint) {
+        androidx.compose.ui.graphics.lerp(tint, Color.Black, 0.58f).copy(alpha = 0.96f)
+    }
+    val deviceName = com.music.spotui.cast.CastPlayback.device.value?.name
+        ?: SongPlayer.activeDevice.value?.name
+    val sourceLabel = com.music.spotui.ui.components.playingSourceLabel()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(bg)
+            .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+            .statusBarsPadding(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onTapBar,
+                    )
+                    .padding(end = 8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.titleMarquee(iterations = 1),
+                ) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    if (artist.isNotBlank()) {
+                        Text(
+                            text = " • $artist",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDevices,
+                        ),
+                ) {
+                    Icon(
+                        imageVector = com.music.spotui.ui.components.activeDeviceIcon(),
+                        contentDescription = null,
+                        tint = if (deviceName != null) com.music.spotui.ui.theme.AppAccent else Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = deviceName ?: sourceLabel,
+                        color = if (deviceName != null) com.music.spotui.ui.theme.AppAccent else Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            LikeButton(
+                liked = liked,
+                size = 24.dp,
+                touch = 44.dp,
+                onLongClick = onLongLike,
+                onClick = onLike,
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .pressable(0.92f, onClick = onPlayPause),
+            ) {
+                com.music.spotui.ui.components.PlayPauseIcon(
+                    playing = playing,
+                    loading = loading,
+                    contentDescription = stringResource(if (playing) R.string.content_description_pause_button else R.string.content_description_play_button),
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .graphicsLayer()
+                .drawBehind {
+                    drawRect(Color.White.copy(alpha = 0.22f))
+                    val played = fraction().coerceIn(0f, 1f)
+                    drawRect(
+                        color = Color.White,
+                        size = androidx.compose.ui.geometry.Size(size.width * played, size.height),
+                    )
+                },
+        )
+    }
+}
+
+/**
+ * Spotify-style "About the artist" card placed below the inline Lyrics card on the player scroll.
+ * Clicking the card opens the artist's full page.
+ */
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun AboutArtistCard(
+    trackId: String,
+    fallbackArtist: String,
+    onOpenArtist: (name: String, id: String) -> Unit,
+) {
+    var artistId by remember(trackId) { mutableStateOf("") }
+    var page by remember(trackId) { mutableStateOf<app.myspoti.api.ArtistPage?>(null) }
+    var following by remember(trackId) { mutableStateOf(false) }
+
+    LaunchedEffect(trackId) {
+        val primary = com.music.spotui.ui.components.ArtistChooser.artistsOf(trackId, fallbackArtist).firstOrNull()
+        val id = primary?.uri?.substringAfterLast(':')?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        artistId = id
+        val cached = AboutArtistCache.get(id)
+        if (cached != null) {
+            page = cached
+        } else {
+            runCatching { app.myspoti.host.android.MyspotiRuntime.api.catalog.artistPage("spotify:artist:$id") }
+                .onSuccess { fetched ->
+                    AboutArtistCache.put(id, fetched)
+                    page = fetched
+                }
+        }
+        val uri = "spotify:artist:$id"
+        SongPlayer.library[uri]?.let { following = it } ?: run {
+            runCatching { SongPlayer.libraryContains(listOf(uri)) }
+                .onSuccess { res -> following = uri in res }
+        }
+    }
+
+    val loaded = page ?: return
+    val a = loaded.artist
+    val imageUrl = remember(loaded) {
+        loaded.headerImages.maxByOrNull { it.width ?: 0 }?.url
+            ?: a.images.maxByOrNull { it.width ?: 0 }?.url
+            ?: ""
+    }
+    val artistUri = "spotify:artist:$artistId"
+    val isFollowing = SongPlayer.library[artistUri] ?: following
+    val listenersText = a.monthlyListeners?.let { listeners ->
+        val compact = android.icu.text.CompactDecimalFormat
+            .getInstance(java.util.Locale.US, android.icu.text.CompactDecimalFormat.CompactStyle.SHORT)
+            .format(listeners)
+        stringResource(R.string.monthly_listeners_text, compact)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF1F1F1F))
+            .clickable { onOpenArtist(a.name, artistId) },
+    ) {
+        if (imageUrl.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.38f),
+            ) {
+                GlideImage(
+                    model = imageUrl,
+                    contentDescription = a.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(84.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent),
+                            ),
+                        ),
+                )
+                Text(
+                    text = stringResource(R.string.player_about_artist),
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        } else {
+            Text(
+                text = stringResource(R.string.player_about_artist),
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+            )
+        }
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = a.name,
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (a.verified) {
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(16.dp).clip(CircleShape).background(Color(0xFF3D91F4)),
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                            }
+                        }
+                    }
+                    if (!listenersText.isNullOrBlank()) {
+                        Text(
+                            text = listenersText,
+                            color = Color(0xFFB3B3B3),
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .pressable(0.96f) {
+                            val next = !isFollowing
+                            following = next
+                            com.music.spotui.di.Haptics.toggle(next)
+                            SongPlayer.setSaved(artistUri, next)
+                        }
+                        .clip(RoundedCornerShape(50))
+                        .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = stringResource(if (isFollowing) R.string.curation_button_following_state_text else R.string.curation_button_follow_state_text),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            loaded.biography?.trim()?.takeIf { it.isNotBlank() }?.let { bio ->
+                Text(
+                    text = bio,
+                    color = Color(0xFFB3B3B3),
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+        }
     }
 }
 
@@ -1328,7 +1757,7 @@ fun LikeButton(
                 modifier = Modifier
                     .size(size * 0.84f)
                     .graphicsLayer { scaleX = discScale; scaleY = discScale; alpha = progress.coerceIn(0f, 1f) }
-                    .background(accent, CircleShape),
+                    .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
             ) {
                 val checkAlpha = ((progress - 0.14f) / 0.42f).coerceIn(0f, 1f)
                 if (checkAlpha > 0.01f) {
@@ -1555,6 +1984,7 @@ fun PlayerFull(
     repeat: Boolean,
     queueSongs: List<SongsModel>,
     compact: Boolean = false,
+    isRadio: Boolean = false,
     onStepAnim: (Int) -> Unit = {},
 ) {
     val smartOn = SmartShuffle.on.value != null && SmartShuffle.on.value == SongPlayer.nowPlaying.value.contextUri
@@ -1562,11 +1992,8 @@ fun PlayerFull(
     val prevKickX = remember { androidx.compose.animation.core.Animatable(0f) }
     val nextKickX = remember { androidx.compose.animation.core.Animatable(0f) }
 
-
-
-
     Row(verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = if (isRadio) Arrangement.spacedBy(36.dp, Alignment.CenterHorizontally) else Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
             // Official spacing: the icons' centres sit 36dp from the edges, the row 57dp under
@@ -1576,46 +2003,49 @@ fun PlayerFull(
             .padding(start = 12.dp, end = 12.dp, top = if (compact) 8.dp else 18.dp, bottom = if (compact) 4.dp else 18.dp)
             .height(64.dp)
     ) {
-        Icon(
-            modifier = Modifier
-                .size(com.music.spotui.ui.components.MinTouch)
-                .pressable {
-                    // As in Spotify: off → shuffle → smart shuffle (playlists, Liked Songs) → off.
-                    val ctx = SongPlayer.nowPlaying.value.contextUri
-                    when {
-                        smartOn -> { SmartShuffle.on.value = null; playerViewModel.updateShuffleState(false) }
-                        shuffle && SmartShuffle.canPlay(ctx) -> {
-                            SmartShuffle.on.value = ctx
-                            android.widget.Toast.makeText(context, context.getString(R.string.smart_shuffle_on), android.widget.Toast.LENGTH_SHORT).show()
-                            smartScope.launch {
-                                if (!SmartShuffle.startFor(ctx)) {
-                                    SmartShuffle.on.value = null
-                                    android.widget.Toast.makeText(context, context.getString(R.string.page_load_failed), android.widget.Toast.LENGTH_SHORT).show()
+        if (!isRadio) {
+            Icon(
+                modifier = Modifier
+                    .size(com.music.spotui.ui.components.MinTouch)
+                    .pressable {
+                        // As in Spotify: off → shuffle → smart shuffle (playlists, Liked Songs) → off.
+                        val ctx = SongPlayer.nowPlaying.value.contextUri
+                        when {
+                            smartOn -> { SmartShuffle.on.value = null; playerViewModel.updateShuffleState(false) }
+                            shuffle && SmartShuffle.canPlay(ctx) -> {
+                                SmartShuffle.on.value = ctx
+                                android.widget.Toast.makeText(context, context.getString(R.string.smart_shuffle_on), android.widget.Toast.LENGTH_SHORT).show()
+                                smartScope.launch {
+                                    if (!SmartShuffle.startFor(ctx)) {
+                                        SmartShuffle.on.value = null
+                                        android.widget.Toast.makeText(context, context.getString(R.string.page_load_failed), android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
+                            else -> playerViewModel.updateShuffleState(!shuffle)
                         }
-                        else -> playerViewModel.updateShuffleState(!shuffle)
                     }
+                    .wrapContentSize()
+                    .size(28.dp)
+                    .drawWithContent {
+                        drawContent()
+                        if (shuffle || smartOn) drawCircle(com.music.spotui.ui.theme.AppAccent, radius = 2.dp.toPx(),
+                            center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height + 7.dp.toPx()))
+                    }
+                ,
+                tint = if (shuffle || smartOn){
+                    com.music.spotui.ui.theme.AppAccent
                 }
-                .wrapContentSize()
-                .size(28.dp)
-                .drawWithContent {
-                    drawContent()
-                    if (shuffle || smartOn) drawCircle(com.music.spotui.ui.theme.AppAccent, radius = 2.dp.toPx(),
-                        center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height + 7.dp.toPx()))
-                }
-            ,
-            tint = if (shuffle || smartOn){
-                com.music.spotui.ui.theme.AppAccent
-            }
-            else{
-                Color.White
-            },
-            // Smart shuffle has its own glyph (shuffle + sparkle), so it reads differently from plain shuffle.
-            painter = painterResource(id = if (smartOn) R.drawable.ic_shuffle_smart_active else R.drawable.ic_player_shuffle),
-            contentDescription = stringResource(when { smartOn -> R.string.notif_shuffle_disable_smart; shuffle -> R.string.notif_shuffle_disable; else -> R.string.notif_shuffle_enable }))
+                else{
+                    Color.White
+                },
+                // Smart shuffle has its own glyph (shuffle + sparkle), so it reads differently from plain shuffle.
+                painter = painterResource(id = if (smartOn) R.drawable.ic_shuffle_smart_active else R.drawable.ic_player_shuffle),
+                contentDescription = stringResource(when { smartOn -> R.string.notif_shuffle_disable_smart; shuffle -> R.string.notif_shuffle_disable; else -> R.string.notif_shuffle_enable }))
+        }
         
-        Icon(
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(com.music.spotui.ui.components.MinTouch)
                 .pressable {
@@ -1627,13 +2057,15 @@ fun PlayerFull(
                     onStepAnim(1)
                     playerViewModel.playPreviousSong(queueSongs, context)
                 }
-                .wrapContentSize()
-                .size(40.dp)
-                .graphicsLayer { translationX = prevKickX.value.dp.toPx() }
-            ,
-            tint = Color.White,
-            painter = painterResource(id = R.drawable.ic_player_back),
-            contentDescription = stringResource(R.string.np_content_desc_prev))
+                .graphicsLayer { translationX = prevKickX.value.dp.toPx() },
+        ) {
+            Icon(
+                modifier = Modifier.size(40.dp),
+                tint = Color.White,
+                painter = painterResource(id = R.drawable.ic_player_back),
+                contentDescription = stringResource(R.string.np_content_desc_prev),
+            )
+        }
         val playBuffering = SongPlayer.isBuffering && !SongPlayer.adPlaying
         androidx.compose.foundation.layout.Box(
             modifier = Modifier
@@ -1678,7 +2110,8 @@ fun PlayerFull(
                 contentDescription = stringResource(if (songPlayingState) R.string.notif_action_pause else R.string.notif_action_play))
         }
 
-        Icon(
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(com.music.spotui.ui.components.MinTouch)
                 .pressable {
@@ -1690,36 +2123,38 @@ fun PlayerFull(
                     onStepAnim(-1)
                     playerViewModel.playNextSongs(queueSongs, context)
                 }
-                .wrapContentSize()
-                .size(40.dp)
-                .graphicsLayer { translationX = nextKickX.value.dp.toPx() }
-            ,
-            tint = Color.White,
-            painter = painterResource(id = R.drawable.ic_player_skip),
-            contentDescription = stringResource(R.string.np_content_desc_next))
-        Icon(
-            modifier = Modifier
-                .size(com.music.spotui.ui.components.MinTouch)
-                .pressable {
-                    SongPlayer.cycleRepeat()
-
-
+                .graphicsLayer { translationX = nextKickX.value.dp.toPx() },
+        ) {
+            Icon(
+                modifier = Modifier.size(40.dp),
+                tint = Color.White,
+                painter = painterResource(id = R.drawable.ic_player_skip),
+                contentDescription = stringResource(R.string.np_content_desc_next),
+            )
+        }
+        if (!isRadio) {
+            Icon(
+                modifier = Modifier
+                    .size(com.music.spotui.ui.components.MinTouch)
+                    .pressable {
+                        SongPlayer.cycleRepeat()
+                    }
+                    .wrapContentSize()
+                    .size(28.dp)
+                ,
+                tint = if (repeat){
+                    com.music.spotui.ui.theme.AppAccent
                 }
-                .wrapContentSize()
-                .size(28.dp)
-            ,
-            tint = if (repeat){
-                com.music.spotui.ui.theme.AppAccent
-            }
-            else{
-                Color.White
-            },
-            painter = when (SongPlayer.repeatMode.value) {
-                2 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(PlayerIcons.repeatOne)
-                3 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(com.music.spotui.ui.components.RepeatIcons.once)
-                else -> painterResource(id = R.drawable.ic_repeat)
-            },
-            contentDescription = when (SongPlayer.repeatMode.value) { 1 -> stringResource(R.string.repeat_on); 2 -> stringResource(R.string.repeat_one); 3 -> stringResource(R.string.repeat_once); else -> stringResource(R.string.repeat_off) })
+                else{
+                    Color.White
+                },
+                painter = when (SongPlayer.repeatMode.value) {
+                    2 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(PlayerIcons.repeatOne)
+                    3 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(com.music.spotui.ui.components.RepeatIcons.once)
+                    else -> painterResource(id = R.drawable.ic_repeat)
+                },
+                contentDescription = when (SongPlayer.repeatMode.value) { 1 -> stringResource(R.string.repeat_on); 2 -> stringResource(R.string.repeat_one); 3 -> stringResource(R.string.repeat_once); else -> stringResource(R.string.repeat_off) })
+        }
     }
 }
 
@@ -1822,7 +2257,9 @@ fun PlayerConnectRow(
                         } else {
                             SongPlayer.currentTrackId.takeIf { it.isNotBlank() }?.let { "spotify:track:$it" }
                         }
-                        if (uri != null) {
+                        if (com.music.spotui.radio.RadioPlayer.current() != null) {
+                            com.music.spotui.radio.RadioPlayer.share(context)
+                        } else if (uri != null) {
                             com.music.spotui.ui.components.SpotifyCode.show(
                                 com.music.spotui.ui.components.ShareTarget(uri, title, artist, coverUri),
                             )

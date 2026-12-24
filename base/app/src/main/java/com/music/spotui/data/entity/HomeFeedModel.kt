@@ -57,14 +57,24 @@ fun List<HomeSection>.withoutPodcastShows(): List<HomeSection> =
     filterHomeShows(
         hidePodcasts = !com.music.spotui.data.api.Features.PODCASTS,
         hideAudiobooks = com.music.spotui.data.preferences.HideAudiobooksPref.on,
+        freeAudiobooksOnly = com.music.spotui.data.preferences.AudiobookModePref.freeOnly,
     )
 
 /** Spotify books and chapters have distinct URIs even though Home uses one show model. */
-fun List<HomeSection>.filterHomeShows(hidePodcasts: Boolean, hideAudiobooks: Boolean): List<HomeSection> =
-    if (!hidePodcasts && !hideAudiobooks) this
+fun List<HomeSection>.filterHomeShows(
+    hidePodcasts: Boolean,
+    hideAudiobooks: Boolean,
+    freeAudiobooksOnly: Boolean = false,
+): List<HomeSection> =
+    if (!hidePodcasts && !hideAudiobooks && !freeAudiobooksOnly) this
     else map { section ->
         section.copy(items = section.items.filterNot { item ->
-            item is HomeItem.Show && if (item.uri.startsWith("spotify:audiobook:") || item.uri.startsWith("spotify:chapter:")) hideAudiobooks else hidePodcasts
+            if (item !is HomeItem.Show) false
+            else {
+                val isBook = item.uri.startsWith("spotify:audiobook:") || item.uri.startsWith("spotify:chapter:")
+                if (isBook) hideAudiobooks || (freeAudiobooksOnly && item.isPaid)
+                else hidePodcasts
+            }
         })
     }.filter { it.items.isNotEmpty() }
 
@@ -153,6 +163,7 @@ sealed class HomeItem {
         val releaseDate: String = "",
         val durationMs: Long = 0L,
         val previewUrl: String = "",
+        val isPaid: Boolean = false,
     ) : HomeItem()
 
     @kotlinx.serialization.Serializable

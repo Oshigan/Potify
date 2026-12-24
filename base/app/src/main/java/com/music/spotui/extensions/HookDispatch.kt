@@ -19,8 +19,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * longer than its own limit.
  */
 object HookDispatch {
+    /** Grace window letting a higher-priority source finish before accepting a faster lower-priority hit. */
+    internal const val AUDIO_RACE_GRACE_MS = 1_200L
+
     suspend fun <C, R : Any> audioSource(candidates: List<C>, ask: suspend (C) -> R?): Pair<C, R>? =
-        firstInOrder(candidates, ask)
+        firstInOrderWithin(candidates, AUDIO_RACE_GRACE_MS, ask)
 
     /**
      * The first non-null answer in [candidates]' order. Answers behind it are not waited for

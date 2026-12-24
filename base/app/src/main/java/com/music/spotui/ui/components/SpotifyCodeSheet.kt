@@ -718,16 +718,31 @@ private fun LyricsSharePreviewCard(
             when {
                 lines.isNotEmpty() -> {
                     val joined = lines.joinToString("\n")
-                    val textSize = if (lines.size <= 4 && joined.length <= 120) 21.sp else 17.sp
-                    val lineHeight = if (lines.size <= 4 && joined.length <= 120) 26.sp else 22.sp
+                    val baseSize = remember(joined, lines.size) {
+                        val len = joined.length
+                        when {
+                            lines.size == 1 && len <= 45 -> 30f
+                            lines.size <= 2 && len <= 70 -> 26f
+                            lines.size <= 3 && len <= 105 -> 23f
+                            lines.size <= 4 && len <= 145 -> 20f
+                            lines.size <= 6 && len <= 210 -> 17.5f
+                            else -> 15.5f
+                        }
+                    }
+                    var fittedSize by remember(joined, lines.size) { mutableStateOf(baseSize) }
                     Text(
                         text = joined,
                         color = Color.White,
-                        fontSize = textSize,
-                        lineHeight = lineHeight,
+                        fontSize = fittedSize.sp,
+                        lineHeight = (fittedSize * 1.18f).sp,
                         fontWeight = FontWeight.ExtraBold,
-                        maxLines = 6,
+                        maxLines = 10,
                         overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { res ->
+                            if ((res.didOverflowHeight || res.hasVisualOverflow) && fittedSize > 12.5f) {
+                                fittedSize = (fittedSize - 1f).coerceAtLeast(12.5f)
+                            }
+                        },
                     )
                 }
                 loading -> Text(

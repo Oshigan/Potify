@@ -74,6 +74,10 @@ class ShowViewModel constructor(
 
     fun loadShow(showId: String) {
         if (showKey == showId) return
+        if (showId.removePrefix("spotify:audiobook:").startsWith(com.music.spotui.audiobook.FreeAudiobooks.LV_PREFIX)) {
+            showKey = showId
+            return
+        }
         showKey = showId
         previousOpened.value = PodcastPrefs.lastOpened(showId)
         filter.value = PodcastPrefs.filter(showId)

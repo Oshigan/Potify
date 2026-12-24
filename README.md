@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/amorish/Potify/releases/latest"><img src="https://raw.githubusercontent.com/rubenpgrady/get-it-on-github/refs/heads/main/get-it-on-github.png" height="54" alt="Get it on GitHub" /></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Famorish%2FPotify"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" /></a>
-  <a href="https://buymeacoffee.com/amorish"><img src="docs/brand/bmc-button.png" height="27" alt="Buy Me a Coffee" /></a>
+  <a href="https://buymeacoffee.com/amorish"><img src="docs/brand/bmc-button.png" height="54" alt="Buy Me a Coffee" /></a>
 </p>
 
 <p align="center">
@@ -34,11 +34,16 @@
 
 ## Features
 
-- **Familiar Spotify Interface** — Home shelves, Search, Your Library, playlists, podcasts, and Connect playback.
-- **Lyrics & Visual Polish** — Word-synced lyrics (`Classic` & `Apple Music` animations), animated album covers, themes, and wallpapers.
-- **Two-Way Liked Music Sync** — Sync newly liked and removed tracks cleanly between Spotify and YouTube Music, including in the background.
-- **Custom Icons & Adaptive Widget** — Switch launcher icon styles in Appearance settings and resize the Now Playing home-screen widget across 4 layouts.
-- **Extensible & Offline-Ready** — Install user extensions for downloads, additional audio sources, and lyrics, or use **No account** mode for local files.
+- **Familiar Spotify Interface** — Home shelves, Recents, Search categories, customizable Library views (list, grid, compact) with a **Pins** shelf, playlists, **Room** (Listen Together), and Connect playback.
+- **Podcasts & Free Audiobooks** — Dedicated show, episode, and audiobook pages, a podcast player with short-paragraph read-along captions, playback speed, and sleep timer, plus a **Free / Free + Paid** audiobook setting (powered by LibriVox).
+- **Live Radio** — Browse and search radio-browser.info with region (including India) and genre filters, swipe-down search, reorderable favorites, HTTP stream support, and stream quality inspection.
+- **Cached Songs & Offline Downloads** — Automatic **Cached** folder with dynamic/Auto limit and oldest-first eviction, fast Cache-to-Downloads promotion with partial HTTP Range resume, bottom-up menus, sorting, and swipe-down search.
+- **Lyrics & Share Cards** — Word-synced lyrics with **Spotify** and **Apple Music** animations, inline **Genius** toggle, smooth backing-vocal timing, background-derived color shading, dynamic quote cards, and shareable **Song** and **Listening Stats** story cards.
+- **Listening Stats & History Import** — **On Spotify** rankings with Top 5 previews alongside **On this phone** online/offline tracking and Spotify JSON history import.
+- **Audio Controls & Customization** — Curve **Equalizer**, **AutoMix** and Crossfade, long-press pinned `2×3` menu actions, animated album covers, themes, image/video wallpapers, Data Saver, and searchable **Settings** with jump-to highlight.
+- **Two-Way Liked Music Sync** — Sync newly liked and removed tracks cleanly between Spotify and YouTube Music, including in the background, with an unmatched-tracks viewer.
+- **Extensible & Offline-Ready** — Install extensions for audio sources, downloads, and lyrics with auto-update control, inline translation, bundled audio defaults on setup, formatted Markdown update notes, and **No account** mode for local files.
+- **Custom Icons & Adaptive Widget** — Switch launcher icons (including **Christmas**, **Spoty**, **OG**, and more) in Appearance settings and resize the Now Playing home-screen widget across 4 layouts.
 - **Every Form Factor** — Built for phones, tablets, Android Auto, Android TV, and Wear OS.
 
 ## Star History

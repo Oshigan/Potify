@@ -14,6 +14,10 @@ object LibraryChips {
     fun supported(chip: LibraryChip, podcasts: Boolean): Boolean =
         chip != LibraryChip.PODCASTS || podcasts
 
+    /** True for Spotify's "Your Episodes" collection row (by id or title). */
+    fun isYourEpisodes(entry: LibraryEntry, podcastIds: Set<String> = emptySet()): Boolean =
+        entry.spotifyId in podcastIds || (entry.isPlaylist && entry.name.equals("Your Episodes", ignoreCase = true))
+
     /**
      * [songIds]: the library ids of the rows that hold songs rather than a playlist (Liked Songs,
      * Local Files, Downloaded). Folders count as playlists, as they sit among them in Spotify.
@@ -21,6 +25,7 @@ object LibraryChips {
      * account's Spotify user id; "By me" keeps the playlists it owns (a folder is not owned by
      * anyone, so it is left out). Podcasts keeps the rows of [podcastIds] (Your Episodes) and
      * then every followed show of [shows], which are read apart from the library list.
+     * [showEpisodes]: hides "Your Episodes" when no episode is saved.
      */
     fun apply(
         chip: LibraryChip,
@@ -31,9 +36,12 @@ object LibraryChips {
         shows: List<LibraryEntry> = emptyList(),
         podcastIds: Set<String> = emptySet(),
         podcastsShown: Boolean = true,
+        showEpisodes: Boolean = true,
     ): Pair<List<LibraryEntry>, List<ArtistsModel>> {
-        val visibleEntries = if (podcastsShown) entries else entries.filter {
-            it.spotifyId !in podcastIds && !it.spotifyId.startsWith("show:")
+        val visibleEntries = entries.filter { e ->
+            if (!podcastsShown && (e.spotifyId in podcastIds || e.spotifyId.startsWith("show:"))) return@filter false
+            if (!showEpisodes && isYourEpisodes(e, podcastIds)) return@filter false
+            true
         }
         return when (chip) {
             LibraryChip.ALL -> visibleEntries to artists
@@ -41,7 +49,9 @@ object LibraryChips {
             LibraryChip.SONGS -> visibleEntries.filter { it.spotifyId in songIds } to emptyList()
             LibraryChip.PLAYLISTS -> visibleEntries.filter { it.spotifyId !in songIds && (it.isPlaylist || it.isFolder) } to emptyList()
             LibraryChip.BY_ME -> visibleEntries.filter { myId != null && it.ownerUri == "spotify:user:$myId" } to emptyList()
-            LibraryChip.PODCASTS -> if (!podcastsShown) emptyList<LibraryEntry>() to emptyList() else (entries.filter { it.spotifyId in podcastIds } + shows) to emptyList()
+            LibraryChip.PODCASTS -> if (!podcastsShown) emptyList<LibraryEntry>() to emptyList()
+                else (visibleEntries.filter { isYourEpisodes(it, podcastIds) } + shows)
+                    .distinctBy { it.spotifyId } to emptyList()
             LibraryChip.ALBUMS -> visibleEntries.filter { it.spotifyId !in songIds && !it.isPlaylist && !it.isFolder } to emptyList()
         }
     }

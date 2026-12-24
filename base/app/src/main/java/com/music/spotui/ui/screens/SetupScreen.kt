@@ -17,9 +17,22 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -149,8 +162,11 @@ fun SetupScreen(onDone: () -> Unit) {
     val reduce = com.music.spotui.ui.look.rememberReduceMotion()
     // Back goes to the previous step.
     androidx.activity.compose.BackHandler(enabled = index > 0) { index-- }
-    Box(Modifier.fillMaxSize().background(Color(0xFF0A0D0A))) {
-        Glow(Modifier.fillMaxSize(), alpha = 0.18f)
+    Box(Modifier.fillMaxSize().background(Color(0xFF070A08))) {
+        AuroraTopBackdrop(
+            reduceMotion = reduce,
+            modifier = Modifier.fillMaxWidth().height(420.dp).align(Alignment.TopCenter),
+        )
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             if (steps > 1) {
                 StepHeader(
@@ -210,8 +226,12 @@ internal const val STEP_ACCOUNT = 5
 @Composable
 fun AccountChoiceScreen(onBack: () -> Unit, onDone: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onBack)
-    Box(Modifier.fillMaxSize().background(Color(0xFF0A0D0A))) {
-        Glow(Modifier.fillMaxSize(), alpha = 0.18f)
+    val reduce = com.music.spotui.ui.look.rememberReduceMotion()
+    Box(Modifier.fillMaxSize().background(Color(0xFF070A08))) {
+        AuroraTopBackdrop(
+            reduceMotion = reduce,
+            modifier = Modifier.fillMaxWidth().height(420.dp).align(Alignment.TopCenter),
+        )
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             StepHeader(showBack = true, onBack = onBack, count = 0, current = 0)
             AccountStep(onNext = onDone, beforeSignIn = true, modifier = Modifier.weight(1f))
@@ -278,7 +298,7 @@ private fun AccountStep(onNext: () -> Unit, beforeSignIn: Boolean = false, modif
                 Spacer(Modifier.height(4.dp))
                 CardDetail(stringResource(R.string.settings_connect_mirror_detail), lineHeight = 18.sp)
             }
-            Switch(
+            androidx.compose.material3.Switch(
                 checked = mirror.on,
                 onCheckedChange = { mirror.set(context, it) },
             )
@@ -462,7 +482,96 @@ private fun IntroStep(onNext: () -> Unit) {
  * "Skip to Home" ends it on Home.
  */
 @Composable
+private fun AuroraTopBackdrop(reduceMotion: Boolean, modifier: Modifier = Modifier) {
+    val phase = if (reduceMotion) 0f else {
+        val infinite = rememberInfiniteTransition(label = "setupAurora")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2.0).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 15_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "auroraPhase",
+        ).value
+    }
+    Box(modifier = modifier.graphicsLayer { clip = true }) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(radius = if (reduceMotion) 0.dp else 56.dp),
+        ) {
+            val w = size.width
+            val h = size.height
+            // Layered slow-drifting aurora ribbons: muted emerald, cool teal, deep cyan-indigo.
+            val c1 = Offset(w * (0.28f + 0.16f * sin(phase)), h * (0.20f + 0.08f * cos(phase)))
+            val c2 = Offset(w * (0.74f - 0.18f * cos(phase * 0.85f)), h * (0.28f + 0.10f * sin(phase * 0.85f)))
+            val c3 = Offset(w * (0.50f + 0.14f * sin(phase + 2.1f)), h * (0.14f + 0.09f * cos(phase * 1.15f)))
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to Color(0xFF1DB954).copy(alpha = 0.44f),
+                    0.55f to Color(0xFF1DB954).copy(alpha = 0.16f),
+                    1f to Color.Transparent,
+                    center = c1,
+                    radius = w * 0.62f,
+                ),
+                center = c1,
+                radius = w * 0.62f,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to Color(0xFF0D9488).copy(alpha = 0.40f),
+                    0.55f to Color(0xFF0D9488).copy(alpha = 0.14f),
+                    1f to Color.Transparent,
+                    center = c2,
+                    radius = w * 0.58f,
+                ),
+                center = c2,
+                radius = w * 0.58f,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to Color(0xFF164E63).copy(alpha = 0.42f),
+                    0.6f to Color(0xFF0B3B38).copy(alpha = 0.12f),
+                    1f to Color.Transparent,
+                    center = c3,
+                    radius = w * 0.52f,
+                ),
+                center = c3,
+                radius = w * 0.52f,
+            )
+        }
+        // Smooth seamless fade down into the dark onboarding canvas.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.45f to Color(0xFF070A08).copy(alpha = 0.35f),
+                        0.82f to Color(0xFF070A08).copy(alpha = 0.88f),
+                        1f to Color(0xFF070A08),
+                    ),
+                ),
+        )
+    }
+}
+
+@Composable
 private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val bundle = com.music.spotui.extensions.Extensions.DEFAULT_BUNDLE
+    val allInstalled = remember {
+        bundle.all { def ->
+            com.music.spotui.extensions.Extensions.registry.value.extensions.any { it.id == def.id }
+        }
+    }
+    var installBundle by remember { mutableStateOf(!allInstalled) }
+    var installing by remember { mutableStateOf(false) }
+    var currentName by remember { mutableStateOf("") }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -472,15 +581,71 @@ private fun ExtensionsStep(onBrowse: () -> Unit, onLater: () -> Unit) {
             SetupTitle(stringResource(R.string.setup_ext_title), Modifier.riseIn(row++))
             SetupSubtitle(stringResource(R.string.setup_ext_subtitle), Modifier.riseIn(row++))
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
+        Column(
+            modifier = Modifier
+                .riseIn(row++)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(tone(0xFF141816))
+                .border(1.dp, if (installBundle) AppAccent.copy(alpha = 0.5f) else tone(0xFF282E2B), RoundedCornerShape(14.dp))
+                .clickable(enabled = !installing && !allInstalled) { installBundle = !installBundle }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        stringResource(R.string.setup_ext_recommended_title),
+                        color = AppAccent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    CardTitle(bundle.joinToString(" · ") { it.name })
+                }
+                androidx.compose.material3.Switch(
+                    checked = allInstalled || installBundle,
+                    enabled = !installing && !allInstalled,
+                    onCheckedChange = { installBundle = it },
+                )
+            }
+            CardDetail(stringResource(R.string.setup_ext_bundle_detail), lineHeight = 17.sp)
+        }
         InfoRow(Icons.Rounded.Download, stringResource(R.string.setup_ext_download_title), stringResource(R.string.setup_ext_download_detail), Modifier.riseIn(row++))
         InfoRow(Icons.Rounded.Headphones, stringResource(R.string.setup_ext_audio_title), stringResource(R.string.setup_ext_audio_detail), Modifier.riseIn(row++))
-        InfoRow(Icons.Rounded.Widgets, stringResource(R.string.setup_ext_more_title), stringResource(R.string.setup_ext_more_detail), Modifier.riseIn(row++))
         InfoRow(Icons.Rounded.VerifiedUser, stringResource(R.string.setup_ext_safe_title), stringResource(R.string.setup_ext_safe_detail), Modifier.riseIn(row++))
         SetupSubtitle(stringResource(R.string.setup_ext_where), Modifier.padding(top = 4.dp).riseIn(row++), size = 13.sp)
         Column(Modifier.riseIn(row), horizontalAlignment = Alignment.CenterHorizontally) {
-            SetupButton(stringResource(R.string.setup_ext_browse), onBrowse, Modifier.fillMaxWidth().height(52.dp))
-            SetupLinkButton(stringResource(R.string.setup_ext_home), onLater, Modifier.fillMaxWidth().height(46.dp))
+            SetupButton(
+                text = when {
+                    installing && currentName.isNotBlank() -> stringResource(R.string.setup_ext_installing_name, currentName)
+                    installing -> stringResource(R.string.setup_ext_installing)
+                    installBundle -> stringResource(R.string.setup_ext_install_continue)
+                    else -> stringResource(R.string.setup_ext_browse)
+                },
+                onClick = {
+                    if (installing) return@SetupButton
+                    if (!installBundle) {
+                        onBrowse()
+                        return@SetupButton
+                    }
+                    installing = true
+                    scope.launch {
+                        val added = com.music.spotui.extensions.Extensions.installDefaultBundle { name ->
+                            currentName = name
+                        }
+                        if (added == 0 && !allInstalled) {
+                            android.widget.Toast.makeText(
+                                context, context.getString(R.string.setup_ext_install_failed), android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                        installing = false
+                        onLater()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            )
+            SetupLinkButton(stringResource(R.string.setup_ext_home), { if (!installing) onLater() }, Modifier.fillMaxWidth().height(46.dp))
         }
     }
 }

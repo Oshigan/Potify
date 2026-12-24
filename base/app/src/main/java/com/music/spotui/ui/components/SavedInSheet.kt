@@ -90,27 +90,40 @@ fun SavedInSheet(
     knownLiked: Boolean? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val trackId = remember(song.spotifyTrackId, song.url) {
-        song.spotifyTrackId.ifBlank { song.url.takeIf { it.startsWith("spotify:track:") }.orEmpty() }
+    val isEpisode = remember(song.url, song.spotifyTrackId) {
+        song.url.startsWith("episode:") ||
+            song.url.startsWith("spotify:episode:") ||
+            song.spotifyTrackId.startsWith("episode:")
+    }
+    val trackId = remember(song.spotifyTrackId, song.url, isEpisode) {
+        if (isEpisode) ""
+        else song.spotifyTrackId.ifBlank { song.url.takeIf { it.startsWith("spotify:track:") }.orEmpty() }
             .substringAfterLast(':')
             .trim()
     }
+    val episodeId = remember(song.spotifyTrackId, song.url, isEpisode) {
+        if (!isEpisode) ""
+        else song.url.ifBlank { song.spotifyTrackId }.substringAfterLast(':').trim()
+    }
     val trackUri = remember(trackId) { if (trackId.isNotBlank()) "spotify:track:$trackId" else "" }
+    val episodeUri = remember(episodeId) { if (episodeId.isNotBlank()) "spotify:episode:$episodeId" else "" }
+    val saveUri = if (isEpisode) episodeUri else trackUri
     val likedLabel = stringResource(R.string.collection_liked_songs_title)
-    var liked by remember(trackUri, knownLiked) {
+    val episodesLabel = stringResource(R.string.your_episodes_title)
+    var liked by remember(saveUri, knownLiked) {
         mutableStateOf(
-            if (trackUri.isNotBlank()) com.music.spotui.di.SongPlayer.library[trackUri] ?: (knownLiked == true)
+            if (saveUri.isNotBlank()) com.music.spotui.di.SongPlayer.library[saveUri] ?: (knownLiked == true)
             else false,
         )
     }
-    LaunchedEffect(trackUri) {
-        if (trackUri.isNotBlank() && com.music.spotui.di.SongPlayer.library[trackUri] == null) {
+    LaunchedEffect(saveUri) {
+        if (saveUri.isNotBlank() && com.music.spotui.di.SongPlayer.library[saveUri] == null) {
             val saved = withContext(Dispatchers.IO) {
-                com.music.spotui.di.SongPlayer.libraryContains(listOf(trackUri))
+                com.music.spotui.di.SongPlayer.libraryContains(listOf(saveUri))
             }
-            liked = trackUri in saved || (knownLiked == true && com.music.spotui.di.SongPlayer.library[trackUri] != false)
-        } else if (trackUri.isNotBlank()) {
-            liked = com.music.spotui.di.SongPlayer.library[trackUri] == true
+            liked = saveUri in saved || (knownLiked == true && com.music.spotui.di.SongPlayer.library[saveUri] != false)
+        } else if (saveUri.isNotBlank()) {
+            liked = com.music.spotui.di.SongPlayer.library[saveUri] == true
         }
     }
     // playlistId → does it contain this track (filled lazily per row).
@@ -121,7 +134,8 @@ fun SavedInSheet(
     // Folders opened so far (uri to name); the last one is shown.
     val folders = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, String>>() }
     val folder = folders.lastOrNull()
-    val showLikedRow = folder == null && trackUri.isNotBlank() && (query.isBlank() || matchesFind(query, likedLabel))
+    val showLikedRow = !isEpisode && folder == null && trackUri.isNotBlank() && (query.isBlank() || matchesFind(query, likedLabel))
+    val showEpisodesRow = isEpisode && folder == null && episodeUri.isNotBlank() && (query.isBlank() || matchesFind(query, episodesLabel))
     val listState = rememberLazyListState()
     val (pager, shown) = rememberPagedPlaylists(folderUri = folder?.first, flat = false, listState = listState, query = query)
     val playlists = pager.items
@@ -233,16 +247,43 @@ fun SavedInSheet(
                 label = "savedInLoading",
             ) { loading ->
                 when {
-                    loading && !showLikedRow -> PlaylistPickerSkeleton(rows = 5)
-                    playlists.isNullOrEmpty() && !showLikedRow -> Text(
+                    loading && !showLikedRow && !showEpisodesRow -> PlaylistPickerSkeleton(rows = 5)
+                    playlists.isNullOrEmpty() && !showLikedRow && !showEpisodesRow -> Text(
                         stringResource(R.string.add_to_playlist_empty),
                         color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
                     )
-                    shown.isEmpty() && !pager.hasMore && !showLikedRow -> Text(
+                    shown.isEmpty() && !pager.hasMore && !showLikedRow && !showEpisodesRow -> Text(
                         stringResource(R.string.add_to_playlist_no_match, query.trim()),
                         color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(20.dp, 12.dp),
                     )
                     else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
+                    if (showEpisodesRow) {
+                        item(key = "your-episodes-row") {
+                            SavedInRow(
+                                name = episodesLabel,
+                                subtitle = "",
+                                saved = liked,
+                                cover = {
+                                    androidx.compose.foundation.Image(
+                                        painter = androidx.compose.ui.res.painterResource(R.drawable.episodes_cover),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(4.dp)),
+                                    )
+                                },
+                            ) {
+                                val next = !liked
+                                liked = next
+                                com.music.spotui.di.SongPlayer.setSaved(episodeUri, next)
+                                onLikedChanged(next)
+                                val text = if (next) context.getString(R.string.local_added_to, episodesLabel)
+                                else context.getString(R.string.removed_from, episodesLabel)
+                                android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
                     if (showLikedRow) {
                         item(key = "liked-songs-row") {
                             SavedInRow(

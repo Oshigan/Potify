@@ -147,6 +147,97 @@ fun AddToPlaylistSheet(
     }
 }
 
+/**
+ * "Add to another playlist" for a list of songs (for example Cached or Downloads).
+ * Uses [SpotifySync.addUrisToPlaylist] to append all valid Spotify track URIs at once.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSongsToPlaylistSheet(
+    songs: List<SongsModel>,
+    context: Context,
+    onDismiss: () -> Unit,
+    title: String = stringResource(R.string.context_menu_add_to_another_playlist),
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val (pager, shown) = rememberPagedPlaylists(
+        flat = true,
+        listState = listState,
+        query = query,
+    )
+    val playlists = pager.items
+
+    fun addAllTo(playlist: EditablePlaylist) {
+        onDismiss()
+        val uris = songs.mapNotNull { s ->
+            s.spotifyTrackId.trim().takeIf { it.isNotBlank() }?.let { "spotify:track:$it" }
+        }.distinct()
+        if (uris.isEmpty()) {
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, context.getString(R.string.add_collection_nothing), Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        SpotifySync.addUrisToPlaylist(context, playlist.id, uris) { ok ->
+            Handler(Looper.getMainLooper()).post {
+                val text = if (ok) context.getString(R.string.add_collection_done, uris.size, playlist.name)
+                else context.getString(R.string.playlist_change_refused)
+                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    com.music.spotui.ui.components.LookSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = tone(0xFF1A1A1A),
+    ) {
+        Column(modifier = Modifier.navigationBarsPadding().imePadding()) {
+            Text(
+                title,
+                color = AppText,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(20.dp, 4.dp, 20.dp, 12.dp),
+            )
+            FindInListField(
+                query = query,
+                onQuery = { query = it },
+                hint = stringResource(R.string.add_to_playlist_search_hint),
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            val list = playlists
+            AnimatedContent(
+                targetState = list == null,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                label = "addSongsToPlaylistLoading",
+            ) { loading ->
+                when {
+                    loading -> PlaylistPickerSkeleton(rows = 5)
+                    shown.isEmpty() && !pager.hasMore -> Text(
+                        stringResource(if (list.isNullOrEmpty()) R.string.add_to_playlist_empty else R.string.add_to_playlist_no_match, query.trim()),
+                        color = androidx.compose.ui.graphics.Color.Gray,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(20.dp, 12.dp),
+                    )
+                    else -> LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp).padding(top = 4.dp)) {
+                        items(shown.size, key = { shown[it].id }) { i ->
+                            val pl = shown[i]
+                            PickRow(pl) { addAllTo(pl) }
+                        }
+                        item(key = "paging-footer") { PagingFooter(pager.loadingMore) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 internal fun PickRow(playlist: EditablePlaylist, onClick: () -> Unit) {

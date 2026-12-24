@@ -18,4 +18,7 @@
     <string name="live_radio_reorder_hint">Drag a station by its handle to move it</string>
     <string name="live_radio_shuffle">Play a random station</string>
     <string name="live_radio_shuffle_none">No working station found. Try again.</string>
+    <string name="live_radio_region">Region</string>
+    <string name="live_radio_region_title">Choose region</string>
+    <string name="live_radio_region_all">All regions</string>
 </resources>

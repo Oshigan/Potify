@@ -178,12 +178,18 @@ class HookDispatchTest {
         assertEquals("LRCLIB", LyricsMerge.choose(duet, backs.copy(lines = lines("x", "y", "z")))?.provider)
     }
 
-    @Test fun playbackPrefersDelayedLosslessOverFastYoutube() = runTest {
-        val result = HookDispatch.audioSource(listOf("FLAC", "YouTube")) { source ->
-            delay(if (source == "FLAC") 2_000L else 10L)
+    @Test fun playbackPrefersLosslessWithinGraceAndRacesPastSlowSource() = runTest {
+        val withinGrace = HookDispatch.audioSource(listOf("FLAC", "YouTube")) { source ->
+            delay(if (source == "FLAC") 900L else 10L)
             source
         }
-        assertEquals("FLAC" to "FLAC", result)
+        assertEquals("FLAC" to "FLAC", withinGrace)
+
+        val raced = HookDispatch.audioSource(listOf("FLAC", "YouTube")) { source ->
+            delay(if (source == "FLAC") 2_500L else 10L)
+            source
+        }
+        assertEquals("YouTube" to "YouTube", raced)
     }
 
     @Test fun withinTakesTheLowerAnswerWhenTheOneAboveIsSlow() = runTest {

@@ -11,22 +11,40 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.music.spotui.radio.RadioBrowserApi
 import com.music.spotui.radio.RadioStation
+import com.music.spotui.radio.radioRegionByCode
 import kotlinx.coroutines.delay
 
 /**
- * What the Live Radio screen shows: the search typed, the genre picked, and the
+ * Allowed broadcast/music content-type tags for the compact filter chips (regions live inside
+ * the dedicated Region picker so country/continent tags like "usa" or "south-america" never leak here).
+ */
+private val ALLOWED_TYPE_TAGS = setOf(
+    "pop", "rock", "news", "jazz", "classical", "hiphop", "hip-hop", "rap",
+    "electronic", "dance", "indie", "ambient", "lofi", "lo-fi", "metal",
+    "country", "blues", "folk", "chill", "rnb", "soul", "reggae", "talk",
+    "sports", "acoustic", "bollywood", "house", "techno", "oldies", "retro",
+    "latin", "kpop", "k-pop", "podcast", "comedy", "alternative", "punk",
+    "funk", "disco", "gospel", "trance", "world", "soundtrack",
+)
+
+private val FALLBACK_TYPE_TAGS = listOf("pop", "rock", "news", "jazz", "lofi", "chill")
+
+/**
+ * What the Live Radio screen shows: the search typed, the genre/region picked, and the
  * directory's answer to them, drawn by [LiveRadioScreen].
  */
 @Stable
-internal class LiveRadioState(query: String = "", genre: String = "") {
+internal class LiveRadioState(query: String = "", genre: String = "", region: String = "") {
     var query by mutableStateOf(query)
     var genre by mutableStateOf(genre)
+        private set
+    var region by mutableStateOf(region)
         private set
     var genres by mutableStateOf<List<String>>(emptyList())
         private set
     var results by mutableStateOf<List<RadioStation>?>(null)
         private set
-    var loading by mutableStateOf(false)
+    var loading by mutableStateOf(true)
         private set
     /** How many more stations matched the search that the app cannot play: said under the list. */
     var unplayable by mutableStateOf(0)
@@ -44,11 +62,17 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
 
     /** [results] is a random draw (not a search's answer): it can stay on screen while the next draw is asked for. */
     private var showsRandom = false
+    /** Cached browse ("All") draw so switching Region → All returns instantly instead of re-fetching. */
+    private var cachedAll: List<RadioStation>? = null
+    /** Small in-memory cache per region code (only for empty query & empty genre). */
+    private val regionCache = mutableMapOf<String, List<RadioStation>>()
+    private val regionUnplayable = mutableMapOf<String, Int>()
+    private var lastDrawn = -1
 
     /** Nothing searched or picked: the favorites and the popular stations show. */
-    val browsing: Boolean get() = query.isBlank() && genre.isBlank()
+    val browsing: Boolean get() = query.isBlank() && genre.isBlank() && region.isBlank()
 
-    /** Pulled down: draws the suggestions again (a search or genre shown is asked again, with the same words). */
+    /** Pulled down: draws the suggestions again (a search, genre, or region shown is asked again). */
     fun refresh() {
         refreshing = true
         drawn++
@@ -56,30 +80,73 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
 
     /** A genre chip tapped: picked (a search typed is cleared), or put down when it already was. */
     fun pick(tag: String) {
-        genre = if (genre == tag) "" else tag
-        query = ""
+        val next = if (genre == tag) "" else tag
+        if (next != genre || query.isNotBlank()) {
+            genre = next
+            query = ""
+            results = if (next.isBlank() && region.isBlank()) cachedAll else if (next.isBlank()) regionCache[region] else null
+            loading = results == null
+        }
     }
 
-    /** The genre chips; none when the directory does not answer (the stations' own ask says so). */
+    /** A region picked from the Region sheet ("" = All). */
+    fun pickRegion(code: String) {
+        val normalized = radioRegionByCode(code).code
+        if (normalized != region) {
+            region = normalized
+            val cached = if (query.isBlank() && genre.isBlank()) {
+                if (normalized.isBlank()) cachedAll else regionCache[normalized]
+            } else null
+            results = cached
+            unplayable = if (cached != null && normalized.isNotBlank()) regionUnplayable[normalized] ?: 0 else 0
+            showsRandom = normalized.isBlank() && cached != null
+            loading = cached == null
+        }
+    }
+
+    /** Compact set of content-type chips (never regions); falls back cleanly when directory lacks enough matches. */
     suspend fun loadGenres() {
-        genres = try { RadioBrowserApi.tags(limit = 16).map { it.name } } catch (e: java.io.IOException) { emptyList() }
+        val picked = try {
+            RadioBrowserApi.tags(limit = 120)
+                .map { it.name.trim() }
+                .filter { tag -> tag.lowercase() in ALLOWED_TYPE_TAGS }
+                .distinctBy { it.lowercase() }
+                .take(8)
+        } catch (e: java.io.IOException) {
+            emptyList()
+        }
+        genres = if (picked.size >= 4) picked else FALLBACK_TYPE_TAGS
     }
 
     /**
-     * Asks the directory for what [query] and [genre] say, a little after the user stops typing
-     * (a newer ask cancels this one: its caller is keyed on both).
+     * Asks the directory for what [query], [genre], and [region] say, a little after the user
+     * stops typing (a newer ask cancels this one: its caller is keyed on all three).
      */
     suspend fun load() {
-        val q = query; val g = genre
+        val q = query; val g = genre; val r = region
+        val forceRefresh = lastDrawn != drawn
+        lastDrawn = drawn
         error = false
         unplayable = 0
-        if (q.isBlank() && g.isBlank()) {
-            // A new random draw of the directory every time the screen opens or is pulled down. What
-            // showed before stays until the new one is there (and when it cannot be had, with the error said).
+        if (q.isBlank() && g.isBlank() && r.isBlank()) {
+            // Returning from a region or genre reuses the cached "All" list immediately;
+            // only initial open or pull-to-refresh fetches a new random draw.
+            val existing = if (!forceRefresh) cachedAll else null
+            if (existing != null) {
+                results = existing
+                showsRandom = true
+                loading = false
+                refreshing = false
+                return
+            }
             if (!showsRandom) results = null
             loading = true
             try {
-                ask { RadioBrowserApi.randomStations() }?.let { results = it; showsRandom = true }
+                ask { RadioBrowserApi.randomStations() }?.let {
+                    results = it
+                    cachedAll = it
+                    showsRandom = true
+                }
                 if (results == null) results = emptyList()
             } finally {
                 loading = false
@@ -87,17 +154,34 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
             }
             return
         }
+        if (q.isBlank() && g.isBlank() && r.isNotBlank() && !forceRefresh) {
+            regionCache[r]?.let { cached ->
+                results = cached
+                unplayable = regionUnplayable[r] ?: 0
+                showsRandom = false
+                loading = false
+                refreshing = false
+                return
+            }
+        }
         if (q.isNotBlank()) delay(400)
         loading = true
-        // A station's uuid pasted from the directory's site is looked up as such, a name otherwise.
-        val uuid = RadioBrowserApi.asStationUuid(q)
-        val found = uuid?.let { ask { RadioBrowserApi.byUuid(it) }?.takeIf { r -> r.stations.isNotEmpty() || r.unplayable > 0 } }
-            ?: ask { RadioBrowserApi.search(query = q, tag = g) }
-        results = found?.stations
-        showsRandom = false
-        unplayable = found?.unplayable ?: 0
-        loading = false
-        refreshing = false
+        try {
+            // A station's uuid pasted from the directory's site is looked up as such, a name otherwise.
+            val uuid = RadioBrowserApi.asStationUuid(q)
+            val found = uuid?.let { ask { RadioBrowserApi.byUuid(it) }?.takeIf { res -> res.stations.isNotEmpty() || res.unplayable > 0 } }
+                ?: ask { RadioBrowserApi.search(query = q, tag = g, regionCode = r) }
+            results = found?.stations
+            if (found != null && q.isBlank() && g.isBlank() && r.isNotBlank()) {
+                regionCache[r] = found.stations
+                regionUnplayable[r] = found.unplayable
+            }
+            showsRandom = false
+            unplayable = found?.unplayable ?: 0
+        } finally {
+            loading = false
+            refreshing = false
+        }
     }
 
     /** [call]'s answer, or null with [error] set when the directory could not be reached. */
@@ -106,8 +190,8 @@ internal class LiveRadioState(query: String = "", genre: String = "") {
 
     companion object {
         val Saver = listSaver<LiveRadioState, String>(
-            save = { listOf(it.query, it.genre) },
-            restore = { LiveRadioState(it[0], it[1]) },
+            save = { listOf(it.query, it.genre, it.region) },
+            restore = { LiveRadioState(it.getOrElse(0) { "" }, it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) },
         )
     }
 }
@@ -118,7 +202,7 @@ internal fun rememberLiveRadioState(): LiveRadioState {
     val state = rememberSaveable(saver = LiveRadioState.Saver) { LiveRadioState() }
     LaunchedEffect(Unit) { state.loadGenres() }
     val allowHttp = com.music.spotui.radio.RadioFeaturePref.allowHttp
-    LaunchedEffect(state.query, state.genre, state.drawn, allowHttp) { state.load() }
+    LaunchedEffect(state.query, state.genre, state.region, state.drawn, allowHttp) { state.load() }
     return state
 }
 

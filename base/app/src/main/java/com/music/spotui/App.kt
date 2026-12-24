@@ -1,5 +1,7 @@
 package com.music.spotui
 
+import com.music.spotui.ui.components.verticalScrollbar
+
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
 
@@ -309,12 +311,6 @@ private fun UpdateScreen(
     val accent = com.music.spotui.ui.theme.AppAccent
     val oldVersion = remember(currentVersion) { currentVersion.removePrefix("v").ifBlank { currentVersion } }
     val newVersion = remember(version) { version.removePrefix("v").ifBlank { version } }
-    val noteLines = remember(notes) {
-        notes.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toList()
-    }
     val blocker = remember { MutableInteractionSource() }
 
     BackHandler(enabled = true) {
@@ -454,65 +450,45 @@ private fun UpdateScreen(
                 }
             }
 
-            // Flat scrollable What's New list
-            androidx.compose.foundation.layout.Column(
+            // Flat scrollable What's New list with visible scrollbar and bottom fade cue
+            val notesScroll = androidx.compose.foundation.rememberScrollState()
+            androidx.compose.foundation.layout.Box(
                 modifier = androidx.compose.ui.Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(top = 28.dp)
-                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    .padding(top = 24.dp),
             ) {
-                if (noteLines.isNotEmpty()) {
-                    androidx.compose.material3.Text(
-                        androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_whats_new_heading),
-                        color = AppText,
-                        fontFamily = com.music.spotui.ui.theme.AppSans,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        fontSize = 18.sp,
-                        modifier = androidx.compose.ui.Modifier.padding(bottom = 14.dp),
-                    )
-                    noteLines.forEach { rawLine ->
-                        val body = rawLine.removePrefix("•").removePrefix("-").trimStart()
-                        val colon = body.indexOf(": ")
-                        androidx.compose.foundation.layout.Row(
-                            verticalAlignment = androidx.compose.ui.Alignment.Top,
-                            modifier = androidx.compose.ui.Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp),
-                        ) {
-                            androidx.compose.material3.Text(
-                                "•",
-                                color = AppText.copy(alpha = 0.85f),
-                                fontFamily = com.music.spotui.ui.theme.AppSans,
-                                fontSize = 14.5.sp,
-                                lineHeight = 21.sp,
-                                modifier = androidx.compose.ui.Modifier.padding(start = 2.dp, end = 12.dp),
-                            )
-                            val formatted = androidx.compose.ui.text.buildAnnotatedString {
-                                if (colon in 2..42) {
-                                    pushStyle(
-                                        androidx.compose.ui.text.SpanStyle(
-                                            color = AppText,
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                                        ),
-                                    )
-                                    append(body.substring(0, colon + 1))
-                                    pop()
-                                    append(body.substring(colon + 1))
-                                } else {
-                                    append(body)
-                                }
-                            }
-                            androidx.compose.material3.Text(
-                                formatted,
-                                color = AppText.copy(alpha = 0.78f),
-                                fontFamily = com.music.spotui.ui.theme.AppSans,
-                                fontSize = 14.5.sp,
-                                lineHeight = 21.sp,
-                                modifier = androidx.compose.ui.Modifier.weight(1f),
-                            )
-                        }
+                androidx.compose.foundation.layout.Column(
+                    modifier = androidx.compose.ui.Modifier
+                        .fillMaxSize()
+                        .verticalScrollbar(notesScroll)
+                        .verticalScroll(notesScroll)
+                        .padding(end = 8.dp, bottom = 18.dp),
+                ) {
+                    if (notes.isNotBlank()) {
+                        androidx.compose.material3.Text(
+                            androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_whats_new_heading),
+                            color = AppText,
+                            fontFamily = com.music.spotui.ui.theme.AppSans,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            fontSize = 18.sp,
+                            modifier = androidx.compose.ui.Modifier.padding(bottom = 14.dp),
+                        )
+                        com.music.spotui.ui.components.ReleaseNotesMarkdown(notes = notes)
                     }
+                }
+                if (notesScroll.canScrollForward) {
+                    androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .align(androidx.compose.ui.Alignment.BottomCenter)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(androidx.compose.ui.graphics.Color.Transparent, tone(0xFF121212)),
+                                ),
+                            ),
+                    )
                 }
             }
 

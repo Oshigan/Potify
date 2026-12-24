@@ -73,7 +73,7 @@ fun DownloadBadge(status: OfflineStatus?, size: Dp = 16.dp, modifier: Modifier =
             0 -> Unit
             4 -> Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(size).clip(CircleShape).background(Green),
+                modifier = Modifier.size(size).clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
             ) {
                 Icon(
                     Icons.Default.ArrowDownward,

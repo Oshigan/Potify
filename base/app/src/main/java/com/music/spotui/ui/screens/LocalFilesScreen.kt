@@ -119,7 +119,9 @@ fun LocalFilesScreen(navController: NavController) {
                     ) {
                         Spacer(Modifier.height(56.dp))
                         Image(
-                            painterResource(R.drawable.local_files_cover), null,
+                            painterResource(R.drawable.local_files_cover),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier.align(Alignment.CenterHorizontally).size(200.dp).clip(RoundedCornerShape(6.dp)),
                         )
                         Text(stringResource(R.string.local_files_title), color = AppText, fontSize = 26.sp, fontWeight = FontWeight.Bold,
@@ -127,7 +129,7 @@ fun LocalFilesScreen(navController: NavController) {
                         val n = tracks?.size ?: 0
                         Text(pluralStringResource(R.plurals.local_files_count, n, n), color = AppMuted, fontSize = 14.sp,
                             modifier = Modifier.padding(top = 4.dp))
-                        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             androidx.compose.material3.OutlinedButton(
                                 onClick = { choosingFolders = true },
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF7F7F7F)),
@@ -147,7 +149,7 @@ fun LocalFilesScreen(navController: NavController) {
                                             else -> tracks?.let { LocalPlayer.play(it, 0) }
                                         }
                                     }
-                                    .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
+                                    .clip(CircleShape).background(AppAccent),
                             ) {
                                 com.music.spotui.ui.components.PlayPauseIcon(playingLocal && SongPlayer.isPlaying(),
                                     stringResource(R.string.content_description_play_button), tint = Color.Black, modifier = Modifier.size(26.dp), loading = localBuffering)
@@ -204,7 +206,12 @@ private fun EmptyState(title: String, subtitle: String, button: String?, onClick
         verticalArrangement = Arrangement.Center,
         modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
     ) {
-        Image(painterResource(R.drawable.local_files_cover), null, modifier = Modifier.size(120.dp).clip(RoundedCornerShape(6.dp)))
+        Image(
+            painterResource(R.drawable.local_files_cover),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(120.dp).clip(RoundedCornerShape(6.dp)),
+        )
         Text(title, color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 24.dp))
         Text(subtitle, color = AppMuted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))

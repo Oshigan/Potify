@@ -20,15 +20,24 @@ object LyricTranslate {
         // Italian
         "di", "per", "con", "il", "la", "le", "lo", "gli", "del", "dei", "delle", "degli",
         "tra", "tramite", "senza", "tuo", "tua", "tuoi", "brani", "brano", "cerca", "sorgente",
-        "fonti", "riproduzione", "scarica", "scaricare", "opzionale", "altre", "ogni",
+        "fonti", "riproduzione", "riproduce", "scarica", "scaricare", "opzionale", "altre", "ogni",
+        "configura", "permette", "consente", "registra", "statistiche", "locali", "connette",
+        "personale", "mostra", "messaggi", "brevi", "apre", "sito", "accedere", "direttamente",
+        "dalla", "previsti", "dal", "piano", "verifica", "connessione", "registrarti", "migliora",
+        "aggiunge", "risolve", "supporto", "impostazioni", "sulla", "nel", "nella", "alle",
+        "agli", "anche", "quando", "tutte", "tutti", "questo", "questa", "sono", "come",
         // French
         "de", "du", "des", "les", "une", "ton", "ta", "votre", "pour", "avec", "dans", "sur",
-        "sans", "personnel", "musique", "catalogue",
+        "sans", "personnel", "musique", "catalogue", "permet", "afficher", "télécharger",
+        "paramètres", "depuis", "autre", "lecture", "ajouter", "vérifie",
         // Spanish / Portuguese
         "para", "por", "los", "las", "una", "uno", "su", "tu", "canciones", "busca", "reproducción",
-        "do", "da", "dos", "das", "em", "com", "seu", "sua", "música", "músicas",
+        "permite", "descargar", "configuración", "desde", "reproduce", "muestra", "añade", "conecta",
+        "do", "da", "dos", "das", "em", "com", "seu", "sua", "música", "músicas", "baixar",
+        "reprodução", "configurar", "mostra",
         // German / Dutch
         "und", "für", "mit", "der", "die", "ein", "eine", "nicht", "oder", "aus", "über",
+        "ermöglicht", "zeigt", "spielt", "herunterladen", "einstellungen", "verbindung",
         "het", "een", "van", "met", "voor", "uit", "naar",
     )
 
@@ -126,7 +135,53 @@ object LyricTranslate {
         }
     }
 
-    private fun translateText(text: String, targetLang: String): Response? = runCatching {
+    private fun translateText(text: String, targetLang: String): Response? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        if (clean.length <= 1200) return translateSingleChunk(clean, targetLang)
+        val pieces = splitIntoChunks(clean, 1200)
+        val out = StringBuilder()
+        var detected: String? = null
+        for (p in pieces) {
+            val res = translateSingleChunk(p, targetLang) ?: return null
+            if (detected == null) detected = res.sourceLanguage
+            if (out.isNotEmpty()) out.append('\n')
+            out.append(res.text)
+        }
+        return Response(out.toString(), detected)
+    }
+
+    private fun splitIntoChunks(text: String, maxLen: Int): List<String> {
+        val chunks = ArrayList<String>()
+        val cur = StringBuilder()
+        for (line in text.lines()) {
+            if (line.length > maxLen) {
+                if (cur.isNotEmpty()) { chunks += cur.toString(); cur.clear() }
+                var pos = 0
+                while (pos < line.length) {
+                    val end = (pos + maxLen).coerceAtMost(line.length)
+                    val cut = if (end < line.length) {
+                        val sp = line.lastIndexOf(' ', end).takeIf { it > pos + maxLen / 2 }
+                        val dot = line.lastIndexOf('.', end).takeIf { it > pos + maxLen / 2 }?.plus(1)
+                        dot ?: sp ?: end
+                    } else end
+                    chunks += line.substring(pos, cut).trim()
+                    pos = cut
+                }
+            } else {
+                if (cur.isNotEmpty() && cur.length + 1 + line.length > maxLen) {
+                    chunks += cur.toString()
+                    cur.clear()
+                }
+                if (cur.isNotEmpty()) cur.append('\n')
+                cur.append(line)
+            }
+        }
+        if (cur.isNotEmpty()) chunks += cur.toString()
+        return chunks.filter { it.isNotBlank() }
+    }
+
+    private fun translateSingleChunk(text: String, targetLang: String): Response? = runCatching {
         com.music.spotui.data.DataSaver.check()
         val q = URLEncoder.encode(text, "UTF-8")
         val tl = URLEncoder.encode(translatorTag(targetLang), "UTF-8")

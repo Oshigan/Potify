@@ -165,69 +165,123 @@ fun PlaylistOptionsSheet(
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = AppText.copy(alpha = 0.08f))
+            val allItems = buildList {
+                if (showShare) {
+                    add(
+                        PinnableMenuItem("share", Icons.Outlined.Share, stringResource(R.string.context_menu_share)) {
+                            SpotifyCode.show(ShareTarget(page.uri, page.name, page.ownerName, page.coverUri)); onDismiss()
+                        },
+                    )
+                }
+                add(
+                    PinnableMenuItem("copy_link", Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) {
+                        SpotifyCode.copyLink(context, page.uri); onDismiss()
+                    },
+                )
+                if (onSpotify) {
+                    add(
+                        PinnableMenuItem("play_next", Icons.AutoMirrored.Outlined.PlaylistPlay, stringResource(R.string.context_menu_play_next)) {
+                            com.music.spotui.di.CollectionQueue.queue(page.uri, next = true, known = page)
+                            onDismiss()
+                        },
+                    )
+                    add(
+                        PinnableMenuItem("add_queue", Icons.AutoMirrored.Outlined.QueueMusic, stringResource(R.string.context_menu_add_to_queue)) {
+                            com.music.spotui.di.CollectionQueue.queue(page.uri, next = false, known = page)
+                            onDismiss()
+                        },
+                    )
+                    if (page.uri.startsWith("spotify:playlist:")) {
+                        add(PinnableMenuItem("add_playlist_to_playlist", Icons.Outlined.AddCircleOutline, stringResource(R.string.add_playlist_to_playlist)) { mergingInto = true })
+                    }
+                }
+                if (!onSpotify) {
+                } else if (page.isBlend) {
+                    add(PinnableMenuItem("blend_rename", Icons.Outlined.Edit, stringResource(R.string.blend_rename)) { renamingBlend = true })
+                    add(
+                        PinnableMenuItem("blend_invite", Icons.Outlined.PersonAdd, stringResource(R.string.blend_invite_more)) {
+                            scope.launch {
+                                val link = BlendInfo.recent[page.uri]?.group?.link
+                                    ?: runCatching { MyspotiRuntime.api.blends.group(page.uri).link }.getOrNull()
+                                if (link == null) android.widget.Toast.makeText(context, R.string.blend_failed, android.widget.Toast.LENGTH_SHORT).show()
+                                else { BlendInfo.share(context, link); onDismiss() }
+                            }
+                        },
+                    )
+                    add(PinnableMenuItem("blend_leave", Icons.AutoMirrored.Outlined.Logout, stringResource(R.string.blend_leave)) { leavingBlend = true })
+                } else if (mine) {
+                    onAddSongs?.let { add ->
+                        add(PinnableMenuItem("add_songs", Icons.Outlined.AddCircleOutline, stringResource(R.string.add_songs_title)) { onDismiss(); add() })
+                    }
+                    add(PinnableMenuItem("edit_details", Icons.Outlined.Edit, stringResource(R.string.playlist_edit_details)) { editing = true })
+                    add(
+                        PinnableMenuItem("invite_collab", Icons.Outlined.PersonAdd, stringResource(R.string.playlist_invite_collaborators)) {
+                            if (access != PlaylistAccess.COLLABORATIVE) setAccess(PlaylistAccess.COLLABORATIVE)
+                            scope.launch {
+                                val link = runCatching { MyspotiRuntime.api.playlists.collaboratorInvite(page.uri) }.getOrNull()
+                                if (link == null) { android.widget.Toast.makeText(context, R.string.playlist_invite_failed, android.widget.Toast.LENGTH_SHORT).show(); return@launch }
+                                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                    .putExtra(android.content.Intent.EXTRA_TEXT, context.getString(R.string.playlist_invite_message, page.name, link))
+                                context.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                onDismiss()
+                            }
+                        },
+                    )
+                    val a = access
+                    fun change(target: PlaylistAccess, said: Int) {
+                        setAccess(target)
+                        android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    when (a) {
+                        null -> add(PinnableMenuItem("access", Icons.Outlined.Lock, stringResource(R.string.playlist_access_title), enabled = false) {})
+                        PlaylistAccess.PRIVATE -> add(PinnableMenuItem("access", Icons.Outlined.Public, stringResource(R.string.playlist_make_public)) { change(PlaylistAccess.PUBLIC, R.string.playlist_now_public) })
+                        PlaylistAccess.COLLABORATIVE -> add(PinnableMenuItem("access", Icons.Outlined.GroupRemove, stringResource(R.string.playlist_stop_collab)) { stoppingCollab = true })
+                        else -> add(PinnableMenuItem("access", Icons.Outlined.Lock, stringResource(R.string.playlist_make_private)) { change(PlaylistAccess.PRIVATE, R.string.playlist_now_private) })
+                    }
+                    if (a != null && a != PlaylistAccess.PRIVATE && published != null) {
+                        val on = published == true
+                        add(
+                            PinnableMenuItem(
+                                "profile_pub",
+                                if (on) Icons.Outlined.PersonRemove else Icons.Outlined.Person,
+                                stringResource(if (on) R.string.playlist_remove_profile else R.string.playlist_add_profile),
+                            ) {
+                                setPublished(!on)
+                                android.widget.Toast.makeText(context, if (on) R.string.playlist_now_off_profile else R.string.playlist_now_on_profile, android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    }
+                    add(PinnableMenuItem("delete", Icons.Outlined.Delete, stringResource(R.string.local_delete_playlist)) { deleting = true })
+                } else {
+                    if (page.canLeave) add(PinnableMenuItem("leave", Icons.AutoMirrored.Outlined.Logout, stringResource(R.string.playlist_leave)) { leavingPlaylist = true })
+                }
+                if (!mine && !page.isBlend && page.ownerUri.startsWith("spotify:user:")) {
+                    add(
+                        PinnableMenuItem("owner_profile", Icons.Outlined.Person, stringResource(R.string.go_to_profile)) {
+                            onDismiss(); onProfile(page.ownerUri.substringAfterLast(':'))
+                        },
+                    )
+                }
+            }
+            val pins = MenuPins.playlistPins
+            val byId = allItems.associateBy { it.id }
+            val pinnedItems = pins.mapNotNull { byId[it] }
+            val pinnedIds = pinnedItems.map { it.id }.toSet()
+            val unpinnedItems = allItems.filter { it.id !in pinnedIds }
+
+            if (pinnedItems.isNotEmpty()) {
+                PinnedMenuGrid(pinnedItems, onUnpin = { MenuPins.togglePlaylist(context, it) }, horizontalPadding = 16.dp)
+                androidx.compose.material3.HorizontalDivider(color = AppText.copy(alpha = 0.08f))
+            }
             Spacer(Modifier.height(6.dp))
-            if (showShare) {
-                val share = { SpotifyCode.show(ShareTarget(page.uri, page.name, page.ownerName, page.coverUri)); onDismiss() }
-                OptionRow(Icons.Outlined.Share, stringResource(R.string.context_menu_share), onClick = share)
-            }
-            OptionRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) { SpotifyCode.copyLink(context, page.uri); onDismiss() }
-            if (onSpotify) {
-                QueueListRows(page.uri, page, onDismiss)
-                if (page.uri.startsWith("spotify:playlist:")) OptionRow(Icons.Outlined.AddCircleOutline, stringResource(R.string.add_playlist_to_playlist)) { mergingInto = true }
-            }
-            if (!onSpotify) {
-            } else if (page.isBlend) {
-                OptionRow(Icons.Outlined.Edit, stringResource(R.string.blend_rename)) { renamingBlend = true }
-                OptionRow(Icons.Outlined.PersonAdd, stringResource(R.string.blend_invite_more)) {
-                    scope.launch {
-                        val link = BlendInfo.recent[page.uri]?.group?.link
-                            ?: runCatching { MyspotiRuntime.api.blends.group(page.uri).link }.getOrNull()
-                        if (link == null) android.widget.Toast.makeText(context, R.string.blend_failed, android.widget.Toast.LENGTH_SHORT).show()
-                        else { BlendInfo.share(context, link); onDismiss() }
-                    }
-                }
-                OptionRow(Icons.AutoMirrored.Outlined.Logout, stringResource(R.string.blend_leave)) { leavingBlend = true }
-            } else if (mine) {
-                onAddSongs?.let { add -> OptionRow(Icons.Outlined.AddCircleOutline, stringResource(R.string.add_songs_title)) { onDismiss(); add() } }
-                OptionRow(Icons.Outlined.Edit, stringResource(R.string.playlist_edit_details)) { editing = true }
-                OptionRow(Icons.Outlined.PersonAdd, stringResource(R.string.playlist_invite_collaborators)) {
-                    if (access != PlaylistAccess.COLLABORATIVE) setAccess(PlaylistAccess.COLLABORATIVE)
-                    scope.launch {
-                        val link = runCatching { MyspotiRuntime.api.playlists.collaboratorInvite(page.uri) }.getOrNull()
-                        if (link == null) { android.widget.Toast.makeText(context, R.string.playlist_invite_failed, android.widget.Toast.LENGTH_SHORT).show(); return@launch }
-                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(android.content.Intent.EXTRA_TEXT, context.getString(R.string.playlist_invite_message, page.name, link))
-                        context.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                        onDismiss()
-                    }
-                }
-                val a = access
-                fun change(target: PlaylistAccess, said: Int) {
-                    setAccess(target)
-                    android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_SHORT).show()
-                }
-                when (a) {
-                    null -> OptionRow(Icons.Outlined.Lock, stringResource(R.string.playlist_access_title), enabled = false) {}
-                    PlaylistAccess.PRIVATE -> OptionRow(Icons.Outlined.Public, stringResource(R.string.playlist_make_public)) { change(PlaylistAccess.PUBLIC, R.string.playlist_now_public) }
-                    PlaylistAccess.COLLABORATIVE -> OptionRow(Icons.Outlined.GroupRemove, stringResource(R.string.playlist_stop_collab)) { stoppingCollab = true }
-                    else -> OptionRow(Icons.Outlined.Lock, stringResource(R.string.playlist_make_private)) { change(PlaylistAccess.PRIVATE, R.string.playlist_now_private) }
-                }
-                if (a != null && a != PlaylistAccess.PRIVATE && published != null) {
-                    val on = published == true
-                    OptionRow(if (on) Icons.Outlined.PersonRemove else Icons.Outlined.Person,
-                        stringResource(if (on) R.string.playlist_remove_profile else R.string.playlist_add_profile)) {
-                        setPublished(!on)
-                        android.widget.Toast.makeText(context, if (on) R.string.playlist_now_off_profile else R.string.playlist_now_on_profile, android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }
-                OptionRow(Icons.Outlined.Delete, stringResource(R.string.local_delete_playlist)) { deleting = true }
-            } else {
-                if (page.canLeave) OptionRow(Icons.AutoMirrored.Outlined.Logout, stringResource(R.string.playlist_leave)) { leavingPlaylist = true }
-            }
-            if (!mine && !page.isBlend && page.ownerUri.startsWith("spotify:user:")) {
-                OptionRow(Icons.Outlined.Person, stringResource(R.string.go_to_profile)) {
-                    onDismiss(); onProfile(page.ownerUri.substringAfterLast(':'))
-                }
+            unpinnedItems.forEach { item ->
+                PinnableMenuRow(
+                    item = item,
+                    defaultIconTint = AppText,
+                    horizontalPadding = 20.dp,
+                    rowHeight = 52.dp,
+                    onLongPressPin = { MenuPins.togglePlaylist(context, it) },
+                )
             }
             // Entries from extensions (menu.items), after the app's own.
             com.music.spotui.extensions.ExtensionMenuEntries(

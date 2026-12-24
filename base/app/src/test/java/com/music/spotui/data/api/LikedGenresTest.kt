@@ -35,4 +35,12 @@ class LikedGenresTest {
         assertEquals(listOf(track), LikedGenres.filter(listOf(track), LikedGenre.INDIE, genres))
         assertEquals(emptyList<SongsModel>(), LikedGenres.filter(listOf(track), LikedGenre.METAL, genres))
     }
+
+    @Test fun wordBoundaryMatchingAvoidsFalsePositives() {
+        assertEquals(emptySet<LikedGenre>(), LikedGenre.fromNames(listOf("therapy", "trapeze", "lollipops", "soulless")))
+        assertEquals(setOf(LikedGenre.POP), LikedGenre.fromNames(listOf("K-Pop")))
+        assertEquals(setOf(LikedGenre.POP, LikedGenre.INDIE), LikedGenre.fromNames(listOf("dream pop")))
+        assertEquals(setOf(LikedGenre.ROCK, LikedGenre.INDIE), LikedGenre.fromNames(listOf("Alternative Rock")))
+        assertEquals(setOf(LikedGenre.DESI), LikedGenre.fromNames(listOf("Bollywood")))
+    }
 }

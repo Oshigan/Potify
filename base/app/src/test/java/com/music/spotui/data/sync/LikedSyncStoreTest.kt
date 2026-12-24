@@ -26,6 +26,12 @@ class LikedSyncStoreTest {
         )
         store.markSpotifyProcessed("sp_new_1", "ytm_new_1")
         store.recordSpotifyUnlike("sp_new_1")
+        store.update {
+            it.copy(
+                unmatchedSpotify = listOf(LikedSyncStore.UnmatchedTrack("sp_u1", "Rare Track", "Indie Artist")),
+                unmatchedYtm = listOf(LikedSyncStore.UnmatchedTrack("ytm_u1", "Live Cut", "Stage Band")),
+            )
+        }
 
         val reloaded = LikedSyncStore.Store(backend).snapshot
         assertTrue(reloaded.enabled)
@@ -35,6 +41,8 @@ class LikedSyncStoreTest {
         assertTrue("sp_new_1" in reloaded.processedSpotifyIds)
         assertTrue("sp_new_1" in reloaded.unlikedSpotifyIds)
         assertTrue("ytm_new_1" in reloaded.unlikedYtmIds)
+        assertEquals(listOf(LikedSyncStore.UnmatchedTrack("sp_u1", "Rare Track", "Indie Artist")), reloaded.unmatchedSpotify)
+        assertEquals(listOf(LikedSyncStore.UnmatchedTrack("ytm_u1", "Live Cut", "Stage Band")), reloaded.unmatchedYtm)
 
         store.disable()
         val afterDisable = LikedSyncStore.Store(backend).snapshot

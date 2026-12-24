@@ -30,6 +30,17 @@ import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -113,9 +124,9 @@ private fun Header(
     rating: app.myspoti.extensions.Rating? = null,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        ExtIcon(id, name, iconUrl, iconBytes, 72.dp)
+        ExtIcon(id, name.cleanExtDashes(), iconUrl, iconBytes, 72.dp)
         Column(Modifier.padding(start = 16.dp).weight(1f)) {
-            Text(name, color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+            Text(name.cleanExtDashes(), color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2)
             Text(authorLine(author, repo), color = Color(0xFFB8C4BC), fontSize = 13.5.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -160,7 +171,7 @@ private fun ShareExtensionButton(name: String, homepage: String?, repo: String?)
         ?: repo?.let { "https://github.com/$it" }
     OutlinedButton(
         onClick = {
-            val text = if (url != null) "$name\n$url" else name
+            val text = if (url != null) "${name.cleanExtDashes()}\n$url" else name.cleanExtDashes()
             val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
             runCatching { ctx.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         },
@@ -188,21 +199,27 @@ private fun rememberExtensionPageTranslation(
 ): ExtensionPageTranslation {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val nonEnDesc = remember(description) { description.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(description) }
-    val nonEnChangelog = remember(changelog) { changelog.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(changelog) }
-    val nonEnWhys = remember(asks) {
-        asks.map { it.why }.filter { it.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(it) }.distinct()
+    val allWhys = remember(asks) { asks.map { it.why }.filter { it.isNotBlank() }.distinct() }
+    val eligible = remember(description, changelog, allWhys) {
+        val combined = buildString {
+            if (description.isNotBlank()) append(description).append('\n')
+            if (changelog.isNotBlank()) append(changelog).append('\n')
+            allWhys.forEach { append(it).append('\n') }
+        }
+        com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(combined) ||
+            (description.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(description)) ||
+            (changelog.isNotBlank() && com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(changelog)) ||
+            allWhys.any { com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish(it) }
     }
-    val eligible = nonEnDesc || nonEnChangelog || nonEnWhys.isNotEmpty()
     var translatedDesc by remember(description) { mutableStateOf<String?>(null) }
     var translatedChangelog by remember(changelog) { mutableStateOf<String?>(null) }
     var translatedWhys by remember(asks) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var shown by remember(description, changelog, asks) { mutableStateOf(false) }
     var loading by remember(description, changelog, asks) { mutableStateOf(false) }
     val hasCached = translatedDesc != null || translatedChangelog != null || translatedWhys.isNotEmpty()
-    val activeDesc = if (shown && !translatedDesc.isNullOrBlank()) translatedDesc!! else description
-    val activeChangelog = if (shown && !translatedChangelog.isNullOrBlank()) translatedChangelog!! else changelog
-    val activeWhys = if (shown) translatedWhys else emptyMap()
+    val activeDesc = (if (shown && !translatedDesc.isNullOrBlank()) translatedDesc!! else description).cleanExtDashes()
+    val activeChangelog = (if (shown && !translatedChangelog.isNullOrBlank()) translatedChangelog!! else changelog).cleanExtDashes()
+    val activeWhys = if (shown) translatedWhys.mapValues { it.value.cleanExtDashes() } else emptyMap()
     val state = TranslationUiState(
         eligible = eligible,
         text = activeDesc,
@@ -215,10 +232,11 @@ private fun rememberExtensionPageTranslation(
                 } else {
                     loading = true
                     scope.launch {
+                        // Translate ALL text blocks when requested (never skip foreign sentences missed by stopword heuristics).
                         val (nextDesc, nextLog, nextWhys) = coroutineScope {
-                            val dJob = if (nonEnDesc) async { com.music.spotui.data.api.LyricTranslate.translateDescription(description)?.text } else null
-                            val cJob = if (nonEnChangelog) async { com.music.spotui.data.api.LyricTranslate.translateDescription(changelog)?.text } else null
-                            val wJobs = nonEnWhys.map { w -> w to async { com.music.spotui.data.api.LyricTranslate.translateDescription(w)?.text } }
+                            val dJob = if (description.isNotBlank()) async { com.music.spotui.data.api.LyricTranslate.translateDescription(description)?.text } else null
+                            val cJob = if (changelog.isNotBlank()) async { com.music.spotui.data.api.LyricTranslate.translateDescription(changelog)?.text } else null
+                            val wJobs = allWhys.map { w -> w to async { com.music.spotui.data.api.LyricTranslate.translateDescription(w)?.text } }
                             val d = dJob?.await()
                             val c = cJob?.await()
                             val w = buildMap {
@@ -271,28 +289,87 @@ private fun AboutSection(tr: TranslationUiState) {
     }
 }
 
-/** Its actions as icons with the author's reasons, critical ones first; warning box if any are critical. */
+/** Clean collapsible rounded dark card keeping long extension pages uncluttered. */
 @Composable
-private fun ActionsList(asks: List<Ask>, translatedWhys: Map<String, String> = emptyMap()) {
-    if (asks.isEmpty()) return
-    ExtSection(R.string.actions_title)
-    Column(Modifier.padding(horizontal = 20.dp)) {
-        asks.sortedByDescending { it.critical }.forEach { ActionRow(it, whyOverride = translatedWhys[it.why]) }
-    }
-    if (asks.any { it.critical }) {
+private fun CollapsibleCard(
+    title: String,
+    summary: String? = null,
+    defaultExpanded: Boolean = false,
+    modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+    content: @Composable () -> Unit,
+) {
+    var expanded by remember(title) { mutableStateOf(defaultExpanded) }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(tone(0xFF191919))
+            .border(1.dp, tone(0xFF282828), RoundedCornerShape(14.dp))
+            .animateContentSize(),
+    ) {
         Row(
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF241A0B))
-                .border(1.dp, Warning.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
-                .padding(12.dp),
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Warning, modifier = Modifier.size(18.dp).padding(top = 1.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(stringResource(R.string.actions_critical_warning), color = Color(0xFFE5B475), fontSize = 12.5.sp, lineHeight = 18.sp)
+            Column(Modifier.weight(1f)) {
+                Text(title, color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                if (!expanded && !summary.isNullOrBlank()) {
+                    Text(summary, color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = AppMuted,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                HorizontalDivider(color = tone(0xFF282828))
+                Spacer(Modifier.height(8.dp))
+                content()
+            }
+        }
+    }
+}
+
+/** Its actions as icons with the author's reasons inside a collapsible card so the page stays compact. */
+@Composable
+private fun ActionsList(asks: List<Ask>, translatedWhys: Map<String, String> = emptyMap(), defaultExpanded: Boolean = false) {
+    if (asks.isEmpty()) return
+    val criticalCount = asks.count { it.critical }
+    val summary = if (criticalCount > 0) "${asks.size} permissions · $criticalCount critical" else "${asks.size} permissions"
+    CollapsibleCard(
+        title = stringResource(R.string.actions_title),
+        summary = summary,
+        defaultExpanded = defaultExpanded,
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            asks.sortedByDescending { it.critical }.forEach { ActionRow(it, whyOverride = translatedWhys[it.why]) }
+        }
+        if (asks.any { it.critical }) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF241A0B))
+                    .border(1.dp, Warning.copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+            ) {
+                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Warning, modifier = Modifier.size(18.dp).padding(top = 1.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.actions_critical_warning), color = Color(0xFFE5B475), fontSize = 12.sp, lineHeight = 17.sp)
+            }
         }
     }
 }
@@ -363,7 +440,7 @@ fun ExtensionEntryScreen(navController: NavController, id: String) {
     LaunchedEffect(registry.repositories) { ExtensionStore.refresh(registry.repositories) }
     val found = Store.newest(ExtensionStore.read())[id]
 
-    Page(null, navController, title = found?.second?.name ?: id, headerGradient = found != null, showTopTitle = found == null) {
+    Page(null, navController, title = found?.second?.name?.cleanExtDashes() ?: id, headerGradient = found != null, showTopTitle = found == null) {
         if (found == null) {
             Text(stringResource(R.string.extension_not_listed), color = AppMuted, modifier = Modifier.padding(20.dp))
             return@Page
@@ -408,16 +485,21 @@ fun ExtensionEntryScreen(navController: NavController, id: String) {
             Text(pageTranslation.changelog, color = AppText.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
         }
         incompatibleWith(e, registry)?.let { Text(it, color = Warning, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
+        Spacer(Modifier.height(6.dp))
         ActionsList(m.asksShown(), pageTranslation.translatedWhys)
-        ExtDivider()
-        ExtSection(R.string.extension_details_links)
-        e.updatedAt?.let { Detail(R.string.extension_detail_updated, it.take(10)) }
-        e.minAppVersion?.let { Detail(R.string.extension_detail_min_app, it) }
-        if (e.size > 0) Detail(R.string.extension_detail_size, "${(e.size + 1023) / 1024} KB")
-        if (e.sha256.isNotBlank()) Detail(R.string.extension_detail_sha, e.sha256.take(16) + "…", mono = true)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            HomepageButton(e.homepage)
-            ReportButton(e.id, e.version, e.repo, e.sha256.ifBlank { null })
+        CollapsibleCard(
+            title = stringResource(R.string.extension_details_links),
+            summary = e.updatedAt?.take(10),
+            defaultExpanded = false,
+        ) {
+            e.updatedAt?.let { Detail(R.string.extension_detail_updated, it.take(10)) }
+            e.minAppVersion?.let { Detail(R.string.extension_detail_min_app, it) }
+            if (e.size > 0) Detail(R.string.extension_detail_size, "${(e.size + 1023) / 1024} KB")
+            if (e.sha256.isNotBlank()) Detail(R.string.extension_detail_sha, e.sha256.take(16) + "…", mono = true)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                HomepageButton(e.homepage)
+                ReportButton(e.id, e.version, e.repo, e.sha256.ifBlank { null })
+            }
         }
         Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace()))
     }
@@ -447,7 +529,7 @@ fun ExtensionScreen(navController: NavController, id: String) {
     var uninstall by remember { mutableStateOf(false) }
     val enable = rememberEnabler()
 
-    Page(null, navController, title = e?.name ?: id, headerGradient = e != null && m != null, showTopTitle = e == null || m == null) {
+    Page(null, navController, title = e?.name?.cleanExtDashes() ?: id, headerGradient = e != null && m != null, showTopTitle = e == null || m == null) {
         if (e == null || m == null) {
             Text(stringResource(R.string.extensions_none), color = AppMuted, modifier = Modifier.padding(20.dp))
             return@Page
@@ -532,77 +614,120 @@ fun ExtensionScreen(navController: NavController, id: String) {
         AboutSection(pageTranslation.iconState)
         Tags(m.tags)
         if (pageTranslation.changelog.isNotBlank()) {
+            var logExpanded by remember { mutableStateOf(false) }
             ExtSection(R.string.extension_changelog)
-            Text(pageTranslation.changelog, color = AppText.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            Text(
+                pageTranslation.changelog,
+                color = AppText.copy(alpha = 0.85f),
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
+                maxLines = if (logExpanded) Int.MAX_VALUE else 3,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 20.dp).clickable { logExpanded = !logExpanded },
+            )
         }
-        ExtDivider()
+        Spacer(Modifier.height(10.dp))
 
         ActionsList(m.asksShown(), pageTranslation.translatedWhys)
         // Writes allowed for good from a confirmation ("Always"): each one revocable here.
         if (e.rawGrants.isNotEmpty()) {
-            Text(stringResource(R.string.ext_grants_title), color = AppText, fontSize = 14.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp))
-            Text(stringResource(R.string.ext_grants_note), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp))
-            e.rawGrants.forEach { g ->
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(g.toString(), color = AppText, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { Extensions.revokeRawGrant(id, g) }) { Text(stringResource(R.string.ext_grant_revoke), color = Warning) }
+            CollapsibleCard(
+                title = stringResource(R.string.ext_grants_title),
+                summary = "${e.rawGrants.size} grants",
+                defaultExpanded = false,
+            ) {
+                Text(stringResource(R.string.ext_grants_note), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                e.rawGrants.forEach { g ->
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(g.toString(), color = AppText, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { Extensions.revokeRawGrant(id, g) }) { Text(stringResource(R.string.ext_grant_revoke), color = Warning) }
+                    }
                 }
             }
         }
         if (m.settings.isNotEmpty()) {
-            ExtDivider()
             ExtSection(R.string.extension_settings)
-            m.settings.forEach { s -> networkEditors(id, s).forEach { SettingEditor(id, it) } }
-        }
-        ExtDivider()
-        ExtSection(R.string.extension_details_links)
-        Detail(R.string.extension_detail_id, e.id, mono = true)
-        Detail(R.string.extension_detail_source, e.source)
-        e.origin?.let { o ->
-            Detail(R.string.extension_detail_github, o.repo, mono = true)
-            Detail(R.string.extension_detail_ref, o.label(), mono = true)
-        }
-        Detail(R.string.extension_detail_sha, e.sha256.take(16) + "…", mono = true)
-        Row(Modifier.padding(horizontal = 12.dp)) {
-            if (e.origin != null) TextButton(enabled = id !in checking, onClick = {
-                scope.launch {
-                    val r = ExtensionUpdates.check(id, manual = true)
-                    Toast.makeText(ctx, ctx.getString(checkResult(r)), Toast.LENGTH_SHORT).show()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tone(0xFF191919))
+                    .border(1.dp, tone(0xFF282828), RoundedCornerShape(14.dp))
+                    .padding(vertical = 8.dp),
+            ) {
+                m.settings.forEachIndexed { idx, s ->
+                    if (idx > 0) HorizontalDivider(color = tone(0xFF242424), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                    networkEditors(id, s).forEach { SettingEditor(id, it) }
                 }
-            }) { Text(stringResource(R.string.extension_check_updates), color = AppAccent) }
-            e.previous?.let { prev ->
-                TextButton(onClick = {
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        val cleanSource = remember(e.source, e.origin) {
+            e.origin?.page()?.takeIf { it.isNotBlank() }
+                ?: e.source.replace("https://github.com/gitlab:", "https://gitlab.com/")
+                    .replace("https://github.com/codeberg:", "https://codeberg.org/")
+        }
+        CollapsibleCard(
+            title = stringResource(R.string.extension_details_links),
+            summary = e.id,
+            defaultExpanded = false,
+        ) {
+            Detail(R.string.extension_detail_id, e.id, mono = true)
+            Detail(R.string.extension_detail_source, cleanSource)
+            e.origin?.let { o ->
+                Detail(R.string.extension_detail_github, o.repo, mono = true)
+                Detail(R.string.extension_detail_ref, o.label(), mono = true)
+            }
+            Detail(R.string.extension_detail_sha, e.sha256.take(16) + "…", mono = true)
+            Row(Modifier.padding(horizontal = 12.dp)) {
+                if (e.origin != null) TextButton(enabled = id !in checking, onClick = {
                     scope.launch {
-                        runCatching { ExtensionUpdates.revert(id) }
-                            .onSuccess { Toast.makeText(ctx, ctx.getString(R.string.extension_reverted, prev.version), Toast.LENGTH_SHORT).show() }
-                            .onFailure { toastError(ctx, it) }
+                        val r = ExtensionUpdates.check(id, manual = true)
+                        Toast.makeText(ctx, ctx.getString(checkResult(r)), Toast.LENGTH_SHORT).show()
                     }
-                }) { Text(stringResource(R.string.extension_revert, prev.version), color = AppAccent) }
+                }) { Text(stringResource(R.string.extension_check_updates), color = AppAccent) }
+                e.previous?.let { prev ->
+                    TextButton(onClick = {
+                        scope.launch {
+                            runCatching { ExtensionUpdates.revert(id) }
+                                .onSuccess { Toast.makeText(ctx, ctx.getString(R.string.extension_reverted, prev.version), Toast.LENGTH_SHORT).show() }
+                                .onFailure { toastError(ctx, it) }
+                        }
+                    }) { Text(stringResource(R.string.extension_revert, prev.version), color = AppAccent) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
+                HomepageButton(m.homepage)
+                ReportButton(e.id, e.version, e.origin?.repo, e.sha256)
+            }
+            Row(Modifier.padding(horizontal = 12.dp)) {
+                if (listed != null) TextButton(onClick = { navController.navigate(storeRoute(id)) }) { Text(stringResource(R.string.extension_see_in_store), color = AppAccent) }
+                TextButton(onClick = pickFile) { Text(stringResource(R.string.extension_update_file), color = AppAccent) }
+            }
+            if (Extensions.hasPage(id)) {
+                OutlinedButton(onClick = { uninstall = true }, border = BorderStroke(1.dp, Warning.copy(alpha = 0.6f)), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text(stringResource(R.string.extension_uninstall), color = Warning)
+                }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
-            HomepageButton(m.homepage)
-            ReportButton(e.id, e.version, e.origin?.repo, e.sha256)
-        }
-        Row(Modifier.padding(horizontal = 12.dp)) {
-            if (listed != null) TextButton(onClick = { navController.navigate(storeRoute(id)) }) { Text(stringResource(R.string.extension_see_in_store), color = AppAccent) }
-            TextButton(onClick = pickFile) { Text(stringResource(R.string.extension_update_file), color = AppAccent) }
-        }
-        if (Extensions.hasPage(id)) {
-            OutlinedButton(onClick = { uninstall = true }, border = BorderStroke(1.dp, Warning.copy(alpha = 0.6f)), modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                Text(stringResource(R.string.extension_uninstall), color = Warning)
-            }
-        }
-        ExtDivider()
 
-        ExtSection(R.string.extension_log)
         val lines = remember(id, logTick) { Extensions.logLines(id) }
-        if (lines.isEmpty()) Text(stringResource(R.string.extension_log_empty), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp))
-        lines.takeLast(150).asReversed().forEach {
-            Text(it, color = AppMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(horizontal = 20.dp, vertical = 1.dp))
-        }
-        if (lines.isNotEmpty()) TextButton(onClick = { Extensions.clearLog(id) }, modifier = Modifier.padding(horizontal = 12.dp)) {
-            Text(stringResource(R.string.extension_log_clear), color = AppAccent)
+        CollapsibleCard(
+            title = stringResource(R.string.extension_log),
+            summary = if (lines.isEmpty()) stringResource(R.string.extension_log_empty) else "${lines.size} lines",
+            defaultExpanded = false,
+        ) {
+            if (lines.isEmpty()) {
+                Text(stringResource(R.string.extension_log_empty), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            } else {
+                lines.takeLast(80).asReversed().forEach {
+                    Text(it, color = AppMuted, fontSize = 11.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                }
+                TextButton(onClick = { Extensions.clearLog(id) }, modifier = Modifier.padding(horizontal = 10.dp)) {
+                    Text(stringResource(R.string.extension_log_clear), color = AppAccent)
+                }
+            }
         }
         Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace()))
     }
@@ -694,17 +819,43 @@ private fun SettingEditor(id: String, s: Setting) {
                 }
             }
         }
-        else -> Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
-            OutlinedTextField(
+        else -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(
+                s.label,
+                color = AppText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+            TextField(
                 value = value,
                 onValueChange = ::save,
-                label = { Text(s.label) },
                 singleLine = true,
+                placeholder = if (s.description.isNotBlank()) {
+                    { Text(s.description, color = AppMuted.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1) }
+                } else null,
                 visualTransformation = if (s.type == "secret") PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                 keyboardOptions = KeyboardOptions(keyboardType = when (s.type) { "number" -> KeyboardType.Number; "secret" -> KeyboardType.Password; else -> KeyboardType.Text }),
+                shape = RoundedCornerShape(8.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = tone(0xFF2E2E2E),
+                    unfocusedContainerColor = tone(0xFF262626),
+                    focusedTextColor = AppText,
+                    unfocusedTextColor = AppText,
+                    cursorColor = AppAccent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (s.description.isNotBlank()) Text(s.description, color = AppMuted, fontSize = 12.sp)
+            if (s.description.isNotBlank()) Text(
+                s.description,
+                color = AppMuted,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }

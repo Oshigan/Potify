@@ -92,7 +92,7 @@ private fun shelf(section: JsonElement): Shelf? {
                 card(entity.obj("data.typedEntity")) ?: card(entity)
             }
         } else {
-            listOfNotNull(card(content))
+            listOfNotNull(card(content.obj("entity")) ?: card(content))
         }
     }
     if (items.isEmpty()) return null
@@ -117,10 +117,30 @@ class SpotifyHome(private val gql: Gql) : Home {
             "includeEpisodeContentRatingsV2" to true, "includeHomeChapterVideoCards" to false,
         )).entity("data.home", "home")
         val filters = home.list("homeChips").mapNotNull { chip -> HomeFilter.entries.firstOrNull { it.facet == chip.str("id") } }
+        val baseShelves = home.list("sectionContainer.sections.items").mapNotNull(::shelf)
+        // Expand short "More like" / "Similar to" shelves when Spotify's initial home page only
+        // includes one item while reporting more (or a section URI is available).
+        val shelves = baseShelves.map { s ->
+            val t = s.title.orEmpty()
+            val isMoreLike = t.startsWith("More like ", ignoreCase = true) || t.startsWith("Similar to ", ignoreCase = true)
+            val uri = s.uri?.takeIf { it.isNotBlank() }
+            if (isMoreLike && uri != null && s.items.size < 2) {
+                val expanded = runCatching {
+                    val resp = gql.query("homeSection", vars(
+                        "uri" to uri,
+                        "timeZone" to TimeZone.getDefault().id,
+                        "homeEndUserIntegration" to "INTEGRATION_WEB_PLAYER",
+                    ))
+                    val sec = resp.obj("data.homeSection") ?: resp.obj("data.home.sectionContainer.sections.items.0")
+                    sec?.let(::shelf)
+                }.getOrNull()
+                if (expanded != null && expanded.items.size > s.items.size) expanded else s
+            } else s
+        }
         return HomeFeed(
             greeting = home.str("greeting.transformedLabel") ?: "",
             filters = listOf(HomeFilter.ALL) + filters,
-            shelves = home.list("sectionContainer.sections.items").mapNotNull(::shelf),
+            shelves = shelves,
             chips = home.list("homeChips").mapNotNull(::homeChip),
         )
     }
@@ -239,21 +259,55 @@ class SpotifyPodcasts(private val gql: Gql, private val bridge: Bridge, private 
         return parseAudiobook(chosen, uri)
     }
 
-    private fun parseAudiobook(d: JsonElement, fallbackUri: Uri): Audiobook = Audiobook(
-        uri = d.str("uri") ?: fallbackUri,
-        name = d.str("name") ?: d.str("identityTrait.name") ?: "",
-        authors = d.list("authorsV2").mapNotNull { it.str("name") }
-            .ifEmpty { d.list("authors").mapNotNull { it.str("name") } }
-            .ifEmpty { d.list("identityTrait.contributors.items").mapNotNull { it.str("name") } },
-        narrators = d.list("narrators.items").mapNotNull { it.str("name") }
-            .ifEmpty { d.list("narrators").mapNotNull { it.str("name") } },
-        description = d.str("description") ?: d.str("htmlDescription") ?: d.str("identityTrait.description"),
-        images = images(
-            d.list("coverArt.sources")
-                .ifEmpty { d.list("visualIdentityTrait.squareCoverImage.image.data.sources") },
-        ),
-        chapterCount = d.int("chaptersV2.totalCount") ?: d.int("episodesV2.totalCount") ?: d.int("chapters.totalCount") ?: 0,
-    )
+    private fun parseAudiobook(d: JsonElement, fallbackUri: Uri): Audiobook {
+        val playabilityReason = d.str("playability.reason").orEmpty()
+        val accessLabel = (d.str("accessInfo.label")
+            ?: d.str("consumptionExperienceTrait.accessLabel")
+            ?: d.str("pricing.label"))?.takeIf { it.isNotBlank() }
+        val isPaid = d.bool("paywallContent.isGated") == true ||
+            d.bool("isGated") == true ||
+            d.bool("isPaywalled") == true ||
+            d.bool("monetization.paywalled") == true ||
+            d.obj("purchaseInfo") != null ||
+            d.obj("upsell") != null ||
+            playabilityReason.contains("PAYWALL", ignoreCase = true) ||
+            playabilityReason.contains("PURCHASE", ignoreCase = true) ||
+            playabilityReason.contains("UPSELL", ignoreCase = true) ||
+            playabilityReason.contains("LOCKED", ignoreCase = true) ||
+            playabilityReason.contains("UNPLAYABLE_IN_PLAN", ignoreCase = true) ||
+            d.list("accessInfo.signifiers").any { it.str("type").equals("LOCKED", ignoreCase = true) } ||
+            d.bool("playability.playable") == false
+        val authorNodes = d.list("authorsV2")
+            .ifEmpty { d.list("authors") }
+            .ifEmpty { d.list("identityTrait.contributors.items") }
+        val rating = d.str("rating.averageRating.rating")?.toDoubleOrNull()
+            ?: d.obj("rating")?.str("average")?.toDoubleOrNull()
+        val ratingCount = d.int("rating.averageRating.numberOfRatings")
+            ?: d.int("rating.totalRatings")
+        return Audiobook(
+            uri = d.str("uri") ?: fallbackUri,
+            name = d.str("name") ?: d.str("identityTrait.name") ?: "",
+            authors = authorNodes.mapNotNull { it.str("name") },
+            narrators = d.list("narrators.items").mapNotNull { it.str("name") }
+                .ifEmpty { d.list("narrators").mapNotNull { it.str("name") } },
+            description = d.str("description") ?: d.str("htmlDescription") ?: d.str("identityTrait.description"),
+            images = images(
+                d.list("coverArt.sources")
+                    .ifEmpty { d.list("visualIdentityTrait.squareCoverImage.image.data.sources") },
+            ),
+            chapterCount = d.int("chaptersV2.totalCount") ?: d.int("episodesV2.totalCount") ?: d.int("chapters.totalCount") ?: 0,
+            rating = rating,
+            ratingCount = ratingCount,
+            releaseDate = d.str("releaseDate.isoString") ?: d.str("publishDate.isoString") ?: d.str("publicationDate.isoString"),
+            durationMs = d.long("duration.totalMilliseconds") ?: d.long("consumptionExperienceTrait.duration.seconds")?.times(1000L) ?: 0L,
+            isPaid = isPaid,
+            accessLabel = accessLabel,
+            authorRefs = authorNodes.mapNotNull { node ->
+                val name = node.str("name") ?: return@mapNotNull null
+                app.myspoti.api.ArtistRef(node.str("uri") ?: "", name)
+            },
+        )
+    }
 
     override suspend fun chapters(uri: Uri, offset: Int, limit: Int): Page<Episode> {
         val d = gql.query("queryBookChapters", vars("uri" to uri, "offset" to offset, "limit" to limit))

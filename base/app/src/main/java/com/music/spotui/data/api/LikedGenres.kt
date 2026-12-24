@@ -19,24 +19,31 @@ import java.net.URLEncoder
 
 /** Broad music-type filters inferred from artist/track genres across Spotify & public catalog metadata. */
 enum class LikedGenre(val label: Int, private vararg val words: String) {
-    POP(R.string.liked_genre_pop, "pop"),
-    ROCK(R.string.liked_genre_rock, "rock", "punk", "grunge"),
-    HIP_HOP(R.string.liked_genre_hip_hop, "hip hop", "hip-hop", "rap", "trap", "drill", "grime"),
-    ELECTRONIC(R.string.liked_genre_electronic, "electronic", "electro", "edm", "house", "techno", "trance", "dubstep", "drum and bass", "dnb", "dance"),
-    R_AND_B(R.string.liked_genre_r_and_b, "r&b", "rnb", "rhythm and blues", "soul", "funk"),
-    INDIE(R.string.liked_genre_indie, "indie", "alternative"),
-    ACOUSTIC(R.string.liked_genre_acoustic, "acoustic", "folk", "singer/songwriter", "singer-songwriter", "chill", "ambient", "lofi", "lo-fi", "romantic", "peaceful"),
-    DESI(R.string.liked_genre_desi, "indian", "bollywood", "hindi", "punjabi", "desi", "filmi", "sufi", "tamil", "telugu", "bengali", "marathi"),
-    METAL(R.string.liked_genre_metal, "metal"),
-    JAZZ(R.string.liked_genre_jazz, "jazz", "blues"),
-    CLASSICAL(R.string.liked_genre_classical, "classical", "orchestra", "opera", "instrumental"),
-    LATIN(R.string.liked_genre_latin, "latin", "reggaeton", "salsa", "bachata", "urbano"),
-    COUNTRY(R.string.liked_genre_country, "country", "bluegrass"),
-    SOUNDTRACK(R.string.liked_genre_soundtrack, "soundtrack", "film score", "anime");
+    POP(R.string.liked_genre_pop, "pop", "k-pop", "kpop", "j-pop", "jpop", "synth-pop", "synthpop", "electropop", "dream pop", "bedroom pop", "art pop"),
+    ROCK(R.string.liked_genre_rock, "rock", "punk", "grunge", "shoegaze", "britpop", "emo", "post-punk"),
+    HIP_HOP(R.string.liked_genre_hip_hop, "hip hop", "hip-hop", "hiphop", "rap", "trap", "drill", "grime", "boom bap"),
+    ELECTRONIC(R.string.liked_genre_electronic, "electronic", "electro", "edm", "house", "techno", "trance", "dubstep", "drum and bass", "dnb", "dance", "uk garage", "synthwave"),
+    R_AND_B(R.string.liked_genre_r_and_b, "r&b", "rnb", "rhythm and blues", "soul", "funk", "neo-soul", "neo soul", "motown"),
+    INDIE(R.string.liked_genre_indie, "indie", "alternative", "alt rock", "alt-rock", "dream pop", "bedroom pop", "shoegaze"),
+    ACOUSTIC(R.string.liked_genre_acoustic, "acoustic", "folk", "singer/songwriter", "singer-songwriter", "chill", "ambient", "lofi", "lo-fi", "bossa nova"),
+    DESI(R.string.liked_genre_desi, "indian", "bollywood", "hindi", "punjabi", "desi", "filmi", "sufi", "tamil", "telugu", "bengali", "marathi", "ghazal", "hindustani", "carnatic"),
+    METAL(R.string.liked_genre_metal, "metal", "metalcore", "deathcore", "nu-metal", "djent"),
+    JAZZ(R.string.liked_genre_jazz, "jazz", "blues", "swing", "bebop"),
+    CLASSICAL(R.string.liked_genre_classical, "classical", "orchestra", "orchestral", "opera", "baroque", "chamber", "piano"),
+    LATIN(R.string.liked_genre_latin, "latin", "reggaeton", "salsa", "bachata", "urbano", "corrido", "cumbia"),
+    COUNTRY(R.string.liked_genre_country, "country", "bluegrass", "americana"),
+    SOUNDTRACK(R.string.liked_genre_soundtrack, "soundtrack", "film score", "original score", "score", "anime", "video game");
+
+    private val patterns: List<Regex> = words.map { w ->
+        Regex("(?<![a-z0-9])${Regex.escape(w)}(?![a-z0-9])", RegexOption.IGNORE_CASE)
+    }
 
     companion object {
         fun fromNames(names: List<String>): Set<LikedGenre> = entries.filterTo(linkedSetOf()) { genre ->
-            names.any { name -> genre.words.any { it in name.lowercase() } }
+            names.any { raw ->
+                val cleaned = raw.trim().lowercase()
+                cleaned.isNotEmpty() && genre.patterns.any { it.containsMatchIn(cleaned) }
+            }
         }
     }
 }
@@ -46,10 +53,10 @@ enum class LikedGenre(val label: Int, private vararg val words: String) {
  * iTunes catalog fallback (when Spotify rate-limits or blocks Web API artist lookups).
  */
 object LikedGenres {
-    private const val PREFS = "liked_artist_genres_v2"
-    private const val LEGACY_PREFS = "liked_artist_genres"
+    private const val PREFS = "liked_artist_genres_v3"
+    private const val LEGACY_PREFS = "liked_artist_genres_v2"
     private const val NAME_KEY_PREFIX = "name:"
-    private const val MAX_ITUNES_LOOKUPS_PER_LOAD = 80
+    private const val MAX_ITUNES_LOOKUPS_PER_LOAD = 150
     private val idPattern = Regex("[A-Za-z0-9]{22}")
 
     @Volatile private var spotifyArtistsBlocked = false
@@ -120,10 +127,19 @@ object LikedGenres {
         val allKeys = (artistIdsOrdered + nameToKey.keys + tracks.flatMap(::artistKeys)).distinct()
         val rawNames = withContext(Dispatchers.IO) {
             val prefs = context.getSharedPreferences(PREFS, 0)
-            val legacy = context.getSharedPreferences(LEGACY_PREFS, 0)
             val loaded = LinkedHashMap<String, List<String>>()
             for (key in allKeys) {
-                val stored = prefs.getString(key, null) ?: legacy.getString(key, null) ?: continue
+                val stored = prefs.getString(key, null) ?: continue
+                runCatching { JSONArray(stored) }.getOrNull()?.let { array ->
+                    val list = (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+                    if (list.isNotEmpty()) loaded[key] = list
+                }
+            }
+            // Only keep legacy entries for Spotify artist IDs (exact API hits), not old fuzzy name guesses.
+            val legacy = context.getSharedPreferences(LEGACY_PREFS, 0)
+            for (key in allKeys) {
+                if (key in loaded || key.startsWith(NAME_KEY_PREFIX)) continue
+                val stored = legacy.getString(key, null) ?: continue
                 runCatching { JSONArray(stored) }.getOrNull()?.let { array ->
                     val list = (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
                     if (list.isNotEmpty()) loaded[key] = list
@@ -238,26 +254,70 @@ object LikedGenres {
             MyspotiRuntime.apiHttp.newCall(req).execute().use { res -> res.code to res.body.string() }
         }.getOrNull()
 
-        fun parseGenres(body: String): List<String> = runCatching {
+        fun norm(s: String): String = s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+        fun parseBestArtistGenre(body: String, targetArtist: String): List<String> = runCatching {
             val arr = JSONObject(body).optJSONArray("results") ?: return emptyList()
-            val out = LinkedHashSet<String>()
+            val want = norm(targetArtist)
+            var bestScore = -1
+            var bestGenre = ""
             for (i in 0 until arr.length()) {
-                val g = arr.optJSONObject(i)?.optString("primaryGenreName")?.trim().orEmpty()
-                if (g.isNotBlank() && !g.equals("Music", ignoreCase = true)) out += g
+                val obj = arr.optJSONObject(i) ?: continue
+                val g = obj.optString("primaryGenreName").trim()
+                if (g.isBlank() || g.equals("Music", ignoreCase = true)) continue
+                val got = norm(obj.optString("artistName"))
+                val score = when {
+                    got == want -> 3
+                    got.startsWith("$want ") || got.endsWith(" $want") -> 2
+                    want.length >= 4 && (want in got || got in want) -> 1
+                    else -> -1
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestGenre = g
+                }
             }
-            out.toList()
+            if (bestScore >= 1 && bestGenre.isNotBlank()) listOf(bestGenre) else emptyList()
+        }.getOrDefault(emptyList())
+
+        fun parseBestSongGenre(body: String, targetArtist: String, targetTitle: String): List<String> = runCatching {
+            val arr = JSONObject(body).optJSONArray("results") ?: return emptyList()
+            val wantArtist = norm(targetArtist)
+            val wantTitle = norm(targetTitle.substringBefore(" (").substringBefore(" - "))
+            var bestScore = -1
+            var bestGenre = ""
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val g = obj.optString("primaryGenreName").trim()
+                if (g.isBlank() || g.equals("Music", ignoreCase = true)) continue
+                val gotArtist = norm(obj.optString("artistName"))
+                val gotTitle = norm(obj.optString("trackName").substringBefore(" (").substringBefore(" - "))
+                val artistMatch = gotArtist == wantArtist || (wantArtist.length >= 4 && (wantArtist in gotArtist || gotArtist in wantArtist))
+                val titleMatch = gotTitle == wantTitle || (wantTitle.length >= 4 && (wantTitle in gotTitle || gotTitle in wantTitle))
+                val score = when {
+                    gotArtist == wantArtist && gotTitle == wantTitle -> 4
+                    artistMatch && titleMatch -> 3
+                    gotArtist == wantArtist -> 2
+                    else -> -1
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestGenre = g
+                }
+            }
+            if (bestScore >= 2 && bestGenre.isNotBlank()) listOf(bestGenre) else emptyList()
         }.getOrDefault(emptyList())
 
         val qArtist = URLEncoder.encode(artist, "UTF-8")
-        val (code1, body1) = query("https://itunes.apple.com/search?term=$qArtist&entity=musicArtist&limit=2") ?: return null
+        val (code1, body1) = query("https://itunes.apple.com/search?term=$qArtist&entity=musicArtist&limit=5") ?: return null
         if (code1 == 403 || code1 == 429 || code1 >= 500) return null
-        val artistGenres = if (code1 == 200) parseGenres(body1) else emptyList()
+        val artistGenres = if (code1 == 200) parseBestArtistGenre(body1, artist) else emptyList()
         if (artistGenres.isNotEmpty()) return artistGenres
 
         if (trackTitle.isBlank()) return emptyList()
         val qTrack = URLEncoder.encode("$artist $trackTitle", "UTF-8")
-        val (code2, body2) = query("https://itunes.apple.com/search?term=$qTrack&entity=song&limit=2") ?: return null
+        val (code2, body2) = query("https://itunes.apple.com/search?term=$qTrack&entity=song&limit=5") ?: return null
         if (code2 == 403 || code2 == 429 || code2 >= 500) return null
-        return if (code2 == 200) parseGenres(body2) else emptyList()
+        return if (code2 == 200) parseBestSongGenre(body2, artist, trackTitle) else emptyList()
     }
 }

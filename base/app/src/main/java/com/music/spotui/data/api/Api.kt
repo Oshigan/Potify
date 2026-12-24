@@ -84,6 +84,8 @@ class Api constructor(
         const val LOCAL_FILES_ID = "local-files"
         /** "Downloaded" (songs kept for offline listening), pinned under Local Files. */
         const val DOWNLOADS_ID = "downloads"
+        /** "Cached" (songs streamed or prefetched into the media cache), pinned right after Downloaded. */
+        const val CACHED_ID = "cached"
         /** "Your Episodes" (saved podcast episodes). */
         const val EPISODES_ID = "your-episodes"
         /** Prefix of the library id of a followed show in the Podcasts chip (a plain show id otherwise). */
@@ -341,6 +343,7 @@ class Api constructor(
                 releaseDate = c.releaseDate.orEmpty(),
                 durationMs = c.durationMs,
                 previewUrl = c.previewUrl.orEmpty(),
+                isPaid = c.isPaid,
             )
             MediaKind.EPISODE, MediaKind.CHAPTER -> HomeItem.Show(
                 id = id,
@@ -353,6 +356,7 @@ class Api constructor(
                 releaseDate = c.releaseDate.orEmpty(),
                 durationMs = c.durationMs,
                 previewUrl = c.previewUrl.orEmpty(),
+                isPaid = c.isPaid,
             )
             MediaKind.COLLECTION -> HomeItem.Playlist(name = c.title, imageUrl = image.ifBlank { LIKED_COVER }, subtitle = context.getString(R.string.assisted_curation_search_playlist), id = LIKED_SONGS_ID)
             else -> null
@@ -587,12 +591,15 @@ class Api constructor(
         }
         if (!ready()) { if (cached == null) emit(Response.Error(notSignedIn())); return@flow }
         // Any facet Spotify offers: a top chip, or one opened beside it (Music > Following).
-        val (feedResult, recentEntries) = coroutineScope {
-            val feedDeferred = async { runCatching { api.home.feed(facet, itemsPerShelf = 20) } }
+        val (feedResult, musicFeedResult, recentEntries) = coroutineScope {
+            val feedDeferred = async { runCatching { api.home.feed(facet, itemsPerShelf = 30) } }
+            val musicDeferred = if (facet.isEmpty()) {
+                async { runCatching { api.home.feed("music-chip", itemsPerShelf = 30) }.getOrNull() }
+            } else null
             val recentsDeferred = if (facet.isEmpty() || facet == "music") {
                 async { runCatching { api.recents.recentEntries(0, 30).items }.getOrNull() }
             } else null
-            feedDeferred.await() to recentsDeferred?.await()
+            Triple(feedDeferred.await(), musicDeferred?.await(), recentsDeferred?.await())
         }
         if (recentEntries != null) HomeCache.recents = recentEntries
         feedResult.fold(
@@ -605,7 +612,7 @@ class Api constructor(
                 val recentOwnerById = recentItems.filterIsInstance<HomeItem.Playlist>()
                     .filter { it.owner.isNotBlank() }
                     .associate { it.id to it.owner }
-                val rawSections = feed.shelves.mapNotNull { shelf ->
+                fun mapShelves(source: app.myspoti.api.HomeFeed): List<HomeSection> = source.shelves.mapNotNull { shelf ->
                     val items = shelf.items.distinctBy { it.uri }.mapNotNull(::homeItem).map { item ->
                         if (item is HomeItem.Playlist && item.owner.isBlank()) {
                             recentOwnerById[item.id]?.let { o -> item.copy(owner = o) } ?: item
@@ -620,12 +627,51 @@ class Api constructor(
                         headerUri = shelf.header?.uri.orEmpty(),
                         sectionUri = shelf.uri.orEmpty(),
                     )
+                }
+                val combinedShelves = buildList {
+                    addAll(mapShelves(feed))
+                    if (facet.isEmpty() && musicFeedResult != null) {
+                        val seenUris = mapNotNullTo(HashSet()) { it.sectionUri.takeIf(String::isNotBlank) }
+                        val seenTitles = mapNotNullTo(HashSet()) { it.title.trim().lowercase().takeIf(String::isNotBlank) }
+                        mapShelves(musicFeedResult).forEach { s ->
+                            val hasUri = s.sectionUri.isNotBlank() && s.sectionUri in seenUris
+                            val hasTitle = s.title.isNotBlank() && s.title.trim().lowercase() in seenTitles
+                            if (!hasUri && !hasTitle) {
+                                add(s)
+                                if (s.sectionUri.isNotBlank()) seenUris += s.sectionUri
+                                if (s.title.isNotBlank()) seenTitles += s.title.trim().lowercase()
+                            }
+                        }
+                    }
                 }.distinctBy {
                     it.sectionUri.ifBlank {
                         (it.title + "|" + it.subtitle + "|" + it.headerUri + "|" + it.items.firstOrNull()?.name).lowercase()
                     }
                 }
-                val merged = mergeHomeSections(rawSections).toMutableList()
+                val merged = mergeHomeSections(combinedShelves).toMutableList()
+                // Include a dynamic "Your playlists" shelf on All when Spotify's web home omitted it.
+                if (facet.isEmpty() && merged.none { it.title.equals("Your playlists", ignoreCase = true) }) {
+                    val userPlaylists = (HomeCache.libraryRoot ?: HomeCache.library)
+                        ?.filter { it.isPlaylist && it.folderUri.isBlank() && it.spotifyId != LIKED_SONGS_ID && it.spotifyId != LOCAL_FILES_ID && it.spotifyId != DOWNLOADS_ID && it.spotifyId != CACHED_ID && it.spotifyId != EPISODES_ID && it.spotifyId != NEW_EPISODES_ID }
+                        ?.take(15)
+                        ?.map { entry ->
+                            HomeItem.Playlist(
+                                name = entry.name,
+                                imageUrl = entry.coverUri,
+                                subtitle = entry.subtitle,
+                                id = entry.spotifyId,
+                                owner = entry.subtitle.removePrefix(context.getString(R.string.assisted_curation_search_playlist) + " • ").removePrefix("Playlist • ").trim(),
+                            )
+                        }
+                        .orEmpty()
+                    if (userPlaylists.isNotEmpty()) {
+                        merged += HomeSection(
+                            title = "Your playlists",
+                            items = userPlaylists,
+                            sectionUri = "spotify:section:your-playlists",
+                        )
+                    }
+                }
                 val recentsIdx = merged.indexOfFirst(::isRecentsShelf)
                 if (recentsIdx >= 0 && recentItems.isNotEmpty()) {
                     val existing = merged[recentsIdx]
@@ -675,30 +721,56 @@ class Api constructor(
         )
     }
 
-    /** Tracks, albums, artists and playlists in parallel, then podcasts and episodes. */
+    /** Tracks, albums, artists, playlists (and podcasts/episodes when enabled) all launched in parallel; songs emit first. */
     suspend fun searchEverything(query: String): Flow<Response<SearchResults>> = flow {
         emit(Response.Loading())
         if (query.isBlank()) { emit(Response.Success(SearchResults())); return@flow }
         if (!readyToRead()) { emit(Response.Error(notSignedIn())); return@flow }
-        val music = searchRequest { api.search.all(query, limit = 20) }.getOrElse {
-            Log.e("Api", "searchEverything failed", it); emit(Response.Error(it.message ?: "error")); return@flow
+        val (base, showsRes, episodesRes) = coroutineScope {
+            val t = async { searchRequest { api.search.tracks(query, limit = 15) } }
+            val ar = async { searchRequest { api.search.artists(query, limit = 15) } }
+            val al = async { searchRequest { api.search.albums(query, limit = 15) } }
+            val p = async { searchRequest { api.search.playlists(query, limit = 15) } }
+            val wantPodcasts = Features.PODCASTS
+            val s = if (wantPodcasts) async { searchRequest { api.search.shows(query, limit = 10).items }.getOrDefault(emptyList()) } else null
+            val e = if (wantPodcasts) async { searchRequest { api.search.episodes(query, limit = 10).items }.getOrDefault(emptyList()) } else null
+
+            // Emit songs as soon as tracks arrive so typing feels instant even if other tabs lag.
+            val tracksPage = t.await()
+            val fastSongs = tracksPage.getOrNull()?.items?.map(::songOf).orEmpty()
+            if (fastSongs.isNotEmpty()) emit(Response.Success(SearchResults(songs = fastSongs)))
+
+            val artistsPage = ar.await()
+            val albumsPage = al.await()
+            val playlistsPage = p.await()
+            val allPages = listOf(tracksPage, artistsPage, albumsPage, playlistsPage)
+            if (allPages.all { it.isFailure }) {
+                val err = tracksPage.exceptionOrNull() ?: Exception("error")
+                Log.e("Api", "searchEverything failed", err)
+                emit(Response.Error(err.message ?: "error"))
+                Triple(null, emptyList(), emptyList())
+            } else {
+                val merged = SearchResults(
+                    songs = fastSongs,
+                    albums = albumsPage.getOrNull()?.items?.map(::albumOf).orEmpty(),
+                    artists = artistsPage.getOrNull()?.items?.map(::artistOf).orEmpty(),
+                    playlists = playlistsPage.getOrNull()?.items?.map(::playlistEntry).orEmpty(),
+                )
+                Triple(merged, s?.await().orEmpty(), e?.await().orEmpty())
+            }
         }
-        val base = SearchResults(
-            songs = music.tracks.items.map(::songOf),
-            albums = music.albums.items.map(::albumOf),
-            artists = music.artists.items.map(::artistOf),
-            playlists = music.playlists.items.map(::playlistEntry),
-        )
-        emit(Response.Success(base))
-        val (shows, episodes) = coroutineScope {
-            val s = async { searchRequest { api.search.shows(query, limit = 12).items }.getOrDefault(emptyList()) }
-            val e = async { searchRequest { api.search.episodes(query, limit = 12).items }.getOrDefault(emptyList()) }
-            s.await() to e.await()
+        val music = base ?: return@flow
+        emit(Response.Success(music))
+        if (showsRes.isNotEmpty() || episodesRes.isNotEmpty()) {
+            emit(
+                Response.Success(
+                    music.copy(
+                        shows = showsRes.map { PodcastModel(it.uri.substringAfterLast(':'), it.title, it.subtitle.orEmpty(), cover(it.images)) },
+                        episodes = episodesRes.map(::episodeSong),
+                    ),
+                ),
+            )
         }
-        if (shows.isNotEmpty() || episodes.isNotEmpty()) emit(Response.Success(base.copy(
-            shows = shows.map { PodcastModel(it.uri.substringAfterLast(':'), it.title, it.subtitle.orEmpty(), cover(it.images)) },
-            episodes = episodes.map(::episodeSong),
-        )))
     }
 
     // ── Podcasts ──
@@ -899,11 +971,16 @@ class Api constructor(
                 ?: book?.authors?.joinToString(", ").orEmpty(),
             coverUri = cover,
             description = head?.description?.takeIf { it.isNotBlank() } ?: book?.description?.let { app.myspoti.spotify.stripHtml(it) }.orEmpty(),
-            rating = head?.rating ?: 0.0,
+            rating = head?.rating ?: book?.rating ?: 0.0,
             saved = head?.saved == true,
             authors = book?.authors.orEmpty(),
             narrators = book?.narrators.orEmpty(),
             audiobook = audiobook,
+            ratingCount = book?.ratingCount ?: 0,
+            releaseDate = book?.releaseDate.orEmpty(),
+            durationMs = (book?.durationMs ?: 0L).takeIf { it > 0L } ?: rows.sumOf { it.durationMs.toLong() },
+            isPaid = book?.isPaid == true,
+            accessLabel = book?.accessLabel.orEmpty(),
         )
         return ShowPage(model, rows, audiobook, cover, showContextUri(showId, book?.uri, audiobook))
     }
@@ -951,7 +1028,11 @@ class Api constructor(
     /** "Your Episodes": saved podcast episodes. */
     suspend fun getSavedEpisodes(): List<SongsModel> {
         if (!ready()) return emptyList()
-        return runCatching { api.podcasts.savedEpisodes(limit = 100).items.map(::episodeSong) }.getOrDefault(emptyList())
+        return runCatching {
+            val page = api.podcasts.savedEpisodes(limit = 100)
+            com.music.spotui.data.preferences.SavedEpisodesPref.setCount(context, if (page.items.isEmpty()) 0 else page.total)
+            page.items.map(::episodeSong)
+        }.getOrDefault(emptyList())
     }
 
     /** Release date of a show's newest episode (one episode asked for), "" when unknown. */
@@ -1517,7 +1598,23 @@ class Api constructor(
         HomeCache.libraryRoot?.let { emit(Response.Success(it)) } ?: emit(Response.Loading())
         if (!ready()) { if (HomeCache.libraryRoot == null) emit(Response.Error(notSignedIn())); return@flow }
         runCatching { listOf(likedEntry()) + libraryLevel(null).mapNotNull(::entryOf) }.fold(
-            onSuccess = { HomeCache.libraryRoot = it; ScreenCache.libraryRoot.write(it); PagePrefetch.schedule(it); com.music.spotui.widget.NowPlayingWidget.refreshShortcuts(com.music.spotui.di.Graph.app); emit(Response.Success(it)) },
+            onSuccess = {
+                // Keep saved episode count fresh before emitting/caching so "Your Episodes" only appears when >= 1 episode is saved.
+                runCatching {
+                    val savedPage = api.podcasts.savedEpisodes(offset = 0, limit = 1)
+                    val savedTotal = if (savedPage.items.isEmpty()) 0 else savedPage.total
+                    com.music.spotui.data.preferences.SavedEpisodesPref.setCount(context, savedTotal)
+                }
+                val hasEpisodes = com.music.spotui.data.preferences.SavedEpisodesPref.count > 0
+                val cleaned = if (hasEpisodes) it else it.filterNot { e ->
+                    e.spotifyId == HomeCache.EPISODES_ID || (e.isPlaylist && e.name.equals("Your Episodes", ignoreCase = true))
+                }
+                HomeCache.libraryRoot = cleaned
+                ScreenCache.libraryRoot.write(cleaned)
+                PagePrefetch.schedule(cleaned)
+                com.music.spotui.widget.NowPlayingWidget.refreshShortcuts(com.music.spotui.di.Graph.app)
+                emit(Response.Success(cleaned))
+            },
             onFailure = { Log.e("Api", "getLibraryRoot failed", it); if (HomeCache.libraryRoot == null) emit(Response.Error(it.message ?: "error")) },
         )
     }

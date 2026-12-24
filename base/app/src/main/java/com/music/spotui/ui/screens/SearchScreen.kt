@@ -173,13 +173,13 @@ fun SumUpSearchScreen(
     val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter) {
         value = emptyList()
         if (filter != SearchFilter.Profiles || text.isBlank()) return@produceState
-        kotlinx.coroutines.delay(250)
+        kotlinx.coroutines.delay(150)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.users(text.trim(), limit = 30).items }.getOrDefault(emptyList())
     }
     val suggestions by androidx.compose.runtime.produceState(emptyList<String>(), text) {
         value = emptyList()
         if (text.isBlank()) return@produceState
-        kotlinx.coroutines.delay(300)
+        kotlinx.coroutines.delay(150)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.suggestions(text.trim(), 6) }.getOrDefault(emptyList())
             .filter { !it.equals(text.trim(), ignoreCase = true) }
     }
@@ -467,8 +467,9 @@ private fun SearchFilterChips(selected: SearchFilter, onSelect: (SearchFilter) -
             val on = f == selected
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.height(32.dp).clip(RoundedCornerShape(16.dp))
-                    .background(if (on) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+                modifier = Modifier.height(32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (on) AppAccent else tone(0xFF2A2A2A))
                     .pressable(0.96f) { onSelect(if (on && f != SearchFilter.Top) SearchFilter.Top else f) }
                     .padding(horizontal = 14.dp),
             ) {

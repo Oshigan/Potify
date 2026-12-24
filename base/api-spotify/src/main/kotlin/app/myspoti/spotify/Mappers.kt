@@ -266,6 +266,29 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
         ?: d.str("date.isoString")
     val previewUrl = d.str("previewPlayback.audioPreview.cdnUrl")
         ?: d.str("audioPreview.url")
+    val playabilityReason = d.str("playability.reason").orEmpty()
+    val accessLabel = (d.str("accessInfo.label")
+        ?: d.str("consumptionExperienceTrait.accessLabel")
+        ?: d.str("pricing.label"))?.takeIf { it.isNotBlank() }
+    val isPaidBook = kind == app.myspoti.api.MediaKind.AUDIOBOOK && (
+        d.bool("paywallContent.isGated") == true ||
+            d.bool("isGated") == true ||
+            d.bool("isPaywalled") == true ||
+            d.bool("monetization.paywalled") == true ||
+            d.obj("purchaseInfo") != null ||
+            d.obj("upsell") != null ||
+            playabilityReason.contains("PAYWALL", ignoreCase = true) ||
+            playabilityReason.contains("PURCHASE", ignoreCase = true) ||
+            playabilityReason.contains("UPSELL", ignoreCase = true) ||
+            playabilityReason.contains("LOCKED", ignoreCase = true) ||
+            playabilityReason.contains("UNPLAYABLE_IN_PLAN", ignoreCase = true) ||
+            d.list("accessInfo.signifiers").any { it.str("type").equals("LOCKED", ignoreCase = true) } ||
+            d.bool("playability.playable") == false
+        )
+    val rating = d.str("rating.averageRating.rating")?.toDoubleOrNull()
+        ?: d.obj("rating")?.str("average")?.toDoubleOrNull()
+    val ratingCount = d.int("rating.averageRating.numberOfRatings")
+        ?: d.int("rating.totalRatings")
     val images = images(
         d.list("coverArt.sources").ifEmpty { d.list("visuals.avatarImage.sources") }
             .ifEmpty { d.list("images.items").flatMap { it.list("sources") } }
@@ -286,6 +309,10 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
         durationMs = durationMs,
         releaseDate = releaseDate,
         previewUrl = previewUrl,
+        isPaid = isPaidBook,
+        accessLabel = accessLabel,
+        rating = rating,
+        ratingCount = ratingCount,
     )
 }
 

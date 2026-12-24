@@ -22,6 +22,16 @@ data class PodcastModel(
     val narrators: List<String> = emptyList(),
     /** The page is a book: its items are chapters, not episodes. */
     val audiobook: Boolean = false,
+    /** Number of ratings when Spotify exposes it. */
+    val ratingCount: Int = 0,
+    /** ISO release/publish date when available. */
+    val releaseDate: String = "",
+    /** Total duration in ms when known. */
+    val durationMs: Long = 0L,
+    /** True when the audiobook is gated/paid on the current account. */
+    val isPaid: Boolean = false,
+    /** Optional access badge text (e.g. "Included with Audiobooks+"). */
+    val accessLabel: String = "",
 ) {
     constructor() : this("", "", "", "")
 

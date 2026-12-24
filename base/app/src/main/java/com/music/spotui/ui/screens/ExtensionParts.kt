@@ -1,4 +1,7 @@
 package com.music.spotui.ui.screens
+
+import com.music.spotui.ui.components.verticalScrollbar
+
 import app.myspoti.host.android.AppLog
 
 import android.content.Context
@@ -110,6 +113,9 @@ import kotlinx.coroutines.withContext
 // clashes, the third-party notice and the one tick that the user installs at their own risk), the
 // store row's icon, pill, action icons and button.
 
+/** Normalizes typographic em/en dashes to plain ASCII hyphens in extension names and descriptions. */
+internal fun String.cleanExtDashes(): String = replace('—', '-').replace('–', '-')
+
 /** Shared state for inline non-English description translation across extension rows and detail screens. */
 internal data class TranslationUiState(
     val eligible: Boolean,
@@ -129,7 +135,7 @@ internal fun rememberDescriptionTranslation(raw: String): TranslationUiState {
     var loading by remember(raw) { mutableStateOf(false) }
     return TranslationUiState(
         eligible = eligible,
-        text = if (shown && !translated.isNullOrBlank()) translated!! else raw,
+        text = (if (shown && !translated.isNullOrBlank()) translated!! else raw).cleanExtDashes(),
         translatedActive = shown,
         loading = loading,
         toggle = {
@@ -270,33 +276,57 @@ internal fun InstallPrompt() {
     com.music.spotui.ui.components.LookAlertDialog(
         onDismissRequest = dismiss,
         containerColor = tone(0xFF282828),
-        icon = { ExtIcon(m.id, m.name, null, p.pkg.icon, 48.dp) },
+        icon = { ExtIcon(m.id, m.name.cleanExtDashes(), null, p.pkg.icon, 48.dp) },
         title = {
-            Text(stringResource(if (plan is InstallPlan.Fresh) R.string.extensions_prompt_title_install else R.string.extensions_prompt_title_update, m.name), color = AppText)
+            Text(stringResource(if (plan is InstallPlan.Fresh) R.string.extensions_prompt_title_install else R.string.extensions_prompt_title_update, m.name.cleanExtDashes()), color = AppText)
         },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(stringResource(R.string.extensions_prompt_by, authorLine(m.author, p.origin?.repo), m.version, m.id), color = AppMuted, fontSize = 12.sp)
-                Text(stringResource(R.string.extensions_prompt_source, if (p.source == "file") stringResource(R.string.extensions_prompt_source_file) else p.source),
-                    color = AppMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (m.description.isNotBlank()) Text(m.description, color = AppText, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
-                if (plan is InstallPlan.Update && m.changelog.isNotBlank()) {
-                    PromptHeader(R.string.extension_changelog)
-                    Text(m.changelog, color = AppText, fontSize = 13.sp)
-                }
-                Text(stringResource(R.string.extensions_prompt_sha, p.pkg.sha256.take(16) + "…"), color = AppMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 6.dp))
-                when {
-                    plan is InstallPlan.NotNewer -> Text(stringResource(R.string.extensions_prompt_not_newer, plan.installed.version), color = Warning, modifier = Modifier.padding(top = 10.dp))
-                    silentUpdate -> Text(stringResource(R.string.extensions_prompt_update_same_rights, (plan as InstallPlan.Update).from.version, m.version), color = AppText, modifier = Modifier.padding(top = 10.dp))
-                    else -> {
-                        PromptHeader(R.string.actions_title)
-                        // An update lists only what changes: what it asks anew, and what was unticked before.
-                        val asks = m.asksShown().filter { plan !is InstallPlan.Update || it.key in newKeys || it.key in plan.refused }.sortedByDescending { it.critical }
-                        asks.forEach { a -> ActionRow(a, new = a.key in newKeys) }
-                        if (asks.any { it.critical }) Text(stringResource(R.string.actions_critical_warning), color = Warning, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            val detailScroll = rememberScrollState()
+            Column {
+                com.music.spotui.ui.components.ScrollCueOverlay(
+                    state = detailScroll,
+                    fadeColor = tone(0xFF282828),
+                    hint = "Scroll for more details",
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 310.dp)
+                            .verticalScrollbar(detailScroll)
+                            .verticalScroll(detailScroll)
+                            .padding(end = 8.dp),
+                    ) {
+                        Text(stringResource(R.string.extensions_prompt_by, authorLine(m.author, p.origin?.repo), m.version, m.id), color = AppMuted, fontSize = 12.sp)
+                        Text(stringResource(R.string.extensions_prompt_source, if (p.source == "file") stringResource(R.string.extensions_prompt_source_file) else p.source),
+                            color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (m.description.isNotBlank()) Text(
+                            m.description.cleanExtDashes(),
+                            color = AppText,
+                            fontSize = 13.5.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        if (plan is InstallPlan.Update && m.changelog.isNotBlank()) {
+                            PromptHeader(R.string.extension_changelog)
+                            Text(m.changelog.cleanExtDashes(), color = AppText, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(stringResource(R.string.extensions_prompt_sha, p.pkg.sha256.take(16) + "…"), color = AppMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 6.dp))
+                        when {
+                            plan is InstallPlan.NotNewer -> Text(stringResource(R.string.extensions_prompt_not_newer, plan.installed.version), color = Warning, modifier = Modifier.padding(top = 10.dp))
+                            silentUpdate -> Text(stringResource(R.string.extensions_prompt_update_same_rights, (plan as InstallPlan.Update).from.version, m.version), color = AppText, modifier = Modifier.padding(top = 10.dp))
+                            else -> {
+                                PromptHeader(R.string.actions_title)
+                                // An update lists only what changes: what it asks anew, and what was unticked before.
+                                val asks = m.asksShown().filter { plan !is InstallPlan.Update || it.key in newKeys || it.key in plan.refused }.sortedByDescending { it.critical }
+                                asks.forEach { a -> ActionRow(a, new = a.key in newKeys) }
+                                if (asks.any { it.critical }) Text(stringResource(R.string.actions_critical_warning), color = Warning, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
+                            }
+                        }
+                        if (plan !is InstallPlan.NotNewer) ClashChoices(m.name, clashes, keepNew)
                     }
                 }
-                if (plan !is InstallPlan.NotNewer) ClashChoices(m.name, clashes, keepNew)
+                // Always pinned below the scrollable details so the risk checkbox is visible without scrolling.
                 if (askRisk) RiskBox(risk) { risk = it }
             }
         },
@@ -423,7 +453,7 @@ internal fun ActionRow(a: Ask, new: Boolean = false, whyOverride: String? = null
                 if (a.critical) { androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp)); ExtPill(stringResource(R.string.action_critical), Color.Black, Warning) }
                 if (new) { androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)); ExtPill(stringResource(R.string.extensions_prompt_new), AppAccent, AppAccent.copy(alpha = 0.15f)) }
             }
-            val shownWhy = whyOverride?.takeIf { it.isNotBlank() } ?: a.why
+            val shownWhy = (whyOverride?.takeIf { it.isNotBlank() } ?: a.why).cleanExtDashes()
             Text(shownWhy.ifBlank { stringResource(R.string.action_no_why) }, color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
             if (a.hosts.isNotEmpty() && a.hosts != listOf("*")) Text(a.hosts.joinToString(), color = AppMuted.copy(alpha = 0.78f), fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 2.dp))
         }
@@ -673,7 +703,7 @@ internal fun SwitchRow(label: String, detail: String, checked: Boolean, detailCo
             Text(label, color = AppText, fontSize = 16.sp)
             if (detail.isNotBlank()) Text(detail, color = detailColor, fontSize = 12.sp)
         }
-        Switch(checked = checked, onCheckedChange = null)
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -688,8 +718,24 @@ internal fun UrlDialog(title: Int, hint: Int, warning: Int? = null, onDismiss: (
         title = { Text(stringResource(title), color = AppText) },
         text = {
             Column {
-                OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, placeholder = { Text(stringResource(hint)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.TextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(hint), color = AppMuted) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = androidx.compose.material3.TextFieldDefaults.colors(
+                        focusedContainerColor = tone(0xFF3A3A3A),
+                        unfocusedContainerColor = tone(0xFF333333),
+                        focusedTextColor = AppText,
+                        unfocusedTextColor = AppText,
+                        cursorColor = AppAccent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 warning?.let { Text(stringResource(it), color = Warning, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) }
             }
         },

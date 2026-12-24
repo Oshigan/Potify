@@ -89,7 +89,15 @@ object EqualizerPref {
     fun setGain(c: Context, band: Int, db: Float, save: Boolean = true) {
         if (band !in 0 until EqBands.COUNT) return
         val g = gains.copyOf().also { it[band] = db.coerceIn(EqBands.MIN_DB, EqBands.MAX_DB) }
-        custom(c, g, preamp, save)
+        val autoPreamp = (-(g.maxOrNull() ?: 0f).coerceAtLeast(0f)).coerceIn(EqBands.PREAMP_MIN_DB, 0f)
+        custom(c, g, autoPreamp, save)
+    }
+
+    /** Replaces all 10 bands atomically (used by the 6-node EQ graph) with automatic headroom preamp. */
+    fun setGains(c: Context, tenBands: FloatArray, save: Boolean = true) {
+        val g = FloatArray(EqBands.COUNT) { tenBands.getOrElse(it) { 0f }.coerceIn(EqBands.MIN_DB, EqBands.MAX_DB) }
+        val autoPreamp = (-(g.maxOrNull() ?: 0f).coerceAtLeast(0f)).coerceIn(EqBands.PREAMP_MIN_DB, 0f)
+        custom(c, g, autoPreamp, save)
     }
 
     fun setPreamp(c: Context, db: Float, save: Boolean = true) =

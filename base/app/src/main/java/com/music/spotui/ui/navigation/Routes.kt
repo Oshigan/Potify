@@ -27,6 +27,7 @@ sealed class Routes(
     /** Live Radio (radio/ module): search radio-browser.info, favorites, playback. */
     object LiveRadio : Routes(0, "LiveRadio", "liveradio")
     object Downloads : Routes(0, "Downloads", "downloads")
+    object Cached : Routes(0, "Cached", "cached")
     object HiddenSongs : Routes(0, "HiddenSongs", "hiddensongs")
     object Equalizer : Routes(0, "Equalizer", "equalizer")
     object Folder : Routes(0, "Folder", "folder")

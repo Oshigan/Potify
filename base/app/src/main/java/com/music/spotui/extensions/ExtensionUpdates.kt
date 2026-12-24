@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -38,6 +41,19 @@ import java.net.URI
 object ExtensionUpdates {
     private const val DAY_MS = 24 * 3600 * 1000L
     private const val MAX_TEXT = 512 * 1024
+    private const val PREFS = "myspoti_prefs"
+    private const val KEY_AUTO_UPDATE = "ext_auto_update"
+
+    /** Whether daily automatic checks run for installed GitHub extensions (manual checks always run). */
+    var autoUpdate by mutableStateOf(
+        com.music.spotui.di.Graph.app.getSharedPreferences(PREFS, 0).getBoolean(KEY_AUTO_UPDATE, true),
+    )
+        private set
+
+    fun setAutoUpdate(context: android.content.Context, on: Boolean) {
+        autoUpdate = on
+        context.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_AUTO_UPDATE, on).apply()
+    }
 
     /** A package downloaded and read, with where it came from on GitHub (null: not from GitHub). */
     class Fetched(val zip: ByteArray, val pkg: ExtensionPackage, val origin: Origin?)
@@ -159,7 +175,7 @@ object ExtensionUpdates {
     suspend fun daily() {
         while (true) {
             runCatching { refreshBlocks() }.onFailure { AppLog.d("ext: blocked.json not read: ${it.message}") }
-            runCatching { checkAll(force = false) }
+            if (autoUpdate) runCatching { checkAll(force = false) }
             delay(6 * 3600 * 1000L)
         }
     }

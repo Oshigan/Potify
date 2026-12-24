@@ -45,4 +45,45 @@ class LibraryChipsTest {
         assertEquals(LibraryChip.ARTISTS, LibraryChips.toggle(LibraryChip.ALBUMS, LibraryChip.ARTISTS))
         assertEquals(LibraryChip.ALL, LibraryChips.toggle(LibraryChip.ARTISTS, LibraryChip.ARTISTS))
     }
+
+    @Test fun podcastsChipIncludesYourEpisodesByIdOrNameAndDeduplicates() {
+        val byId = LibraryEntry(spotifyId = "your-episodes", name = "Saved Episodes", subtitle = "", coverUri = "", isPlaylist = true)
+        val byName = LibraryEntry(spotifyId = "server-ep", name = "Your Episodes", subtitle = "", coverUri = "", isPlaylist = true)
+        val show = LibraryEntry(spotifyId = "show:123", name = "Podcast", subtitle = "", coverUri = "", isPlaylist = false)
+        val (out, _) = LibraryChips.apply(
+            chip = LibraryChip.PODCASTS,
+            entries = listOf(liked, byId, byName),
+            artists = artists,
+            songIds = songIds,
+            shows = listOf(show),
+            podcastIds = setOf("your-episodes"),
+            podcastsShown = true,
+        )
+        assertEquals(listOf("your-episodes", "server-ep", "show:123"), out.map { it.spotifyId })
+    }
+
+    @Test fun hidesYourEpisodesWhenNoEpisodeSaved() {
+        val byId = LibraryEntry(spotifyId = "your-episodes", name = "Your Episodes", subtitle = "", coverUri = "", isPlaylist = true)
+        val byName = LibraryEntry(spotifyId = "server-ep", name = "Your Episodes", subtitle = "", coverUri = "", isPlaylist = true)
+        val (allOut, _) = LibraryChips.apply(
+            chip = LibraryChip.ALL,
+            entries = listOf(liked, byId, byName),
+            artists = artists,
+            songIds = songIds,
+            podcastIds = setOf("your-episodes"),
+            podcastsShown = true,
+            showEpisodes = false,
+        )
+        assertEquals(listOf("liked"), allOut.map { it.spotifyId })
+        val (podOut, _) = LibraryChips.apply(
+            chip = LibraryChip.PODCASTS,
+            entries = listOf(liked, byId, byName),
+            artists = artists,
+            songIds = songIds,
+            podcastIds = setOf("your-episodes"),
+            podcastsShown = true,
+            showEpisodes = false,
+        )
+        assertEquals(emptyList<String>(), podOut.map { it.spotifyId })
+    }
 }

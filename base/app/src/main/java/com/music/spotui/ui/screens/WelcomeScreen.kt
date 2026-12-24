@@ -120,7 +120,8 @@ fun WelcomeScreen(onLogin: () -> Unit) {
         rememberInfiniteTransition(label = "welcomeRipple").animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(7_200, easing = LinearEasing), RepeatMode.Restart),
+            // 3 waves at 13.5 s = one calm wave every 4.5 s (further delayed from 3.3 s).
+            animationSpec = infiniteRepeatable(tween(13_500, easing = LinearEasing), RepeatMode.Restart),
             label = "ripplePhase",
         ).value
     }
@@ -313,77 +314,101 @@ private fun WelcomeRippleEmblem(
 
 private const val WELCOME_COVERS_PREF = "welcome_covers_cache"
 private const val WELCOME_COVERS_KEY = "urls"
+private const val WELCOME_COVERS_DAY_KEY = "updated_day"
+private const val WELCOME_COVER_COUNT = 28
+private val WELCOME_STOREFRONTS = listOf("us", "gb", "in", "ca", "au")
 
 @Volatile private var cachedWelcomeCovers: List<String> = emptyList()
+@Volatile private var cachedWelcomeDay: Long = -1L
+
+private fun currentDayBucket(): Long = System.currentTimeMillis() / 86_400_000L
 
 @Composable
 private fun rememberTopMusicAlbumCovers(): List<String> {
     val context = LocalContext.current.applicationContext
+    val today = remember { currentDayBucket() }
     val covers by produceState(
         initialValue = cachedWelcomeCovers.ifEmpty {
             runCatching {
-                context.getSharedPreferences(WELCOME_COVERS_PREF, android.content.Context.MODE_PRIVATE)
-                    .getString(WELCOME_COVERS_KEY, null)
+                val prefs = context.getSharedPreferences(WELCOME_COVERS_PREF, android.content.Context.MODE_PRIVATE)
+                cachedWelcomeDay = prefs.getLong(WELCOME_COVERS_DAY_KEY, -1L)
+                prefs.getString(WELCOME_COVERS_KEY, null)
                     ?.split('\n')
                     ?.map(::shrinkCoverUrl)
                     ?.filter { it.isNotBlank() }
                     .orEmpty()
                     .also { if (it.isNotEmpty()) cachedWelcomeCovers = it }
             }.getOrDefault(emptyList())
-        }
+        },
+        key1 = today,
     ) {
-        // 1. Seed immediately from disk prefs and local home cache (0 network wait).
+        val prefs = context.getSharedPreferences(WELCOME_COVERS_PREF, android.content.Context.MODE_PRIVATE)
+        // 1. Seed immediately from disk prefs / local home cache (0 network wait).
         val localSeed = withContext(Dispatchers.IO) {
             if (cachedWelcomeCovers.isNotEmpty()) return@withContext cachedWelcomeCovers
-            val prefsUrls = context.getSharedPreferences(WELCOME_COVERS_PREF, android.content.Context.MODE_PRIVATE)
-                .getString(WELCOME_COVERS_KEY, null)
+            cachedWelcomeDay = prefs.getLong(WELCOME_COVERS_DAY_KEY, -1L)
+            val prefsUrls = prefs.getString(WELCOME_COVERS_KEY, null)
                 ?.split('\n')
-                ?.map { shrinkCoverUrl(it) }
+                ?.map(::shrinkCoverUrl)
                 ?.filter { it.isNotBlank() }
                 .orEmpty()
-            val homeUrls = if (prefsUrls.size >= 24) emptyList() else runCatching {
+            val homeUrls = if (prefsUrls.size >= WELCOME_COVER_COUNT) emptyList() else runCatching {
                 com.music.spotui.data.api.ScreenCache.home.read()?.sections
                     ?.flatMap { it.items }
                     ?.mapNotNull { it.imageUrl.takeIf { url -> url.isNotBlank() }?.let(::shrinkCoverUrl) }
                     .orEmpty()
             }.getOrDefault(emptyList())
-            (prefsUrls + homeUrls).distinct().take(24).also {
+            (prefsUrls + homeUrls).distinct().take(WELCOME_COVER_COUNT).also {
                 if (it.isNotEmpty()) cachedWelcomeCovers = it
             }
         }
         if (localSeed.isNotEmpty()) {
             value = localSeed
             localSeed.forEach { url ->
-                runCatching { Glide.with(context).load(url).preload() }
+                runCatching { Glide.with(context).load(url).override(200, 200).preload() }
             }
         }
-        if (localSeed.size >= 24) return@produceState
+        // Refresh once per day so the wall stays dynamic without unnecessary network churn.
+        val isFreshToday = cachedWelcomeDay == today && localSeed.size >= 24
+        if (isFreshToday) return@produceState
 
-        // 2. Fetch compact JPEG thumbnails from both charts so each of the 4 columns stays unique even on first install.
+        // 2. Fetch fresh daily chart albums from Deezer + a daily-rotating iTunes storefront.
         withContext(Dispatchers.IO) {
-            var current = localSeed
-            suspend fun mergeAndEmit(fresh: List<String>) {
-                if (fresh.isEmpty()) return
-                val merged = (current + fresh).distinct().take(24)
-                if (merged == current) return
-                current = merged
-                cachedWelcomeCovers = merged
-                withContext(Dispatchers.Main) {
-                    value = merged
-                    merged.forEach { url ->
-                        runCatching { Glide.with(context).load(url).preload() }
-                    }
-                }
-                context.getSharedPreferences(WELCOME_COVERS_PREF, android.content.Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(WELCOME_COVERS_KEY, merged.joinToString("\n"))
-                    .apply()
-            }
+            val storefront = WELCOME_STOREFRONTS[((today % WELCOME_STOREFRONTS.size) + WELCOME_STOREFRONTS.size).toInt() % WELCOME_STOREFRONTS.size]
+            val fetched = ArrayList<String>()
             val ch = kotlinx.coroutines.channels.Channel<List<String>>(2)
             coroutineScope {
                 launch { ch.send(fetchDeezerTopAlbumCovers()) }
-                launch { ch.send(fetchItunesTopAlbumCovers()) }
-                repeat(2) { mergeAndEmit(ch.receive()) }
+                launch { ch.send(fetchItunesTopAlbumCovers(storefront)) }
+                repeat(2) {
+                    val part = ch.receive()
+                    if (part.isNotEmpty()) {
+                        fetched.addAll(part)
+                        val mixed = fetched.distinct()
+                            .shuffled(java.util.Random(today))
+                            .take(WELCOME_COVER_COUNT)
+                        if (mixed.isNotEmpty() && mixed != value) {
+                            cachedWelcomeCovers = mixed
+                            withContext(Dispatchers.Main) {
+                                value = mixed
+                                mixed.forEach { url ->
+                                    runCatching { Glide.with(context).load(url).override(200, 200).preload() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (fetched.isNotEmpty()) {
+                val finalList = fetched.distinct()
+                    .shuffled(java.util.Random(today))
+                    .take(WELCOME_COVER_COUNT)
+                cachedWelcomeCovers = finalList
+                cachedWelcomeDay = today
+                prefs.edit()
+                    .putString(WELCOME_COVERS_KEY, finalList.joinToString("\n"))
+                    .putLong(WELCOME_COVERS_DAY_KEY, today)
+                    .apply()
             }
         }
     }
@@ -391,7 +416,7 @@ private fun rememberTopMusicAlbumCovers(): List<String> {
 }
 
 private fun shrinkCoverUrl(url: String): String =
-    url.trim().replace(Regex("/\\d+x\\d+bb[^/]*$"), "/100x100bb.jpg")
+    url.trim().replace(Regex("/\\d+x\\d+bb[^/]*$"), "/200x200bb.jpg")
 
 private fun httpGetWelcomeJson(url: String): String? = runCatching {
     val req = okhttp3.Request.Builder()
@@ -404,15 +429,15 @@ private fun httpGetWelcomeJson(url: String): String? = runCatching {
     }
 }.getOrNull()
 
-private fun fetchItunesTopAlbumCovers(): List<String> {
-    val body = httpGetWelcomeJson("https://itunes.apple.com/us/rss/topalbums/limit=24/json") ?: return emptyList()
+private fun fetchItunesTopAlbumCovers(storefront: String = "us"): List<String> {
+    val body = httpGetWelcomeJson("https://itunes.apple.com/$storefront/rss/topalbums/limit=40/json") ?: return emptyList()
     return runCatching {
         val entries = org.json.JSONObject(body).optJSONObject("feed")?.optJSONArray("entry") ?: return emptyList()
         buildList {
             for (i in 0 until entries.length()) {
                 val imgs = entries.optJSONObject(i)?.optJSONArray("im:image") ?: continue
-                val url = imgs.optJSONObject(0)?.optString("label")
-                    ?.ifBlank { imgs.optJSONObject(imgs.length() - 1)?.optString("label").orEmpty() }
+                val url = imgs.optJSONObject(imgs.length() - 1)?.optString("label")
+                    ?.ifBlank { imgs.optJSONObject(0)?.optString("label").orEmpty() }
                     .orEmpty()
                 if (url.isNotBlank()) add(shrinkCoverUrl(url))
             }
@@ -421,7 +446,7 @@ private fun fetchItunesTopAlbumCovers(): List<String> {
 }
 
 private fun fetchDeezerTopAlbumCovers(): List<String> {
-    val body = httpGetWelcomeJson("https://api.deezer.com/chart/0/albums?limit=24") ?: return emptyList()
+    val body = httpGetWelcomeJson("https://api.deezer.com/chart/0/albums?limit=40") ?: return emptyList()
     return runCatching {
         val data = org.json.JSONObject(body).optJSONArray("data") ?: return emptyList()
         buildList {
@@ -528,10 +553,24 @@ private fun WelcomeMosaicBackdrop(
         ).value
     }
     val wallAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (covers.isEmpty()) 0.40f else 1f,
-        animationSpec = tween(400, easing = FastOutSlowInEasing),
+        targetValue = if (covers.isEmpty()) 0.85f else 1f,
+        animationSpec = tween(520, easing = FastOutSlowInEasing),
         label = "wallAlpha",
     )
+    // Quiet, slow luminance breath for placeholder tiles before album art arrives (no borders or harsh stripes).
+    val placeholderBreath = if (reduce || !active) {
+        0.5f
+    } else {
+        rememberInfiniteTransition(label = "welcomeTileBreath").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2_200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "tileBreath",
+        ).value
+    }
     val rippleShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(RADIAL_RIPPLE_AGSL) }.getOrNull()
@@ -611,12 +650,17 @@ private fun WelcomeMosaicBackdrop(
                                 val coverUrl = if (colCovers.isNotEmpty()) {
                                     colCovers[cycleRow % colCovers.size]
                                 } else null
+                                val tilePhase = ((sin((placeholderBreath * PI) + c * 0.85 + r * 0.35) + 1.0) * 0.5).toFloat()
+                                val tileFill = androidx.compose.ui.graphics.lerp(
+                                    Color(0xFF0E110F),
+                                    Color(0xFF1A1E1B),
+                                    if (coverUrl == null) tilePhase else 0.15f,
+                                )
                                 Box(
                                     modifier = Modifier
                                         .size(tile)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF141815))
-                                        .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp)),
+                                        .background(tileFill),
                                 ) {
                                     if (coverUrl != null) {
                                         GlideImage(
@@ -624,11 +668,13 @@ private fun WelcomeMosaicBackdrop(
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             requestBuilderTransform = {
-                                                it.override(240, 240).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                                                it.override(200, 200)
+                                                    .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                                                    .transition(com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions.withCrossFade(420))
                                             },
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .alpha(0.86f),
+                                                .alpha(0.88f),
                                         )
                                     }
                                 }

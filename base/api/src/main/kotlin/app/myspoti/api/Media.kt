@@ -48,6 +48,10 @@ data class MediaCard(
     val durationMs: Long = 0L,
     val releaseDate: String? = null,
     val previewUrl: String? = null,
+    val isPaid: Boolean = false,
+    val accessLabel: String? = null,
+    val rating: Double? = null,
+    val ratingCount: Int? = null,
 )
 
 /**
@@ -234,6 +238,13 @@ data class Audiobook(
     val description: String?,
     val images: List<Image>,
     val chapterCount: Int,
+    val rating: Double? = null,
+    val ratingCount: Int? = null,
+    val releaseDate: String? = null,
+    val durationMs: Long = 0L,
+    val isPaid: Boolean = false,
+    val accessLabel: String? = null,
+    val authorRefs: List<ArtistRef> = emptyList(),
 )
 
 // --- Track extras ------------------------------------------------------------

@@ -43,6 +43,8 @@ internal data class SyncRunReport(
     val removedFromSpotify: Int = 0,
     val unmatchedSpotify: Int = 0,
     val unmatchedYtm: Int = 0,
+    val unmatchedSpotifyTracks: List<LikedSyncStore.UnmatchedTrack> = emptyList(),
+    val unmatchedYtmTracks: List<LikedSyncStore.UnmatchedTrack> = emptyList(),
     val checkedSpotify: Int = 0,
     val checkedYtm: Int = 0,
     val error: String? = null,
@@ -237,9 +239,22 @@ internal class LikedSyncEngine(
         val activeSpotifyIds = currentSpotifyIds - removedFromSpotifySet
         val activeYtmIds = currentYtmIds - removedFromYtmSet
         var addedToYtm = 0
-        var unmatchedSpotify = 0
         var addedToSpotify = 0
-        var unmatchedYtm = 0
+        val unmatchedSpList = LinkedHashMap<String, LikedSyncStore.UnmatchedTrack>()
+        val unmatchedYtmList = LinkedHashMap<String, LikedSyncStore.UnmatchedTrack>()
+        if (!retryUnmatched) {
+            val snapNow = store.snapshot
+            for (u in snapNow.unmatchedSpotify) {
+                if (u.id in activeSpotifyIds && u.id !in snapNow.processedSpotifyIds && u.id !in snapNow.unlikedSpotifyIds) {
+                    unmatchedSpList[u.id] = u
+                }
+            }
+            for (u in snapNow.unmatchedYtm) {
+                if (u.id in activeYtmIds && u.id !in snapNow.processedYtmIds && u.id !in snapNow.unlikedYtmIds) {
+                    unmatchedYtmList[u.id] = u
+                }
+            }
+        }
 
         // Step 2 & Step 3: Resolve candidate matches concurrently across platforms, then apply deterministically.
         val pendingSp = spTracks.filter { spTrack ->
@@ -281,10 +296,13 @@ internal class LikedSyncEngine(
             if (commitSpotifyToYtm(spTrack, matched, existingYtmIds = observedOrClaimedYtm, observedYtmIds = activeYtmIds)) {
                 matched?.id?.let { observedOrClaimedYtm += it }
                 spotifyMissCounts.remove(spTrack.id)
+                unmatchedSpList.remove(spTrack.id)
                 addedToYtm++
             } else if (spTrack.id !in store.snapshot.processedSpotifyIds) {
                 recordMiss(spotifyMissCounts, spTrack.id)
-                unmatchedSpotify++
+                unmatchedSpList[spTrack.id] = LikedSyncStore.UnmatchedTrack(spTrack.id, spTrack.title, spTrack.artist)
+            } else {
+                unmatchedSpList.remove(spTrack.id)
             }
         }
 
@@ -294,12 +312,18 @@ internal class LikedSyncEngine(
             if (commitYtmToSpotify(ytmTrack, matched, durMs, existingSpotifyIds = observedOrClaimedSpotify, observedSpotifyIds = activeSpotifyIds)) {
                 matched?.id?.let { observedOrClaimedSpotify += it }
                 ytmMissCounts.remove(ytmTrack.id)
+                unmatchedYtmList.remove(ytmTrack.id)
                 addedToSpotify++
             } else if (ytmTrack.id !in store.snapshot.processedYtmIds) {
                 recordMiss(ytmMissCounts, ytmTrack.id)
-                unmatchedYtm++
+                unmatchedYtmList[ytmTrack.id] = LikedSyncStore.UnmatchedTrack(ytmTrack.id, ytmTrack.title, ytmTrack.artist)
+            } else {
+                unmatchedYtmList.remove(ytmTrack.id)
             }
         }
+
+        val finalUnmatchedSp = unmatchedSpList.values.toList()
+        val finalUnmatchedYtm = unmatchedYtmList.values.toList()
 
         // Step 4: Refresh known ID sets & compact metadata cache for handled tracks.
         val liveMeta = buildTrackMeta(
@@ -325,6 +349,8 @@ internal class LikedSyncEngine(
                 knownSpotifyIds = spFinal,
                 knownYtmIds = ytmFinal,
                 trackMeta = mergedMeta,
+                unmatchedSpotify = finalUnmatchedSp,
+                unmatchedYtm = finalUnmatchedYtm,
             )
         }
 
@@ -333,8 +359,10 @@ internal class LikedSyncEngine(
             addedToSpotify = addedToSpotify,
             removedFromYtm = removedFromYtm,
             removedFromSpotify = removedFromSpotify,
-            unmatchedSpotify = unmatchedSpotify,
-            unmatchedYtm = unmatchedYtm,
+            unmatchedSpotify = finalUnmatchedSp.size,
+            unmatchedYtm = finalUnmatchedYtm.size,
+            unmatchedSpotifyTracks = finalUnmatchedSp,
+            unmatchedYtmTracks = finalUnmatchedYtm,
             checkedSpotify = spTracks.size,
             checkedYtm = ytmTracks.size,
         )
@@ -550,8 +578,18 @@ object LikedMusicSync {
     val busy: StateFlow<Boolean> = _busy
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status
+    private val _unmatchedSpotify = MutableStateFlow<List<LikedSyncStore.UnmatchedTrack>>(emptyList())
+    val unmatchedSpotify: StateFlow<List<LikedSyncStore.UnmatchedTrack>> = _unmatchedSpotify
+    private val _unmatchedYtm = MutableStateFlow<List<LikedSyncStore.UnmatchedTrack>>(emptyList())
+    val unmatchedYtm: StateFlow<List<LikedSyncStore.UnmatchedTrack>> = _unmatchedYtm
     @Volatile private var started = false
     @Volatile private var lastSyncAtMs = 0L
+
+    private fun refreshUnmatched(context: Context) {
+        val snap = LikedSyncStore.forContext(context).snapshot
+        _unmatchedSpotify.value = snap.unmatchedSpotify
+        _unmatchedYtm.value = snap.unmatchedYtm
+    }
 
     private val gateway = object : LikedSyncGateway {
         override val isOnline: Boolean
@@ -666,6 +704,7 @@ object LikedMusicSync {
         val app = context.applicationContext
         val store = LikedSyncStore.forContext(app)
         _enabled.value = store.snapshot.enabled
+        refreshUnmatched(app)
         if (store.snapshot.enabled) LikedSyncJobService.schedulePeriodic(app)
         if (started) return
         started = true
@@ -734,6 +773,7 @@ object LikedMusicSync {
         val report = engine(app).syncNow(retryUnmatched = force)
         if (report != null) {
             lastSyncAtMs = System.currentTimeMillis()
+            refreshUnmatched(app)
             _status.value = formatReport(report)
             AppLog.d("liked sync: ${_status.value}")
         }
@@ -751,6 +791,7 @@ object LikedMusicSync {
                 _enabled.value = snap.enabled
                 if (res.isSuccess) {
                     lastSyncAtMs = 0L
+                    refreshUnmatched(app)
                     LikedSyncJobService.schedulePeriodic(app)
                     _status.value = "Baseline saved (${snap.baselineSpotifyIds.size} Spotify, ${snap.baselineYtmIds.size} YTM)"
                 } else {
@@ -768,6 +809,8 @@ object LikedMusicSync {
         LikedSyncJobService.cancelAll(app)
         _enabled.value = false
         _status.value = null
+        _unmatchedSpotify.value = emptyList()
+        _unmatchedYtm.value = emptyList()
         lastSyncAtMs = 0L
     }
 
@@ -783,6 +826,7 @@ object LikedMusicSync {
                 val report = engine(Graph.app).syncNow(retryUnmatched = force)
                 if (report != null) {
                     lastSyncAtMs = System.currentTimeMillis()
+                    refreshUnmatched(Graph.app)
                     _status.value = formatReport(report)
                     AppLog.d("liked sync: ${_status.value}")
                 } else if (force) {

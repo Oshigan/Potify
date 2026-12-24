@@ -108,7 +108,9 @@ object ExtensionStore {
     fun read(): List<Pair<String, Catalog>> = _repos.value.values
         .sortedBy { it.url == Discovery.SOURCE }
         .mapNotNull { r ->
-            r.catalog?.let { c -> r.url to c.copy(extensions = c.extensions.filterNot(::isYouTubeAccountEntry)) }
+            r.catalog?.let { c ->
+                r.url to c.copy(extensions = c.extensions.filterNot(::isYouTubeAccountEntry))
+            }
         }
 
     /** The newest listing of [id] across the repositories: (index address, entry). */

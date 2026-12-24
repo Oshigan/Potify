@@ -67,6 +67,9 @@ fun AboutSheet(onDismiss: () -> Unit) {
             Text(stringResource(R.string.about_free), color = AppMuted, fontSize = 13.sp,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp))
             AboutRow("GitHub", stringResource(R.string.about_github_detail)) { openUrl(context, BuildConfig.PROJECT_URL) }
+            AboutRow(stringResource(R.string.about_donate_title), stringResource(R.string.about_donate_detail)) {
+                openUrl(context, "https://buymeacoffee.com/amorish")
+            }
             AboutRow("Upstream: Revera / Orpheon / Myspoti (GPL-3.0)", "https://github.com/kota-zo/Orpheon") { openUrl(context, "https://github.com/kota-zo/Orpheon") }
         }
     }

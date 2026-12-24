@@ -1085,7 +1085,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = if (addFirst) 10.dp else 6.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+                            .padding(start = if (addFirst) 10.dp else 6.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)
                     ) {
                         // Reserve space for playback controls when playlist actions wrap.
                         FlowRow(modifier = Modifier.weight(1f)) {
@@ -1233,8 +1233,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                         playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
                                     }
                                 }
-                                .clip(CircleShape)
-                                .background(SpotifyGreen),
+                                .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
                         ) {
                             com.music.spotui.ui.components.PlayPauseIcon(
                                 playing = isThisContext && playing,
@@ -1720,9 +1719,9 @@ private fun TrackRow(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(20.dp).clip(CircleShape).background(SpotifyGreen),
+                    modifier = Modifier.size(20.dp).clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
                 ) {
-                    Icon(Icons.Default.Check, contentDescription = stringResource(R.string.liked_song), tint = Color.Black, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.Check, contentDescription = stringResource(R.string.liked_song), tint = Color.Black, modifier = Modifier.size(13.dp))
                 }
             }
             // No gap: the ⋮'s touch square starts 12 dp before its glyph.

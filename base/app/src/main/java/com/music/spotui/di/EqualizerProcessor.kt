@@ -35,9 +35,28 @@ object EqBands {
     const val PREAMP_MAX_DB = 12f
 }
 
+/**
+ * Gently compensates interior bell bands (`1..8`) when neighboring bands push in the same
+ * direction, keeping isolated bands and end shelves untouched while preventing cascaded octave
+ * bells from summing +2..+3 dB hotter than the requested curve.
+ */
+internal fun decoupleTenBandGains(targetDb: FloatArray): FloatArray {
+    val n = EqBands.COUNT
+    val raw = FloatArray(n) { targetDb.getOrElse(it) { 0f }.coerceIn(EqBands.MIN_DB, EqBands.MAX_DB) }
+    val out = raw.copyOf()
+    for (i in 1 until n - 1) {
+        val g = raw[i]
+        if (abs(g) < EqTuning.SETTLED_DB) continue
+        val left = (raw[i - 1] / g).coerceIn(0f, 1f)
+        val right = (raw[i + 1] / g).coerceIn(0f, 1f)
+        out[i] = (g / (1f + 0.165f * (left + right))).coerceIn(EqBands.MIN_DB, EqBands.MAX_DB)
+    }
+    return out
+}
+
 /** A curve: the gain of each band and the preamp, in dB. Swapped whole, never changed in place. */
 class EqTuning(gainsDb: FloatArray, val preampDb: Float) {
-    val gainsDb: FloatArray = FloatArray(EqBands.COUNT) { gainsDb.getOrElse(it) { 0f }.coerceIn(EqBands.MIN_DB, EqBands.MAX_DB) }
+    val gainsDb: FloatArray = decoupleTenBandGains(gainsDb)
     /** Nothing to hear: the audio passes as it came, bit for bit. */
     val flat: Boolean get() = abs(preampDb) < SETTLED_DB && gainsDb.all { abs(it) < SETTLED_DB }
 

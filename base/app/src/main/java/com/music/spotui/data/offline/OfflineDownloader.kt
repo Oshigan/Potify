@@ -97,6 +97,7 @@ object OfflineDownloader {
     /** Requests not finished yet, in order (persisted: a restart resumes them). */
     private val pending = LinkedHashMap<String, Request>()
     private val running = ConcurrentHashMap<String, Job>()
+    internal val hasActiveDownloads: Boolean get() = running.isNotEmpty()
     @Volatile private var started = false
 
     private fun start() {
@@ -166,6 +167,30 @@ object OfflineDownloader {
         // Episodes go to PodcastDownloader: their id is no track id, so the download-source lookup
         // would 404 (or worse, match an unrelated recording by title).
         enqueueAll(songs.filter { OfflineSongKey.of(it).isNotBlank() && !isEpisodeKey(OfflineSongKey.of(it)) }.map { Request.of(it).copy(quality = q) })
+    }
+
+    /**
+     * Moves already-cached tracks straight into Downloads. Fully cached tracks need zero network
+     * or extension calls; partially cached tracks require downloads enabled and resume their
+     * remaining bytes (falling back to another extension / byte 0 if needed).
+     */
+    fun enqueueCached(songs: List<SongsModel>) {
+        if (!isDownloadsEnabled(Graph.app)) {
+            scope.launch(Dispatchers.Main) {
+                android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.downloads_off_toast, android.widget.Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        val valid = songs.filter { OfflineSongKey.of(it).isNotBlank() && !isEpisodeKey(OfflineSongKey.of(it)) }
+        if (valid.isEmpty()) return
+        val full = valid.filter { CachedSongsStore.isFullyCached(Graph.app, OfflineSongKey.of(it)) }
+        val partial = valid.filterNot { CachedSongsStore.isFullyCached(Graph.app, OfflineSongKey.of(it)) }
+        if (full.isNotEmpty()) {
+            enqueueAll(full.map { Request.of(it) })
+        }
+        if (partial.isNotEmpty()) {
+            enqueue(partial)
+        }
     }
 
     private fun enqueueAll(list: List<Request>) {
@@ -320,9 +345,57 @@ object OfflineDownloader {
             val meta = trackMeta(r)
             Log.i(TAG, "${meta.title}: isrc=${meta.isrc ?: "-"}")
 
-            // ── The files the download-source extensions give, tried in their order; each one
-            // is checked (real audio, the song's length) before it is taken.
-            val file = resolveAndFetch(r, meta, audioTmp, quality)
+            // ── Fast path: check SimpleCache first so fully cached songs shift locally with zero
+            // network traffic, and partially cached songs can resume their remaining bytes.
+            val cachePrefix = File(tmp, "${r.trackId}.cache")
+            val exported = runCatching { CachedSongsStore.exportPrefix(Graph.app, r.trackId, cachePrefix) }
+                .getOrElse { CachedSongsStore.CacheExport(0L, -1L, false) }
+            val file: Fetched = try {
+                val fullFromCache = if (exported.complete && exported.bytesCopied >= 10_000L && cachePrefix.isFile) {
+                    val head = runCatching {
+                        cachePrefix.inputStream().use { ins ->
+                            val buf = ByteArray(16)
+                            val n = ins.read(buf)
+                            if (n > 0) buf.copyOf(n) else ByteArray(0)
+                        }
+                    }.getOrDefault(ByteArray(0))
+                    val detectedExt = CachedSongsStore.detectAudioExt(head)
+                    val checked = if (detectedExt != null) {
+                        runCatching {
+                            if (detectedExt == "flac") {
+                                val actual = checkFlacHeader(cachePrefix, meta)
+                                downloadSourceLabel("Cached", actual)
+                            } else {
+                                checkAudio(cachePrefix, meta)
+                                "Cached"
+                            }
+                        }.getOrNull()
+                    } else null
+                    if (checked != null && detectedExt != null && moveFile(cachePrefix, audioTmp)) {
+                        Log.i(TAG, "${meta.title}: shifted complete file from cache (${exported.bytesCopied} B)")
+                        Fetched(
+                            provider = checked,
+                            isrcMatched = true,
+                            extensionId = "cached",
+                            lossy = if (detectedExt == "flac") null else detectedExt,
+                            providerName = "Cached",
+                        )
+                    } else null
+                } else null
+                if (fullFromCache != null) {
+                    fullFromCache
+                } else {
+                    val partialSeed = if (exported.bytesCopied >= 10_000L && exported.totalLength > exported.bytesCopied && cachePrefix.isFile) {
+                        cachePrefix
+                    } else {
+                        cachePrefix.delete()
+                        null
+                    }
+                    resolveAndFetch(r, meta, audioTmp, quality, partialSeed = partialSeed, partialTotal = exported.totalLength)
+                }
+            } finally {
+                cachePrefix.delete()
+            }
             currentCoroutineContext().ensureActive()
 
             val out: File
@@ -442,7 +515,14 @@ object OfflineDownloader {
      * extension gave). When none of a round's files can be used, the extensions that answered
      * meanwhile are tried. Unavailable when no extension has a file, or none of them could be used.
      */
-    private suspend fun resolveAndFetch(r: Request, meta: Meta, out: File, quality: com.music.spotui.data.preferences.DownloadQuality): Fetched {
+    private suspend fun resolveAndFetch(
+        r: Request,
+        meta: Meta,
+        out: File,
+        quality: com.music.spotui.data.preferences.DownloadQuality,
+        partialSeed: File? = null,
+        partialTotal: Long = -1L,
+    ): Fetched {
         val track = com.music.spotui.extensions.Extensions.trackInfo(meta.lookupId ?: r.trackId, meta.title, meta.artist, meta.album, meta.durationMs, meta.coverUrl, uri = meta.lookupUri)
             .copy(isrc = meta.isrc)
         val seen = mutableListOf<String>()
@@ -461,7 +541,7 @@ object OfflineDownloader {
             Log.i(TAG, "${meta.title}: trying ${files.size} files from ${offers.joinToString { it.name }}")
             files.firstNotNullOfOrNull { (i, file) ->
                 tried++
-                fetchOne(r, meta, out, file, offers[i].extensionId, offers[i].name) { fetchError = it }
+                fetchOne(r, meta, out, file, offers[i].extensionId, offers[i].name, partialSeed, partialTotal) { fetchError = it }
             }
         }
         if (fetched != null) {
@@ -475,10 +555,19 @@ object OfflineDownloader {
 
     /**
      * [file] saved into [out] and checked, or null when it could not be fetched or is not the song
-     * ([onFetchError] hears of a failure that is not a refusal).
+     * ([onFetchError] hears of a failure that is not a refusal). When [partialSeed] is provided,
+     * tries to resume from its byte length if the remote file matches [partialTotal], and falls
+     * back cleanly to byte 0 if resume fails or mismatches.
      */
     private suspend fun fetchOne(
-        r: Request, meta: Meta, out: File, file: app.myspoti.extensions.DownloadFile, extensionId: String, extension: String,
+        r: Request,
+        meta: Meta,
+        out: File,
+        file: app.myspoti.extensions.DownloadFile,
+        extensionId: String,
+        extension: String,
+        partialSeed: File? = null,
+        partialTotal: Long = -1L,
         onFetchError: (Exception) -> Unit,
     ): Fetched? {
         currentCoroutineContext().ensureActive()
@@ -489,6 +578,17 @@ object OfflineDownloader {
             when {
                 file.format == "dash-flac" -> runInterruptible(Dispatchers.IO) {
                     DashFlacRemux.download("data:application/dash+xml;base64,${file.manifest}", out, file.headers)
+                }
+                partialSeed != null && partialSeed.isFile && partialTotal > 0L && file.transform == null -> {
+                    val resumed = runCatching {
+                        fetchWithProgress(r.trackId, file.url!!, out, file.headers, resumeFrom = partialSeed, expectedTotal = partialTotal)
+                    }.getOrDefault(false)
+                    if (resumed && out.length() >= 10_000) true
+                    else {
+                        Log.i(TAG, "${meta.title}: partial cache resume failed on $label, downloading from start")
+                        out.delete()
+                        fetchWithProgress(r.trackId, file.url!!, out, file.headers)
+                    }
                 }
                 else -> fetchWithProgress(r.trackId, file.url!!, out, file.headers)
             } && out.length() >= 10_000 && runInterruptible(Dispatchers.IO) {
@@ -648,7 +748,14 @@ object OfflineDownloader {
      * reporting progress: a plain streaming GET with a browser User-Agent and the
      * extension's headers, retried per chunk on resets.
      */
-    private suspend fun fetchWithProgress(trackId: String, url: String, out: File, headers: Map<String, String> = emptyMap()): Boolean {
+    private suspend fun fetchWithProgress(
+        trackId: String,
+        url: String,
+        out: File,
+        headers: Map<String, String> = emptyMap(),
+        resumeFrom: File? = null,
+        expectedTotal: Long = -1L,
+    ): Boolean {
         // A quick HEAD for the size: the progress bar needs it (-1 when the server says nothing).
         val total = runInterruptible(Dispatchers.IO) { contentLength(url, headers) }
         val watcher = if (total > 0) scope.launch {
@@ -658,11 +765,87 @@ object OfflineDownloader {
             }
         } else null
         try {
-            return runInterruptible(Dispatchers.IO) { rangedDownload(url, out, total, headers) }
+            return runInterruptible(Dispatchers.IO) {
+                if (resumeFrom != null && expectedTotal > 0L) {
+                    if (total > 0L && total != expectedTotal) return@runInterruptible false
+                    rangedResumeDownload(url, out, resumeFrom, expectedTotal, headers)
+                } else {
+                    rangedDownload(url, out, total, headers)
+                }
+            }
         } finally {
             watcher?.cancel()
             setStatus(trackId, OfflineStatus.Downloading(-1f))
         }
+    }
+
+    /**
+     * Copies [seed] into [out] and fetches only the remaining bytes starting at `seed.length()`
+     * when the server honors HTTP Range with matching total length. Returns false if the server
+     * refuses partial resume or reports a different total size so the caller can fall back cleanly.
+     */
+    internal fun rangedResumeDownload(
+        url: String,
+        out: File,
+        seed: File,
+        expectedTotal: Long,
+        headers: Map<String, String> = emptyMap(),
+    ): Boolean {
+        val seedLen = seed.length()
+        if (seedLen <= 0L || expectedTotal <= seedLen) return false
+        out.parentFile?.mkdirs()
+        runCatching { seed.inputStream().use { ins -> out.outputStream().use { outs -> ins.copyTo(outs) } } }
+            .onFailure { out.delete(); return false }
+        if (out.length() != seedLen) { out.delete(); return false }
+        val chunk = 4L * 1024 * 1024
+        java.io.RandomAccessFile(out, "rw").use { output ->
+            var firstChunk = true
+            while (output.length() < expectedTotal) {
+                val position = output.length()
+                val end = minOf(position + chunk - 1, expectedTotal - 1)
+                var attempt = 0
+                yieldToPlayer()
+                while (true) {
+                    attempt++
+                    try {
+                        MediaHttp.open(url, headers = headers, fixed = mapOf("User-Agent" to DownloadUa, "Range" to "bytes=$position-$end"), timeoutMs = 60_000).use { conn ->
+                            val code = conn.response.code
+                            if (code != 206) {
+                                // Only fail fast on first chunk so the caller tries another extension or full download.
+                                if (firstChunk) return false
+                                throw IOException("resume expected 206, got HTTP $code")
+                            }
+                            val span = contentRangeSpan(conn.response.header("Content-Range"))
+                            val remoteTotal = contentRangeTotal(conn.response.header("Content-Range"))
+                            if (span == null || span.first != position || span.last > end || (remoteTotal != null && remoteTotal != expectedTotal)) {
+                                if (firstChunk) return false
+                                throw IOException("resume range mismatch: ${conn.response.header("Content-Range")}")
+                            }
+                            firstChunk = false
+                            output.seek(position)
+                            val expected = end - position + 1
+                            var got = 0L
+                            conn.response.body.byteStream().use { input ->
+                                val buf = ByteArray(256 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    val keep = minOf(n.toLong(), expected - got).toInt()
+                                    output.write(buf, 0, keep)
+                                    got += keep
+                                    if (got >= expected) break
+                                }
+                            }
+                        }
+                        break
+                    } catch (e: IOException) {
+                        if (attempt >= 3 || e is app.myspoti.extensions.ExtensionMediaHttp.Refused || app.myspoti.extensions.SafeNet.isRefusal(e)) return false
+                        Log.w(TAG, "resume chunk at $position failed (attempt $attempt): ${e.message}")
+                    }
+                }
+            }
+        }
+        return out.length() == expectedTotal
     }
 
     /**
