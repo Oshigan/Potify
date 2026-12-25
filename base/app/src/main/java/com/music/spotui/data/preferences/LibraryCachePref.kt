@@ -23,6 +23,8 @@ fun cacheLibraryEntries(context: Context, entries: List<LibraryEntry>) {
                 put("childCount", e.childCount)
                 put("ownerUri", e.ownerUri)
                 put("uri", e.uri)
+                put("pinned", e.pinned)
+                put("addedAt", e.addedAt)
             })
         }
     }.toString()
@@ -35,6 +37,9 @@ fun getCachedLibraryEntries(context: Context): List<LibraryEntry> = runCatching 
     val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         .getString("entries", null) ?: return emptyList()
     val arr = JSONArray(raw)
+    // Legacy cache entries written before `pinned` was persisted would flash the wrong list order
+    // at startup; wait briefly for ScreenCache.libraryRoot instead.
+    if (arr.length() > 0 && !arr.getJSONObject(0).has("pinned")) return emptyList()
     (0 until arr.length()).map { i ->
         arr.getJSONObject(i).let { o ->
             LibraryEntry(
@@ -48,6 +53,8 @@ fun getCachedLibraryEntries(context: Context): List<LibraryEntry> = runCatching 
                 childCount = o.optInt("childCount", 0),
                 ownerUri = o.optString("ownerUri", ""),
                 uri = o.optString("uri", ""),
+                pinned = o.optBoolean("pinned", false),
+                addedAt = o.optString("addedAt", ""),
             )
         }
     }

@@ -14,20 +14,34 @@ import androidx.compose.ui.unit.dp
  * match Material's repeat closely enough to stand beside it in the Immersive player and the queue.
  */
 object RepeatIcons {
-    val once: ImageVector = ImageVector.Builder("repeatOnce", 24.dp, 24.dp, 24f, 24f).apply {
+    private fun androidx.compose.ui.graphics.vector.PathBuilder.loop() {
+        // Rounded frame open at the lower left, where the arrow head sits.
+        moveTo(3f, 12f); verticalLineTo(9f); arcTo(4f, 4f, 0f, false, true, 7f, 5f)
+        horizontalLineTo(17f); arcTo(4f, 4f, 0f, false, true, 21f, 9f)
+        verticalLineTo(12f); arcTo(4f, 4f, 0f, false, true, 17f, 16f)
+        horizontalLineTo(8f)
+        moveTo(11f, 12.5f); lineTo(7.5f, 16f); lineTo(11f, 19.5f)
+    }
+
+    val repeatOne: ImageVector = ImageVector.Builder("repeatOne", 24.dp, 24.dp, 24f, 24f).apply {
         path(
             stroke = SolidColor(Color.Black),
             strokeLineWidth = 2f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
         ) {
-            // Rounded frame open at the lower left, where the arrow head sits.
-            moveTo(3f, 12f); verticalLineTo(9f); arcTo(4f, 4f, 0f, false, true, 7f, 5f)
-            horizontalLineTo(17f); arcTo(4f, 4f, 0f, false, true, 21f, 9f)
-            verticalLineTo(12f); arcTo(4f, 4f, 0f, false, true, 17f, 16f)
-            horizontalLineTo(8f)
-            moveTo(11f, 12.5f); lineTo(7.5f, 16f); lineTo(11f, 19.5f)
+            loop()
+            moveTo(10.5f, 8.8f); lineTo(12.5f, 7.8f); verticalLineTo(13f)
         }
+    }.build()
+
+    val once: ImageVector = ImageVector.Builder("repeatOnce", 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) { loop() }
         path(
             stroke = SolidColor(Color.Black),
             strokeLineWidth = 1.6f,

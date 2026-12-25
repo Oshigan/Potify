@@ -47,7 +47,7 @@ import com.music.spotui.ui.theme.tone
 private class AccountsLook(val text: Color, val muted: Color, val accent: Color, val destructive: Color, val dialog: Color)
 
 private fun accountsLook(): AccountsLook =
-    AccountsLook(AppText, AppMuted, AppAccent, Color(0xFFFF6B6B), tone(0xFF282828))
+    AccountsLook(AppText, AppMuted, AppAccent, Color(0xFFFF6B6B), tone(0xFF1F1F1F))
 
 /**
  * The Spotify accounts kept on this phone, in both looks (Settings, and the sheet behind the
@@ -189,7 +189,7 @@ fun switchAccountDetail(): String {
 @Composable
 fun AccountsSheet(onDismiss: () -> Unit, onLeave: () -> Unit = onDismiss) {
     val look = accountsLook()
-    LookSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tone(0xFF282828)) {
+    LookSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(stringResource(R.string.accounts_title), color = look.text, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))

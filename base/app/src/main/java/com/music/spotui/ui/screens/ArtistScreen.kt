@@ -117,7 +117,10 @@ fun ArtistScreen(navController: NavController, artistName: String, artistId: Str
                     stringResource(R.string.accessibility_navigate_back), tint = AppText,
                     modifier = Modifier.pressable(0.96f) { navController.navigateUp() }.padding(16.dp).size(26.dp),
                 )
-                com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed)) {
+                com.music.spotui.ui.components.ErrorRetry(
+                    message = stringResource(R.string.page_load_failed),
+                    onGoToDownloads = { navController.navigate(com.music.spotui.ui.navigation.Routes.Downloads.route) },
+                ) {
                     artistViewModel.loadArtistOverview(artistName, artistId)
                 }
             }

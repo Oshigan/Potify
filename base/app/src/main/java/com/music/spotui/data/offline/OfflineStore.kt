@@ -204,6 +204,7 @@ object OfflineStore {
     internal fun load(dir: File): List<File> {
         root = dir
         tracks.clear()
+        localIdIndex.clear()
         audioDir.mkdirs(); coverDir.mkdirs()
         // The index lists only finished files; anything else in the folders is a leftover.
         // An index that cannot be read fully is never trusted to delete anything: the last
@@ -222,7 +223,10 @@ object OfflineStore {
         // A public file cannot be checked without All files access: the entry is kept rather
         // than dropped from the index (it comes back when access is granted again).
         val kept = list.filter { t -> (t.public && !isPublicAudio) || audioFile(t).isFile }
-        kept.forEach { tracks[it.trackId] = it }
+        kept.forEach {
+            tracks[it.trackId] = it
+            localIdIndex[localIdOf(it.trackId)] = it
+        }
         val names = kept.filter { !it.public }.map { it.file }.toSet()
         val publicNames = kept.filter { it.public }.map { it.file }.toSet()
         val covers = kept.map { it.cover }.toSet()
@@ -284,6 +288,7 @@ object OfflineStore {
     fun add(t: OfflineTrack) {
         synchronized(lock) {
             tracks[t.trackId] = t
+            localIdIndex[localIdOf(t.trackId)] = t
             status.remove(t.trackId)
             writeIndex()
         }
@@ -292,6 +297,7 @@ object OfflineStore {
     fun remove(trackId: String) {
         synchronized(lock) {
             val t = tracks.remove(trackId) ?: return
+            localIdIndex.remove(localIdOf(trackId))
             audioFile(t).delete()
             if (t.cover.isNotBlank()) File(coverDir, t.cover).delete()
             lyricsFile(trackId)?.delete()
@@ -304,6 +310,7 @@ object OfflineStore {
         synchronized(lock) {
             val all = tracks.values.toList()
             tracks.clear()
+            localIdIndex.clear()
             status.clear()
             audioDir.listFiles()?.forEach { it.delete() }
             // The indexed public files go even with the setting off; strays go when public mode is on.
@@ -404,9 +411,11 @@ object OfflineStore {
     /** Negative, so it never collides with a MediaStore id (Local Files). */
     fun localIdOf(trackId: String): Long = -1L - (trackId.hashCode().toLong() and 0x7fffffffL)
 
-    /** The downloaded track a local id plays, or null for files outside the downloads. */
+    private val localIdIndex = java.util.concurrent.ConcurrentHashMap<Long, OfflineTrack>()
+
+    /** The downloaded track a local id plays in O(1) time (never scans the whole store on the UI thread). */
     fun byLocalId(id: Long): OfflineTrack? =
-        tracks.values.firstOrNull { localIdOf(it.trackId) == id }
+        localIdIndex[id] ?: tracks.values.firstOrNull { localIdOf(it.trackId) == id }?.also { localIdIndex[id] = it }
 
     /** An index read from [file]; [complete] is false when some entries could not be read. */
     internal class IndexRead(val file: File, val tracks: List<OfflineTrack>, val complete: Boolean)

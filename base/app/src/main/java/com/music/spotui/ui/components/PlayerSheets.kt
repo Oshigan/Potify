@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -57,9 +58,6 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Tv
@@ -106,7 +104,7 @@ import com.music.spotui.ui.screens.ExplicitBadge
 import com.music.spotui.ui.theme.AppSans
 
 private val Green: Color get() = com.music.spotui.ui.theme.AppAccent
-private val SheetColor: androidx.compose.ui.graphics.Color get() = tone(0xFF282828)
+private val SheetColor: androidx.compose.ui.graphics.Color get() = tone(0xFF1F1F1F)
 
 /** The ground of a queue row at rest: the sheet's own colour. */
 private val RowGround: androidx.compose.ui.graphics.Color
@@ -676,14 +674,37 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                QueueAction(Icons.Default.Shuffle, stringResource(R.string.play_mode_item_shuffle_title), shuffle, Modifier.weight(1f)) {
+                val smartOn = com.music.spotui.ui.screens.SmartShuffle.on.value != null &&
+                    com.music.spotui.ui.screens.SmartShuffle.on.value == SongPlayer.nowPlaying.value.contextUri
+                QueueAction(
+                    painter = androidx.compose.ui.res.painterResource(
+                        if (smartOn) R.drawable.ic_shuffle_smart_active else R.drawable.ic_player_shuffle,
+                    ),
+                    label = stringResource(R.string.play_mode_item_shuffle_title),
+                    active = shuffle || smartOn,
+                    modifier = Modifier.weight(1f),
+                ) {
                     SongPlayer.setShuffle(!shuffle); state.shuffle.value = !shuffle
                 }
                 val mode = SongPlayer.repeatMode.value
-                QueueAction(when (mode) { 2 -> Icons.Default.RepeatOne; 3 -> RepeatIcons.once; else -> Icons.Default.Repeat }, stringResource(R.string.np_content_desc_repeat), mode != 0, Modifier.weight(1f)) {
+                QueueAction(
+                    painter = when (mode) {
+                        2 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(RepeatIcons.repeatOne)
+                        3 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(RepeatIcons.once)
+                        else -> androidx.compose.ui.res.painterResource(R.drawable.ic_repeat)
+                    },
+                    label = stringResource(R.string.np_content_desc_repeat),
+                    active = mode != 0,
+                    modifier = Modifier.weight(1f),
+                ) {
                     SongPlayer.cycleRepeat()
                 }
-                QueueAction(Icons.Outlined.Timer, stringResource(R.string.np_content_desc_sleep_timer), SongPlayer.sleepEndsAt.value != null, Modifier.weight(1f)) {
+                QueueAction(
+                    painter = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.Outlined.Timer),
+                    label = stringResource(R.string.np_content_desc_sleep_timer),
+                    active = SongPlayer.sleepEndsAt.value != null,
+                    modifier = Modifier.weight(1f),
+                ) {
                     showTimer = true
                 }
             }
@@ -1156,17 +1177,32 @@ private fun QueueSheetRow(
 }
 
 @Composable
-private fun QueueAction(icon: ImageVector, label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun QueueAction(
+    painter: androidx.compose.ui.graphics.painter.Painter,
+    label: String,
+    active: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(tone(0xFF3E3E3E))
+            .heightIn(min = 76.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(tone(0xFF2E2E2E))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 14.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = if (active) Green else AppText, modifier = Modifier.size(26.dp))
-        Spacer(Modifier.height(4.dp))
-        Text(label, color = if (active) Green else AppText, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Icon(painter, contentDescription = null, tint = if (active) Green else AppText, modifier = Modifier.size(26.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(
+            label,
+            color = if (active) Green else AppText,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }

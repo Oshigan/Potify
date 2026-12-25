@@ -137,6 +137,9 @@ object SongPlayer {
      */
     private val adState = mutableStateOf(false)
     val adPlaying: Boolean get() = adState.value
+    /** When set (e.g. Play tapped from Vibes), stops playback cleanly once this track finishes instead of continuing. */
+    @Volatile var singleShotUri: String? = null
+
     @Volatile private var durationMs = 0L
     @Volatile private var positionMs = 0L
     @Volatile private var positionAt = 0L
@@ -625,7 +628,7 @@ object SongPlayer {
         synchronized(wantedSaved) { wantedSaved.clear() }
         _queue.value = EngineQueue(); apiQueue = null; restoredQueuePending = false; pendingDrag = null; _nowPlaying.value = NowPlaying()
         fastSkippingState.value = false; nativeSkipIndex = 0; nativeSkipUpcoming = emptyList(); pendingFastCover = ""
-        lastTrackPrefs().edit().clear().apply(); savedLast = ""; resumeWhenReady = false
+        lastTrackPrefs().edit().clear().apply(); savedLast = ""; resumeWhenReady = false; singleShotUri = null
         savedSource = com.music.spotui.data.preferences.LastSession.SOURCE_SPOTIFY; savedAtMs = 0L; restoredLocal = false
         _activeDevice.value = null; if (MyspotiRuntime.isStarted) MyspotiRuntime.spotify.player.remoteControl = false; _sleepEndsAt.value = null; sleepFade?.cancel(); main.removeCallbacks(sleepFadeRunnable); sleepTrackId = null; spotifyFallbackId = null
         // The Connect device picked was the account's that leaves: the next one starts on this phone.
@@ -861,6 +864,15 @@ object SongPlayer {
             } else if (trackChanged && _nowPlaying.value.uri.isNotBlank() && !seeking) {
                 AppLog.d("repeat once: cancelled (${item.name} plays now), back to off")
                 setRepeatMode(LocalRepeat.OFF)
+            }
+        }
+        val singleTarget = singleShotUri
+        if (singleTarget != null && uri.isNotBlank() && uri != singleTarget && !routing) {
+            singleShotUri = null
+            if (!s.isPaused) {
+                AppLog.d("vibes single-shot finished ($singleTarget -> $uri), stopping")
+                pauseSilently()
+                return
             }
         }
         // Autoplay off: stop once, when the player moves on to a track it picked itself.
@@ -1546,10 +1558,14 @@ object SongPlayer {
     fun playSong(
         song: String, context: Context? = null, contextUri: String? = null, order: List<String>? = null, positionMs: Long? = null,
         songs: List<SongsModel>? = null, askExtensions: Boolean = true, alone: Boolean = false,
-        spotifyFirst: Boolean = false,
+        spotifyFirst: Boolean = false, singleShot: Boolean = false,
     ) {
         userActed()
         LocalPlayer.cancelPrefetch()
+        singleShotUri = if (singleShot) {
+            val id = if (song.startsWith("episode:") || song.startsWith("chapter:")) null else spotifyTrackIdForPlayback(song)
+            id?.let { SPOTIFY_TRACK_PREFIX + it } ?: song
+        } else null
         restoredQueuePending = false
         pendingDrag = null
         main.removeCallbacks(expirePendingDrag)
@@ -1573,7 +1589,7 @@ object SongPlayer {
                 routedId!!,
                 songs?.firstOrNull { it.spotifyTrackId == routedId },
                 knownContextName(ctx),
-                { playSong(song, context, contextUri, order, positionMs, askExtensions = false, alone = alone) },
+                { playSong(song, context, contextUri, order, positionMs, askExtensions = false, alone = alone, singleShot = singleShot) },
                 songs = songs,
                 contextUri = ctx, spotifyFirst = spotifyFirst,
             ) { isLatest, shown ->
@@ -2560,6 +2576,7 @@ object SongPlayer {
         AppLog.d("next asked by $by")
         userActed()
         LocalPlayer.cancelPrefetch()
+        singleShotUri = null
         Haptics.click()
         if (stepWhileRoutingOrCold(forward = true)) return
         if (MixedPlaylistQueue.active) { MixedPlaylistQueue.step(forward = true); return }
@@ -2918,6 +2935,7 @@ object SongPlayer {
         AppLog.d("previous asked by $by")
         userActed()
         LocalPlayer.cancelPrefetch()
+        singleShotUri = null
         Haptics.click()
         if (stepWhileRoutingOrCold(forward = false)) return
         if (MixedPlaylistQueue.active) {
@@ -4122,6 +4140,7 @@ object SongPlayer {
     fun skipTo(item: QueueItem) {
         userActed()
         LocalPlayer.cancelPrefetch()
+        singleShotUri = null
         if (MixedPlaylistQueue.jumpToQueueItem(item.uid)) return
         routeAsk.incrementAndGet(); routingState.value = null; routingSongs = null
         // Its index found now: a row shown in a just-dragged order carries the index it had before (see localIndex).
@@ -4490,9 +4509,14 @@ object SongPlayer {
             // An extension's stream, download, or local device track: kept as the latest session track
             // so offline notifications/restores never revert to an earlier Spotify track.
             val persistUri = likeUri ?: "local:${t.id}"
-            val rest = LocalPlayer.upcoming().map { localSong(it.second) }.filter { com.music.spotui.data.offline.OfflineSongKey.of(it).isNotBlank() }
+            // Only rebuild & persist the queue snapshot on actual track change (capped at 50 upcoming items)
+            // so pause/play/buffering never stalls the main thread serializing huge offline playlists.
+            val rest = if (songChanged) {
+                LocalPlayer.upcoming().take(50).map { localSong(it.second) }
+                    .filter { com.music.spotui.data.offline.OfflineSongKey.of(it).isNotBlank() }
+            } else null
             saveLastTrack(song.copy(coverUri = cover), persistUri, liked, LocalPlayer.contextUri, LocalPlayer.contextName,
-                com.music.spotui.data.preferences.LastSession.SOURCE_LOCAL, listOf(song) + rest)
+                com.music.spotui.data.preferences.LastSession.SOURCE_LOCAL, rest?.let { listOf(song) + it })
         }
     }
 
@@ -4555,7 +4579,17 @@ object SongPlayer {
      * The local player's queue: [upcoming] are the songs after [current], with their list index as
      * uid; its first [queuedCount] are the ones the user queued ("Next in queue"), the rest the list's.
      */
+    private var lastLocalQueueKey: Int = 0
+
     fun onLocalQueue(current: com.music.spotui.data.local.LocalTrack, upcoming: List<Pair<Int, com.music.spotui.data.local.LocalTrack>>, queuedCount: Int = 0) {
+        // Compute a cheap structural fingerprint so pause/play/buffering events never reallocate the entire queue UI list.
+        var sig = current.id.hashCode() * 31 + queuedCount
+        for ((idx, tr) in upcoming) {
+            sig = sig * 31 + idx
+            sig = sig * 31 + tr.id.hashCode()
+        }
+        if (sig == lastLocalQueueKey && _queue.value.current?.url == (localSpotifyUri(current) ?: "local:${current.id}")) return
+        lastLocalQueueKey = sig
         main.post {
             if (!LocalPlayer.active.value) return@post
             if (MixedPlaylistQueue.active) {

@@ -11,6 +11,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -29,14 +38,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,16 +79,21 @@ object TabReselect {
     private val _search = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(
         extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
     )
+    private val _vibes = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
 
     val home: kotlinx.coroutines.flow.SharedFlow<Unit> = _home
     val library: kotlinx.coroutines.flow.SharedFlow<Unit> = _library
     val search: kotlinx.coroutines.flow.SharedFlow<Unit> = _search
+    val vibes: kotlinx.coroutines.flow.SharedFlow<Unit> = _vibes
 
     fun emit(route: String) {
         when (route) {
             Routes.Home.route -> _home.tryEmit(Unit)
             Routes.Library.route -> _library.tryEmit(Unit)
             Routes.Search.route -> _search.tryEmit(Unit)
+            Routes.Vibes.route -> _vibes.tryEmit(Unit)
         }
     }
 }
@@ -118,9 +134,14 @@ fun MainBottomNavigation(navController: NavHostController) {
                 Column(modifier = Modifier.navigationBarsPadding()) {
 
                     AnimatedVisibility(
-                        visible = hasTrack,
-                        enter = slideInVertically(initialOffsetY = { it }),
-                        exit = slideOutVertically(targetOffsetY = { it }),
+                        visible = hasTrack && shownRoute != Routes.Vibes.route,
+                        modifier = Modifier.fillMaxWidth().clipToBounds(),
+                        enter = expandVertically(tween(200, easing = FastOutSlowInEasing), expandFrom = Alignment.Bottom) +
+                            slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it / 3 } +
+                            fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                        exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Bottom) +
+                            slideOutVertically(tween(170, easing = FastOutSlowInEasing)) { it / 3 } +
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)),
                         content = {
                             // Beside the rail (large windows, a phone on its side): a capped, centred
                             // capsule, not a bar across a desktop window.
@@ -129,7 +150,7 @@ fun MainBottomNavigation(navController: NavHostController) {
                                     MiniPlayer()
                                 }
                             }
-                        }
+                        },
                     )
 
 
@@ -150,7 +171,8 @@ fun MainBottomNavigation(navController: NavHostController) {
                     ) {
                         TabItems.forEach { item ->
                             NavBarTab(
-                                iconRes = if (tabs.selected == item.route) item.selectedIcon else item.icon,
+                                outlineIconRes = item.icon,
+                                filledIconRes = item.selectedIcon,
                                 label = if (item.labelRes != 0) stringResource(item.labelRes) else item.label,
                                 selected = tabs.selected == item.route,
                                 onClick = { tabs.open(item) },
@@ -190,9 +212,13 @@ fun MainBottomNavigation(navController: NavHostController) {
 /** The tabs, in the order an extension's look sets (`ui.order.nav`) or the app's own. */
 private val TabItems: List<Routes>
     get() {
+        val showVibes = com.music.spotui.data.preferences.VibesNavPref.shown
+        val base = if (showVibes) listOf(Routes.Home, Routes.Vibes, Routes.Search, Routes.Library)
+            else listOf(Routes.Home, Routes.Search, Routes.Library)
         val tabs = mapOf("home" to Routes.Home, "search" to Routes.Search, "library" to Routes.Library)
-        return com.music.spotui.extensions.ExtensionLook.navOrder?.mapNotNull { tabs[it] }?.takeIf { it.size == tabs.size }
-            ?: listOf(Routes.Home, Routes.Search, Routes.Library)
+        val ordered = com.music.spotui.extensions.ExtensionLook.navOrder?.mapNotNull { tabs[it] }?.takeIf { it.size == tabs.size }
+        if (ordered == null) return base
+        return if (showVibes) listOf(ordered[0], Routes.Vibes, ordered[1], ordered[2]) else ordered
     }
 
 /** The tab shown (also on its sub-pages) and what a tap on a tab does; shared by the bar and the rail. */
@@ -258,7 +284,8 @@ fun MainNavigationRail(navController: NavHostController) {
         TabItems.forEach { item ->
             Row(Modifier.fillMaxWidth().height(72.dp)) {
                 NavBarTab(
-                    iconRes = if (tabs.selected == item.route) item.selectedIcon else item.icon,
+                    outlineIconRes = item.icon,
+                    filledIconRes = item.selectedIcon,
                     label = if (item.labelRes != 0) stringResource(item.labelRes) else item.label,
                     selected = tabs.selected == item.route,
                     onClick = { tabs.open(item) },
@@ -289,18 +316,33 @@ private val NavIconSize = 28.dp
  */
 @Composable
 private fun RowScope.NavBarTab(
-    iconRes: Int,
+    outlineIconRes: Int,
+    filledIconRes: Int,
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    // Spotify's idle grey, lighter than Color.Gray which read as "disabled".
-    val tint = if (selected) AppText else AppMuted
+    val reduceMotion = com.music.spotui.ui.look.rememberReduceMotion()
+    // True ink-fill transition (no scaling/bouncing): outline holds steady while the filled glyph rises smoothly inside.
+    val tint by animateColorAsState(
+        targetValue = if (selected) AppText else AppMuted,
+        animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+        label = "navTint",
+    )
+    val fillProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(
+            durationMillis = if (selected) 260 else 180,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "navFill",
+    )
+
     Box(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            // No ripple: the bar is a plain strip of tabs, and the tint is the feedback.
+            // No ripple: the bar is a plain strip of tabs, and the ink fill + tint change is the feedback.
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -313,13 +355,38 @@ private fun RowScope.NavBarTab(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(
-                painter = painterResource(id = iconRes),
-                // The label right below already names the tab for TalkBack.
-                contentDescription = null,
-                tint = tint,
+            Box(
                 modifier = Modifier.size(NavIconSize),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                val outlineAlpha = 1f - ((fillProgress - 0.80f) / 0.20f).coerceIn(0f, 1f)
+                if (outlineAlpha > 0.01f) {
+                    Icon(
+                        painter = painterResource(id = outlineIconRes),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier
+                            .size(NavIconSize)
+                            .graphicsLayer { alpha = outlineAlpha },
+                    )
+                }
+                if (fillProgress > 0.005f) {
+                    Icon(
+                        painter = painterResource(id = filledIconRes),
+                        // The label right below already names the tab for TalkBack.
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier
+                            .size(NavIconSize)
+                            .drawWithContent {
+                                val top = size.height * (1f - fillProgress.coerceIn(0f, 1f))
+                                clipRect(left = 0f, top = top, right = size.width, bottom = size.height) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            },
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = label,

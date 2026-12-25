@@ -401,7 +401,10 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
             }
             if (!isDirectLv && pageState is Response.Error && items.isEmpty() && activeFreeBook == null) {
                 item(key = "error") {
-                    com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed)) { vm.loadShow(showId) }
+                    com.music.spotui.ui.components.ErrorRetry(
+                        message = stringResource(R.string.page_load_failed),
+                        onGoToDownloads = { navController.navigate(com.music.spotui.ui.navigation.Routes.Downloads.route) },
+                    ) { vm.loadShow(showId) }
                 }
             }
 

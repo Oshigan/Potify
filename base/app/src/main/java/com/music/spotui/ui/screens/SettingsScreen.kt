@@ -417,7 +417,7 @@ fun SettingsScreen(navController: NavController) {
                     onClick = { activeCategory = TAB_LYRICS },
                 )
                 SettingsCategoryRow(
-                    icon = Icons.Outlined.ArrowCircleDown,
+                    iconRes = R.drawable.ic_download,
                     title = stringResource(R.string.settings_section_downloads),
                     subtitle = stringResource(R.string.settings_cat_downloads_summary),
                     onClick = { activeCategory = TAB_DOWNLOADS },
@@ -649,201 +649,6 @@ fun SettingsScreen(navController: NavController) {
                     },
                 )
             }
-            val syncEnabled by com.music.spotui.data.sync.LikedMusicSync.enabled.collectAsStateWithLifecycle()
-            val syncBusy by com.music.spotui.data.sync.LikedMusicSync.busy.collectAsStateWithLifecycle()
-            val syncStatus by com.music.spotui.data.sync.LikedMusicSync.status.collectAsStateWithLifecycle()
-            val unmatchedSpotify by com.music.spotui.data.sync.LikedMusicSync.unmatchedSpotify.collectAsStateWithLifecycle()
-            val unmatchedYtm by com.music.spotui.data.sync.LikedMusicSync.unmatchedYtm.collectAsStateWithLifecycle()
-            var showUnmatchedSheet by remember { mutableStateOf(false) }
-            val totalUnmatched = unmatchedSpotify.size + unmatchedYtm.size
-            if (showUnmatchedSheet) {
-                com.music.spotui.ui.components.LookSheet(
-                    onDismissRequest = { showUnmatchedSheet = false },
-                    containerColor = tone(0xFF1F1F1F),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 24.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.settings_liked_sync_unmatched_title, totalUnmatched),
-                            color = AppText,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            stringResource(R.string.settings_liked_sync_unmatched_subtitle),
-                            color = AppMuted,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
-                        )
-                        val unmatchedScroll = rememberScrollState()
-                        com.music.spotui.ui.components.ScrollCueOverlay(
-                            state = unmatchedScroll,
-                            fadeColor = tone(0xFF1F1F1F),
-                            hint = "Scroll to see all unmatched songs",
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 340.dp)
-                                    .verticalScrollbar(unmatchedScroll)
-                                    .verticalScroll(unmatchedScroll)
-                                    .padding(end = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                            if (unmatchedSpotify.isNotEmpty()) {
-                                Text(
-                                    stringResource(R.string.settings_liked_sync_unmatched_spotify),
-                                    color = AppAccent,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                unmatchedSpotify.forEach { t ->
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(tone(0xFF282828))
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    ) {
-                                        Text(t.title, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (t.artist.isNotBlank()) {
-                                            Text(t.artist, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-                            if (unmatchedYtm.isNotEmpty()) {
-                                Text(
-                                    stringResource(R.string.settings_liked_sync_unmatched_ytm),
-                                    color = AppAccent,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(top = if (unmatchedSpotify.isNotEmpty()) 6.dp else 0.dp),
-                                )
-                                unmatchedYtm.forEach { t ->
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(tone(0xFF282828))
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    ) {
-                                        Text(t.title, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (t.artist.isNotBlank()) {
-                                            Text(t.artist, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(50))
-                                .background(AppAccent)
-                                .clickable {
-                                    showUnmatchedSheet = false
-                                    if (!syncBusy) com.music.spotui.data.sync.LikedMusicSync.scheduleSync(force = true)
-                                }
-                                .padding(vertical = 12.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_liked_sync_unmatched_retry),
-                                color = Color.Black,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            }
-            val syncScope = androidx.compose.runtime.rememberCoroutineScope()
-            var ytmSignedIn by remember { mutableStateOf(false) }
-            androidx.compose.runtime.LaunchedEffect(tab, syncEnabled) {
-                ytmSignedIn = com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
-            }
-            val ytmLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-            ) { res ->
-                syncScope.launch {
-                    val signed = res.resultCode == android.app.Activity.RESULT_OK &&
-                        com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
-                    ytmSignedIn = signed
-                    if (signed) {
-                        val baseline = com.music.spotui.data.sync.LikedMusicSync.enableWithBaseline(ctx)
-                        if (baseline.isFailure) {
-                            android.widget.Toast.makeText(ctx, R.string.settings_liked_sync_failed, android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            }
-            val likedSyncDetail = stringResource(
-                when {
-                    syncBusy -> R.string.settings_liked_sync_busy
-                    syncEnabled && !ytmSignedIn -> R.string.settings_liked_sync_reconnect
-                    else -> R.string.settings_liked_sync_detail
-                }
-            )
-            val toggleLikedSync: (Boolean) -> Unit = toggle@{ want ->
-                if (syncBusy) return@toggle
-                if (!want) {
-                    com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
-                } else {
-                    syncScope.launch {
-                        val signed = com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
-                        ytmSignedIn = signed
-                        if (!signed) {
-                            ytmLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(ctx))
-                        } else {
-                            val baseline = com.music.spotui.data.sync.LikedMusicSync.enableWithBaseline(ctx)
-                            if (baseline.isFailure) {
-                                android.widget.Toast.makeText(ctx, R.string.settings_liked_sync_failed, android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                }
-            }
-            SettingsCard {
-                OptionRow(
-                    label = stringResource(R.string.settings_liked_sync_title),
-                    detail = likedSyncDetail,
-                    checked = syncEnabled,
-                    onChecked = toggleLikedSync,
-                )
-                if (syncEnabled && ytmSignedIn) {
-                    SettingsCardDivider()
-                    SettingsNavRow(
-                        title = stringResource(R.string.settings_liked_sync_now),
-                        detail = syncStatus ?: stringResource(R.string.settings_liked_sync_now_detail),
-                        onClick = {
-                            if (totalUnmatched > 0) showUnmatchedSheet = true
-                            else if (!syncBusy) com.music.spotui.data.sync.LikedMusicSync.scheduleSync(force = true)
-                        },
-                    )
-                }
-                if (ytmSignedIn) {
-                    SettingsCardDivider()
-                    SettingsNavRow(
-                        title = stringResource(R.string.settings_liked_sync_ytm_sign_out),
-                        detail = stringResource(R.string.settings_liked_sync_ytm_connected),
-                        onClick = {
-                            syncScope.launch {
-                                com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
-                                com.music.spotui.data.sync.YtMusicSyncClient.signOut(ctx)
-                                ytmSignedIn = false
-                            }
-                        },
-                    )
-                }
-            }
             // Podcasts: SponsorBlock (SponsorBlockSettings.kt).
             SponsorBlockSettings()
             }
@@ -997,26 +802,36 @@ fun SettingsScreen(navController: NavController) {
                     onChecked = app.myspoti.power.EnergySettings::setBlackBackground,
                 )
                 SettingsCardDivider()
+                val saverActive = com.music.spotui.data.DataSaver.active
+                val canvasBlocked = energy.policy.saverEnabled || saverActive
                 OptionRow(
                     label = stringResource(R.string.settings_item_canvas_title),
-                    detail = stringResource(if (energy.policy.saverEnabled) R.string.energy_saver_summary else R.string.video_settings_canvas_subtitle),
-                    checked = energy.canvasEnabled && !energy.policy.saverEnabled,
-                    enabled = !energy.policy.saverEnabled,
+                    detail = stringResource(
+                        when {
+                            saverActive -> R.string.data_saver_disabled_note
+                            energy.policy.saverEnabled -> R.string.energy_saver_summary
+                            else -> R.string.video_settings_canvas_subtitle
+                        },
+                    ),
+                    checked = energy.canvasEnabled && !canvasBlocked,
+                    enabled = !canvasBlocked,
                     onChecked = app.myspoti.power.EnergySettings::setCanvasEnabled,
                 )
                 SettingsCardDivider()
                 var canvasWifiOnly by remember { mutableStateOf(com.music.spotui.data.preferences.isCanvasWifiOnly(ctx)) }
                 OptionRow(
                     label = stringResource(R.string.canvas_wifi_only),
-                    detail = stringResource(R.string.canvas_wifi_only_detail),
+                    detail = stringResource(if (saverActive) R.string.data_saver_disabled_note else R.string.canvas_wifi_only_detail),
                     checked = canvasWifiOnly,
+                    enabled = !saverActive,
                     onChecked = { canvasWifiOnly = it; com.music.spotui.data.preferences.setCanvasWifiOnly(ctx, it) },
                 )
                 SettingsCardDivider()
                 OptionRow(
                     label = stringResource(R.string.settings_music_video_title),
-                    detail = stringResource(R.string.settings_music_video_detail),
-                    checked = com.music.spotui.data.preferences.MusicVideoPref.on,
+                    detail = stringResource(if (saverActive) R.string.data_saver_disabled_note else R.string.settings_music_video_detail),
+                    checked = com.music.spotui.data.preferences.MusicVideoPref.on && !saverActive,
+                    enabled = !saverActive,
                     onChecked = { com.music.spotui.data.preferences.MusicVideoPref.set(ctx, it) },
                 )
                 SettingsCardDivider()
@@ -1049,6 +864,15 @@ fun SettingsScreen(navController: NavController) {
                     checked = com.music.spotui.data.preferences.SolidNavBar.on,
                     onChecked = { com.music.spotui.data.preferences.SolidNavBar.set(ctx, it) },
                 )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.settings_vibes_tab_title),
+                    detail = stringResource(R.string.settings_vibes_tab_detail),
+                    checked = com.music.spotui.data.preferences.VibesNavPref.shown,
+                    onChecked = { com.music.spotui.data.preferences.VibesNavPref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                VibesVisualModeRow()
                 SettingsCardDivider()
                 OptionRow(
                     label = stringResource(R.string.settings_song_pip_title),
@@ -1285,6 +1109,8 @@ fun SettingsScreen(navController: NavController) {
                     onClick = { com.music.spotui.di.SessionActions.logout(com.music.spotui.di.Graph.app) },
                 )
             }
+            // Organized YouTube Music two-way Liked Music sync section inside Accounts.
+            YouTubeMusicSyncAccountSection()
             // The setup and the session passed to or from another of the user's devices (a QR code, the same Wi-Fi).
             Section(R.string.pass_section)
             SettingsCard {
@@ -1307,6 +1133,313 @@ fun SettingsScreen(navController: NavController) {
             Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace()))
         }
     }
+    }
+}
+
+/**
+ * Organized YouTube Music connection & two-way Liked Music sync section inside Settings -> Accounts.
+ * Disconnect completely signs out of the isolated WebView profile and flips straight into Connect.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun YouTubeMusicSyncAccountSection() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val syncScope = androidx.compose.runtime.rememberCoroutineScope()
+    val syncEnabled by com.music.spotui.data.sync.LikedMusicSync.enabled.collectAsStateWithLifecycle()
+    val syncBusy by com.music.spotui.data.sync.LikedMusicSync.busy.collectAsStateWithLifecycle()
+    val syncStatus by com.music.spotui.data.sync.LikedMusicSync.status.collectAsStateWithLifecycle()
+    val unmatchedSpotify by com.music.spotui.data.sync.LikedMusicSync.unmatchedSpotify.collectAsStateWithLifecycle()
+    val unmatchedYtm by com.music.spotui.data.sync.LikedMusicSync.unmatchedYtm.collectAsStateWithLifecycle()
+    var ytmSignedIn by remember { mutableStateOf(false) }
+    var ytmProfile by remember { mutableStateOf(com.music.spotui.data.sync.YtMusicSyncClient.cachedProfile(ctx)) }
+    var enableAfterSignIn by remember { mutableStateOf(false) }
+    var authBusy by remember { mutableStateOf(false) }
+    var showUnmatchedSheet by remember { mutableStateOf(false) }
+    val totalUnmatched = unmatchedSpotify.size + unmatchedYtm.size
+
+    androidx.compose.runtime.LaunchedEffect(syncEnabled) {
+        val signed = com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
+        ytmSignedIn = signed
+        if (signed) {
+            if (ytmProfile == null) {
+                ytmProfile = com.music.spotui.data.sync.YtMusicSyncClient.cachedProfile(ctx)
+            }
+            com.music.spotui.data.sync.YtMusicSyncClient.fetchAccountProfile(ctx)?.let { ytmProfile = it }
+        } else {
+            ytmProfile = null
+        }
+    }
+
+    val ytmLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        val shouldEnable = enableAfterSignIn
+        enableAfterSignIn = false
+        syncScope.launch {
+            authBusy = true
+            try {
+                val signed = res.resultCode == android.app.Activity.RESULT_OK &&
+                    com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
+                ytmSignedIn = signed
+                if (signed) {
+                    ytmProfile = com.music.spotui.data.sync.YtMusicSyncClient.fetchAccountProfile(ctx)
+                        ?: com.music.spotui.data.sync.YtMusicSyncClient.cachedProfile(ctx)
+                    if (shouldEnable) {
+                        val baseline = com.music.spotui.data.sync.LikedMusicSync.enableWithBaseline(ctx)
+                        if (baseline.isFailure) {
+                            android.widget.Toast.makeText(ctx, R.string.settings_liked_sync_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    ytmProfile = null
+                }
+            } finally {
+                authBusy = false
+            }
+        }
+    }
+
+    if (showUnmatchedSheet) {
+        com.music.spotui.ui.components.LookSheet(
+            onDismissRequest = { showUnmatchedSheet = false },
+            containerColor = tone(0xFF1F1F1F),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+            ) {
+                Text(
+                    stringResource(R.string.settings_liked_sync_unmatched_title, totalUnmatched),
+                    color = AppText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    stringResource(R.string.settings_liked_sync_unmatched_subtitle),
+                    color = AppMuted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
+                )
+                val unmatchedScroll = rememberScrollState()
+                com.music.spotui.ui.components.ScrollCueOverlay(
+                    state = unmatchedScroll,
+                    fadeColor = tone(0xFF1F1F1F),
+                    hint = "Scroll to see all unmatched songs",
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp)
+                            .verticalScrollbar(unmatchedScroll)
+                            .verticalScroll(unmatchedScroll)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (unmatchedSpotify.isNotEmpty()) {
+                            Text(stringResource(R.string.settings_liked_sync_unmatched_spotify), color = AppAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            unmatchedSpotify.forEach { t ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(tone(0xFF282828))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Text(t.title, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (t.artist.isNotBlank()) Text(t.artist, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        if (unmatchedYtm.isNotEmpty()) {
+                            Text(
+                                stringResource(R.string.settings_liked_sync_unmatched_ytm),
+                                color = AppAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = if (unmatchedSpotify.isNotEmpty()) 6.dp else 0.dp),
+                            )
+                            unmatchedYtm.forEach { t ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(tone(0xFF282828))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Text(t.title, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (t.artist.isNotBlank()) Text(t.artist, color = AppMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(50))
+                        .background(AppAccent)
+                        .clickable {
+                            showUnmatchedSheet = false
+                            if (!syncBusy) com.music.spotui.data.sync.LikedMusicSync.scheduleSync(force = true)
+                        }
+                        .padding(vertical = 12.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.settings_liked_sync_unmatched_retry),
+                        color = Color.Black,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+
+    val likedSyncDetail = stringResource(
+        when {
+            syncBusy -> R.string.settings_liked_sync_busy
+            syncEnabled && !ytmSignedIn -> R.string.settings_liked_sync_reconnect
+            else -> R.string.settings_liked_sync_detail
+        },
+    )
+
+    val toggleLikedSync: (Boolean) -> Unit = toggle@{ want ->
+        // Always let the user turn sync OFF even if a previous sync is still running.
+        if (!want) {
+            com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
+            return@toggle
+        }
+        if (syncBusy || authBusy) return@toggle
+        syncScope.launch {
+            val signed = com.music.spotui.data.sync.YtMusicSyncClient.isSignedIn(ctx)
+            ytmSignedIn = signed
+            if (!signed) {
+                enableAfterSignIn = true
+                ytmLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(ctx))
+            } else {
+                val baseline = com.music.spotui.data.sync.LikedMusicSync.enableWithBaseline(ctx)
+                if (baseline.isFailure) {
+                    android.widget.Toast.makeText(ctx, R.string.settings_liked_sync_failed, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    Section(R.string.settings_ytm_sync_section)
+    SettingsCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingsHighlight(stringResource(R.string.settings_ytm_sync_section))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            if (ytmSignedIn) {
+                com.music.spotui.ui.components.ProfileAvatar(
+                    url = ytmProfile?.avatarUrl?.takeIf { it.isNotBlank() },
+                    name = ytmProfile?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_ytm_account_title),
+                    size = 44.dp,
+                )
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    if (ytmSignedIn && !ytmProfile?.name.isNullOrBlank()) ytmProfile!!.name
+                    else stringResource(R.string.settings_ytm_account_title),
+                    color = AppText,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = if (ytmSignedIn) {
+                    listOfNotNull(
+                        ytmProfile?.handle?.takeIf { it.isNotBlank() },
+                        stringResource(R.string.settings_ytm_connected_detail),
+                    ).joinToString(" · ")
+                } else {
+                    stringResource(R.string.settings_ytm_connect_detail)
+                }
+                Text(
+                    subtitle,
+                    color = if (ytmSignedIn) AppAccent else AppMuted,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            if (authBusy) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = AppAccent,
+                    strokeWidth = 2.dp,
+                )
+            } else if (ytmSignedIn) {
+                Text(
+                    stringResource(R.string.settings_ytm_disconnect),
+                    color = Color(0xFFFF6B6B),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .border(1.dp, Color(0xFFFF6B6B).copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .clickable {
+                            syncScope.launch {
+                                authBusy = true
+                                try {
+                                    com.music.spotui.data.sync.LikedMusicSync.disable(ctx)
+                                    com.music.spotui.data.sync.YtMusicSyncClient.signOut(ctx)
+                                    ytmSignedIn = false
+                                    ytmProfile = null
+                                    android.widget.Toast.makeText(ctx, R.string.settings_ytm_disconnected_toast, android.widget.Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    authBusy = false
+                                }
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            } else {
+                Text(
+                    stringResource(R.string.settings_ytm_connect),
+                    color = Color.Black,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(AppAccent)
+                        .clickable {
+                            enableAfterSignIn = false
+                            ytmLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(ctx))
+                        }
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                )
+            }
+        }
+        SettingsCardDivider()
+        OptionRow(
+            label = stringResource(R.string.settings_liked_sync_title),
+            detail = likedSyncDetail,
+            checked = syncEnabled,
+            onChecked = toggleLikedSync,
+        )
+        if (syncEnabled && ytmSignedIn) {
+            SettingsCardDivider()
+            SettingsNavRow(
+                title = stringResource(R.string.settings_liked_sync_now),
+                detail = syncStatus ?: stringResource(R.string.settings_liked_sync_now_detail),
+                onClick = {
+                    if (totalUnmatched > 0) showUnmatchedSheet = true
+                    else if (!syncBusy) com.music.spotui.data.sync.LikedMusicSync.scheduleSync(force = true)
+                },
+            )
+        }
     }
 }
 
@@ -1445,17 +1578,21 @@ internal fun SettingsNavRow(
 }
 
 @Composable
-private fun SettingsChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SettingsChoiceChip(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     Text(
         label,
-        color = if (selected) Color.Black else AppText,
+        color = when {
+            !enabled -> AppMuted.copy(alpha = 0.5f)
+            selected -> Color.Black
+            else -> AppText
+        },
         fontSize = 13.5.sp,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF181818))
-            .then(if (selected) Modifier else Modifier.border(1.dp, tone(0xFF3E3E3E), RoundedCornerShape(50)))
-            .clickable(onClick = onClick)
+            .background(if (selected && enabled) com.music.spotui.ui.theme.AppAccent else tone(0xFF181818))
+            .then(if (selected && enabled) Modifier else Modifier.border(1.dp, tone(0xFF3E3E3E).copy(alpha = if (enabled) 1f else 0.5f), RoundedCornerShape(50)))
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
@@ -1975,15 +2112,50 @@ private fun AppIconRow() {
     }
 }
 
+/** Vibes visual mode: Music Video (default) or looping Spotify Canvas. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun VibesVisualModeRow() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pref = com.music.spotui.data.preferences.VibesVisualModePref
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(stringResource(R.string.settings_vibes_visual_title), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.settings_vibes_visual_detail), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 10.dp),
+        ) {
+            for ((value, label) in listOf(
+                com.music.spotui.data.preferences.VibesVisualModePref.Mode.CANVAS to R.string.settings_vibes_visual_canvas,
+                com.music.spotui.data.preferences.VibesVisualModePref.Mode.VIDEO to R.string.settings_vibes_visual_video,
+            )) {
+                SettingsChoiceChip(stringResource(label), pref.mode == value) { pref.set(ctx, value) }
+            }
+        }
+    }
+}
+
 /** Album cover animation mode: Off or Apple Animated Artwork. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun CoverAnimationRow() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val pref = com.music.spotui.data.preferences.CoverAnimationPref
+    val saverActive = com.music.spotui.data.DataSaver.active
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(stringResource(R.string.settings_cover_animation_title), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(R.string.settings_cover_animation_detail), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
+        Text(
+            stringResource(R.string.settings_cover_animation_title),
+            color = if (saverActive) AppMuted else AppText,
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            stringResource(if (saverActive) R.string.data_saver_disabled_note else R.string.settings_cover_animation_detail),
+            color = AppMuted,
+            fontSize = 12.5.sp,
+            modifier = Modifier.padding(top = 2.dp),
+        )
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
@@ -1993,7 +2165,9 @@ private fun CoverAnimationRow() {
                 com.music.spotui.data.preferences.CoverAnimationPref.Mode.OFF to R.string.settings_cover_animation_off,
                 com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED to R.string.settings_cover_animation_apple,
             )) {
-                SettingsChoiceChip(stringResource(label), pref.mode == value) { pref.set(ctx, value) }
+                val selected = if (saverActive) value == com.music.spotui.data.preferences.CoverAnimationPref.Mode.OFF else pref.mode == value
+                val chipEnabled = !saverActive || value == com.music.spotui.data.preferences.CoverAnimationPref.Mode.OFF
+                SettingsChoiceChip(stringResource(label), selected, enabled = chipEnabled) { pref.set(ctx, value) }
             }
         }
     }

@@ -199,7 +199,7 @@ internal fun WhatsNewOptionsSheet(item: WhatsNewItem, saved: Boolean, onDismiss:
     var adding by remember { mutableStateOf(false) }
     if (adding) { com.music.spotui.ui.components.AddCollectionToPlaylistSheet(item.uri, item.title, onDismiss); return }
     val episode = item.album == null
-    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(item.title, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp))

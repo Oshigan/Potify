@@ -45,6 +45,17 @@ object YtMusicSyncClient {
     private val VIEW_STATS_TEXT = Regex("""\bviews?\b""", RegexOption.IGNORE_CASE)
     private val BADGE_WORDS = setOf("song", "video", "single", "ep", "album", "playlist", "podcast", "episode", "•", "-", "|")
 
+    private const val PROFILE_PREFS = "ytm_sync_profile"
+    private const val KEY_PROFILE_NAME = "name"
+    private const val KEY_PROFILE_AVATAR = "avatar_url"
+    private const val KEY_PROFILE_HANDLE = "handle"
+
+    data class AccountProfile(
+        val name: String,
+        val avatarUrl: String,
+        val handle: String = "",
+    )
+
     data class LikedTrack(
         val id: String,
         val title: String,
@@ -87,18 +98,60 @@ object YtMusicSyncClient {
 
     suspend fun isSignedIn(context: Context): Boolean = signedIn(cookies(context))
 
-    suspend fun signOut(context: Context) = withContext(Dispatchers.Main.immediate) {
-        val h = host(context)
-        val cm: CookieManager = h.cookies()
-        runCatching {
-            val all = SESSION_URLS.flatMap { listOf(it, "$it/") }
-            all.forEach { url ->
-                cm.getCookie(url)?.split(';')?.forEach { part ->
-                    val name = part.substringBefore('=').trim()
-                    if (name.isNotEmpty()) cm.setCookie(url, "$name=; Max-Age=0; path=/")
+    fun cachedProfile(context: Context): AccountProfile? {
+        val prefs = context.applicationContext.getSharedPreferences(PROFILE_PREFS, Context.MODE_PRIVATE)
+        val name = prefs.getString(KEY_PROFILE_NAME, null)?.takeIf { it.isNotBlank() } ?: return null
+        val avatar = prefs.getString(KEY_PROFILE_AVATAR, null).orEmpty()
+        val handle = prefs.getString(KEY_PROFILE_HANDLE, null).orEmpty()
+        return AccountProfile(name = name, avatarUrl = avatar, handle = handle)
+    }
+
+    private fun saveProfile(context: Context, profile: AccountProfile) {
+        context.applicationContext.getSharedPreferences(PROFILE_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PROFILE_NAME, profile.name)
+            .putString(KEY_PROFILE_AVATAR, profile.avatarUrl)
+            .putString(KEY_PROFILE_HANDLE, profile.handle)
+            .apply()
+    }
+
+    fun clearProfile(context: Context) {
+        context.applicationContext.getSharedPreferences(PROFILE_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    suspend fun fetchAccountProfile(context: Context): AccountProfile? {
+        val resp = runCatching { post(context, "account/account_menu", {}) }.getOrNull() ?: return null
+        val header = deepObjects(resp, "activeAccountHeaderRenderer").firstOrNull() ?: return null
+        val name = textOf(header.optJSONObject("accountName"))?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val handle = textOf(header.optJSONObject("channelHandle"))?.trim()
+            ?: textOf(header.optJSONObject("email"))?.trim()
+            ?: ""
+        val thumbs = header.optJSONObject("accountPhoto")?.optJSONArray("thumbnails")
+        var bestUrl = ""
+        var bestWidth = -1
+        if (thumbs != null) {
+            for (i in 0 until thumbs.length()) {
+                val obj = thumbs.optJSONObject(i) ?: continue
+                val raw = obj.optString("url").trim()
+                if (raw.isEmpty()) continue
+                val w = obj.optInt("width", 0)
+                if (w >= bestWidth) {
+                    bestWidth = w
+                    bestUrl = if (raw.startsWith("//")) "https:$raw" else raw
                 }
             }
-            cm.flush()
+        }
+        val profile = AccountProfile(name = name, avatarUrl = bestUrl, handle = handle)
+        saveProfile(context, profile)
+        return profile
+    }
+
+    suspend fun signOut(context: Context) = withContext(Dispatchers.Main.immediate) {
+        clearProfile(context)
+        val h = host(context)
+        kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+            h.clearSession {
+                if (cont.isActive) cont.resumeWith(Result.success(Unit))
+            }
         }
     }
 

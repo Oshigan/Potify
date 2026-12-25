@@ -100,8 +100,7 @@ fun SearchScreen(navController: NavController) {
     // Results are live search hits (or empty); never gate the search UI on them.
     val searchResults = (results as? Response.Success)?.data ?: SearchResults()
 
-    Surface(
-        color = com.music.spotui.ui.theme.PageFill,
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(com.music.spotui.ui.theme.PageFill)
@@ -420,7 +419,11 @@ private fun SearchStatus(query: String, loading: Boolean, failed: Boolean, onRet
                 modifier = Modifier.padding(top = 12.dp),
             )
             1 -> Column(Modifier.fillMaxWidth().padding(24.dp, 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.search_failed), Modifier.padding(0.dp), onRetry)
+                com.music.spotui.ui.components.ErrorRetry(
+                    message = stringResource(R.string.search_failed),
+                    modifier = Modifier.padding(0.dp),
+                    onRetry = onRetry,
+                )
             }
             else -> Column(Modifier.fillMaxWidth().padding(24.dp, 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(

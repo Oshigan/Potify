@@ -129,26 +129,38 @@ internal class LikedSyncEngine(
         if (!liked) {
             spotifyMissCounts.remove(trackId)
             val linkedYtm = snap.spotifyToYtm[trackId]
-            store.recordSpotifyUnlike(trackId)
             val canReachYtm = gateway.isOnline && gateway.isYtmSignedIn()
-            val targetYtm = linkedYtm ?: if (canReachYtm) {
+            if (!canReachYtm) {
+                // Keep pending so syncNow() removes it from YouTube Music once back online/connected.
+                store.recordSpotifyUnlike(trackId, pendingYtm = true)
+                return@withLock false
+            }
+            var ytmConfirmed = false
+            val targetYtm = linkedYtm ?: run {
                 val meta = snap.trackMeta["sp:$trackId"]?.let {
                     SpotifySyncTrack(trackId, it.title, it.artist, it.durationMs)
                 } ?: gateway.spotifyTrackById(trackId)
                 meta?.let { m ->
-                    val currentYtm = runCatching { gateway.ytmLikedTracks().first }.getOrDefault(emptyList())
-                    matchYtmLiked(m.title, m.artist, m.durationMs, currentYtm)
+                    val currentYtm = runCatching { gateway.ytmLikedTracks() }.getOrNull()
+                    if (currentYtm != null) {
+                        ytmConfirmed = currentYtm.second
+                        matchYtmLiked(m.title, m.artist, m.durationMs, currentYtm.first)
+                    } else null
                 }
-            } else null
-            if (targetYtm != null && canReachYtm) {
+            }
+            if (targetYtm != null) {
                 val removedOk = runCatching { gateway.ytmUnlikeTrack(targetYtm) }
                     .onFailure { AppLog.d("liked sync ytmUnlike failed for $targetYtm: ${it.message}") }
                     .isSuccess
                 if (removedOk) {
-                    store.recordYtmUnlike(targetYtm)
+                    store.recordSpotifyUnlike(trackId, pendingYtm = false)
+                    store.recordYtmUnlike(targetYtm, pendingSpotify = false)
                     return@withLock true
                 }
+                store.recordSpotifyUnlike(trackId, pendingYtm = true)
+                return@withLock false
             }
+            store.recordSpotifyUnlike(trackId, pendingYtm = !ytmConfirmed)
             return@withLock false
         }
         if (trackId in snap.baselineSpotifyIds ||
@@ -207,10 +219,41 @@ internal class LikedSyncEngine(
                     if (unlikedOk) {
                         removedFromYtm++
                         removedFromYtmSet += pairedYtm
-                        store.recordYtmUnlike(pairedYtm)
+                        store.recordYtmUnlike(pairedYtm, pendingSpotify = false)
+                        store.recordSpotifyUnlike(prevId, pendingYtm = false)
+                    } else {
+                        store.recordSpotifyUnlike(prevId, pendingYtm = true)
                     }
+                } else {
+                    store.recordSpotifyUnlike(prevId, pendingYtm = false)
                 }
-                store.recordSpotifyUnlike(prevId)
+            }
+        }
+        // Step 1.5: Drain pending unlikes that failed or happened while offline.
+        if (ytmComplete) {
+            val snapPending = store.snapshot
+            for (spId in snapPending.pendingYtmUnlikes) {
+                if (spId in currentSpotifyIds) {
+                    store.clearPendingYtmUnlike(spId)
+                    continue
+                }
+                val pairedYtm = snapPending.spotifyToYtm[spId]
+                    ?: snapPending.trackMeta["sp:$spId"]?.let { m ->
+                        matchYtmLiked(m.title, m.artist, m.durationMs, ytmTracks)
+                    }
+                if (pairedYtm == null || pairedYtm !in currentYtmIds) {
+                    store.clearPendingYtmUnlike(spId)
+                    continue
+                }
+                val removedOk = runCatching { gateway.ytmUnlikeTrack(pairedYtm) }
+                    .onFailure { AppLog.d("liked sync retry ytmUnlike failed for $pairedYtm: ${it.message}") }
+                    .isSuccess
+                if (removedOk) {
+                    removedFromYtm++
+                    removedFromYtmSet += pairedYtm
+                    store.recordYtmUnlike(pairedYtm, pendingSpotify = false)
+                    store.clearPendingYtmUnlike(spId)
+                }
             }
         }
         if (ytmComplete) {
@@ -229,10 +272,41 @@ internal class LikedSyncEngine(
                         gateway.onSpotifyTrackRemovedLocally(pairedSp)
                         removedFromSpotify++
                         removedFromSpotifySet += pairedSp
-                        store.recordSpotifyUnlike(pairedSp)
+                        store.recordSpotifyUnlike(pairedSp, pendingYtm = false)
+                        store.recordYtmUnlike(prevYtmId, pendingSpotify = false)
+                    } else {
+                        store.recordYtmUnlike(prevYtmId, pendingSpotify = true)
                     }
+                } else {
+                    store.recordYtmUnlike(prevYtmId, pendingSpotify = false)
                 }
-                store.recordYtmUnlike(prevYtmId)
+            }
+        }
+        if (spComplete) {
+            val snapPending = store.snapshot
+            for (ytmId in snapPending.pendingSpotifyUnlikes) {
+                if (ytmId in currentYtmIds) {
+                    store.clearPendingSpotifyUnlike(ytmId)
+                    continue
+                }
+                val pairedSp = snapPending.ytmToSpotify[ytmId]
+                    ?: snapPending.trackMeta["ytm:$ytmId"]?.let { m ->
+                        matchSpotifyLiked(m.title, m.artist, m.durationMs, spTracks)
+                    }
+                if (pairedSp == null || pairedSp !in currentSpotifyIds) {
+                    store.clearPendingSpotifyUnlike(ytmId)
+                    continue
+                }
+                val removedOk = runCatching { gateway.spotifyUnlikeTrack(pairedSp) }
+                    .onFailure { AppLog.d("liked sync retry spotifyUnlike failed for $pairedSp: ${it.message}") }
+                    .isSuccess
+                if (removedOk) {
+                    gateway.onSpotifyTrackRemovedLocally(pairedSp)
+                    removedFromSpotify++
+                    removedFromSpotifySet += pairedSp
+                    store.recordSpotifyUnlike(pairedSp, pendingYtm = false)
+                    store.clearPendingSpotifyUnlike(ytmId)
+                }
             }
         }
 
@@ -572,6 +646,7 @@ object LikedMusicSync {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingTapJobs = ConcurrentHashMap<String, Job>()
+    @Volatile private var activeSyncJob: Job? = null
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled
     private val _busy = MutableStateFlow(false)
@@ -805,9 +880,14 @@ object LikedMusicSync {
 
     fun disable(context: Context) {
         val app = context.applicationContext
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+        pendingTapJobs.values.forEach { it.cancel() }
+        pendingTapJobs.clear()
         engine(app).disable()
         LikedSyncJobService.cancelAll(app)
         _enabled.value = false
+        _busy.value = false
         _status.value = null
         _unmatchedSpotify.value = emptyList()
         _unmatchedYtm.value = emptyList()
@@ -819,7 +899,8 @@ object LikedMusicSync {
         if (!snap.enabled) return
         val now = System.currentTimeMillis()
         if (!force && now - lastSyncAtMs < MIN_SYNC_GAP_MS) return
-        scope.launch {
+        if (force) activeSyncJob?.cancel()
+        activeSyncJob = scope.launch {
             if (force) _busy.value = true
             try {
                 if (force) ensureSpotifySessionForSync(Graph.app)
@@ -837,6 +918,8 @@ object LikedMusicSync {
                         else -> _status.value
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _status.value = "Sync failed: ${e.message}"
                 AppLog.d("liked sync cycle failed: ${e.message}")

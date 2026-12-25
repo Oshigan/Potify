@@ -2,6 +2,22 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.4.4
+
+### What's new
+
+#### Features
+- **Clips (Beta)**: Added a vertical discovery feed with priority visuals (**Canvas**, **Video**, boxless **Lyrics**, **Apple animated covers**, and **Cover**), best-part previews with smooth fades, daily rotating mixes (**For your taste**, **You may know**, **Trending**, **Deep cuts**, and **Explore**), optional tab & visual-priority settings, and listening time counted toward **On this phone** minutes without cluttering Recents.
+- **Same-Version Hotfix Updates & Account Sync**: Added automatic same-version hotfix detection via APK SHA-256 digest (plus an invisible `<!-- hotfix:N -->` release marker fallback), YouTube Music account profile name & avatar display in **Settings → Accounts**, rebuilt **Liked Music Sync** connect/disconnect controls, and one-time priority ordering (**Lossless FLAC → Melzo → Qobuz → Spotify**).
+
+#### UI & Polish
+- **Library, Animations & Stats**: Added replaying cover animations for **Downloads**, **Cached**, **Live Radio**, **Local Files**, and **Your Episodes**, unified `#1F1F1F` sheets/menus and download icons with a smooth progress ring, enlarged **Queue** action tiles, fill-style navbar tap animations, **Apple animated covers** on album pages, sequential bar-rise & count-up animations on **On this phone** stats, and an aligned **BETA** badge on **Clips**.
+- **Error Screen, Updater & Widget**: Redesigned offline/error screens with a smooth flickering **Potify** wave-signal logo (**Try again** and **Go to Your Downloads**), switched the update page to true GitHub-style Markdown notes without raw `##` or a repeated **What's new** heading, smoothed **Search** / **Clips** transitions and miniplayer choreography, and fixed **Now Playing** widget preview and play/pause icons.
+
+#### Bug Fixes
+- **Offline, Data Saver & Clips**: Fixed offline player lag and hangs, greyed out and disabled non-downloaded/non-cached tracks in offline **Liked Songs**, enforced **Data Saver** on mobile data across Canvas, Apple animated covers, and lossless/high-quality Settings selections (dropping streaming to **Low**), and fixed **Clips** Canvas/loading shimmer sync, 0:00 intro leaks, stale audio, and duplicate remaster/anniversary/remix/slowed/lofi/speed-up/deluxe versions.
+- **Library Flash & Layout**: Fixed the brief wrong-order flash on Library startup (persisting `pinned` and `addedAt`), stopped **Your Episodes** from briefly appearing under Pins, simplified the **Clips** lyrics backdrop, and fixed progress bar resets during swiping.
+
 ## 1.4.3
 
 ### What's new

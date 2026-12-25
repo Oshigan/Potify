@@ -20,9 +20,14 @@ object UpdateChecker {
         val version: String,
         val pageUrl: String,
         val notes: String = "",
+        val notesMarkdown: String = "",
         val apkUrl: String = "",
         val apkSizeBytes: Long = 0L,
         val publishedAt: String = "",
+        val assetSha256: String = "",
+        val assetUpdatedAt: String = "",
+        val hotfixRev: Int = 0,
+        val isHotfix: Boolean = false,
     )
 
     /** Launch / resume check throttle once this process already checked GitHub. */
@@ -67,12 +72,12 @@ object UpdateChecker {
             prefs.getString("source", null) == repo &&
             (now - prefs.getLong("checked_at", 0L) < INTERVAL_MS || now - prefs.getLong("tried_at", 0L) < RETRY_MS)
         ) {
-            return@withContext pending(prefs, manual)
+            return@withContext pending(prefs, manual, context)
         }
         val fetched = fetch(repo, force = firstLaunchCheck)
         if (fetched is Fetch.Ok) checkedThisProcess = true
         store(prefs, fetched, now)
-        pending(prefs, manual)
+        pending(prefs, manual, context)
     }
 
     /**
@@ -87,14 +92,15 @@ object UpdateChecker {
         store(prefs, result, System.currentTimeMillis())
         when (result) {
             is Fetch.Err -> Outcome.Failed(result.rateLimited)
-            is Fetch.Ok -> pending(prefs, manual = true)?.let { Outcome.Found(it) } ?: Outcome.UpToDate
+            is Fetch.Ok -> pending(prefs, manual = true, context = context)?.let { Outcome.Found(it) } ?: Outcome.UpToDate
         }
     }
 
     private fun store(prefs: android.content.SharedPreferences, result: Fetch, now: Long) {
         val e = prefs.edit()
         if (prefs.getString("source", null) != BuildConfig.UPDATE_REPO) {
-            e.remove("version").remove("url").remove("notes").remove("apk").remove("apk_size").remove("published_at")
+            e.remove("version").remove("url").remove("notes").remove("notes_md").remove("apk").remove("apk_size")
+                .remove("published_at").remove("asset_sha256").remove("asset_updated_at").remove("hotfix_rev")
                 .remove("checked_at").putString("source", BuildConfig.UPDATE_REPO)
         }
         when (result) {
@@ -102,9 +108,14 @@ object UpdateChecker {
             is Fetch.Err -> e.putLong("tried_at", now)
             is Fetch.Ok -> e.putLong("checked_at", now).putLong("tried_at", 0L)
                 .putString("version", result.release?.version).putString("url", result.release?.pageUrl)
-                .putString("notes", result.release?.notes).putString("apk", result.release?.apkUrl)
+                .putString("notes", result.release?.notes)
+                .putString("notes_md", result.release?.notesMarkdown)
+                .putString("apk", result.release?.apkUrl)
                 .putLong("apk_size", result.release?.apkSizeBytes ?: 0L)
                 .putString("published_at", result.release?.publishedAt)
+                .putString("asset_sha256", result.release?.assetSha256)
+                .putString("asset_updated_at", result.release?.assetUpdatedAt)
+                .putInt("hotfix_rev", result.release?.hotfixRev ?: 0)
         }
         e.apply()
     }
@@ -130,38 +141,129 @@ object UpdateChecker {
         releases.filter { !it.optBoolean("draft") && it.optBoolean("prerelease") == beta && isVersionTag(it.optString("tag_name")) }
             .map { release ->
                 val tag = release.getString("tag_name")
+                val rawBody = release.optString("body")
                 val asset = apkAssetObject(release, beta, abis, name)
                 Release(
                     version = tag.removePrefix("v"),
                     pageUrl = release.optString("html_url"),
-                    notes = cleanNotes(release.optString("body")),
+                    notes = cleanNotes(rawBody),
+                    notesMarkdown = extractMarkdownNotes(rawBody),
                     apkUrl = asset?.optString("browser_download_url").orEmpty(),
                     apkSizeBytes = asset?.optLong("size", 0L) ?: 0L,
                     publishedAt = release.optString("published_at"),
+                    assetSha256 = normalizeSha256(asset?.optString("digest").orEmpty()),
+                    assetUpdatedAt = asset?.optString("updated_at").orEmpty(),
+                    hotfixRev = parseHotfixRev(rawBody),
                 )
             }
             .filter { it.apkUrl.isNotEmpty() }
             .reduceOrNull { best, next -> if (isNewer(next.version, best.version)) next else best }
 
-    /** The newer release last seen, dismissed or not (no request): what Settings > About shows. */
+    /** The newer release (or same-version hotfix) last seen, dismissed or not (no request): what Settings > About shows. */
     fun known(context: Context): Release? =
-        pending(context.getSharedPreferences("updates", Context.MODE_PRIVATE), true)
+        pending(context.getSharedPreferences("updates", Context.MODE_PRIVATE), manual = true, context = context)
 
-    /** The latest release known, if newer than this build and (unless [manual]) not dismissed. */
-    private fun pending(prefs: android.content.SharedPreferences, manual: Boolean = false): Release? {
+    /** Unique dismissal key so dismissing one hotfix still notifies when a newer hotfix replaces it. */
+    internal fun dismissKey(release: Release): String =
+        if (release.isHotfix) "${release.version}#${release.assetSha256.take(12).ifBlank { release.hotfixRev.toString() }}"
+        else release.version
+
+    private fun pending(
+        prefs: android.content.SharedPreferences,
+        manual: Boolean = false,
+        context: Context? = null,
+    ): Release? {
         if (prefs.getString("source", null) != BuildConfig.UPDATE_REPO) return null
         val version = prefs.getString("version", null) ?: return null
         val url = prefs.getString("url", null) ?: return null
-        if (!manual && prefs.getString("dismissed", null) == version) return null
-        return Release(
+        val raw = Release(
             version = version,
             pageUrl = url,
             notes = prefs.getString("notes", null).orEmpty(),
+            notesMarkdown = prefs.getString("notes_md", null).orEmpty(),
             apkUrl = prefs.getString("apk", null).orEmpty(),
             apkSizeBytes = prefs.getLong("apk_size", 0L),
             publishedAt = prefs.getString("published_at", null).orEmpty(),
-        ).takeIf { isNewer(version, BuildConfig.VERSION_NAME) }
+            assetSha256 = prefs.getString("asset_sha256", null).orEmpty(),
+            assetUpdatedAt = prefs.getString("asset_updated_at", null).orEmpty(),
+            hotfixRev = prefs.getInt("hotfix_rev", 0),
+        )
+        val allowHotfix = BuildConfig.APPLICATION_ID == "app.potify.dev"
+        val localSha = if (allowHotfix && context != null && isSameVersion(version, BuildConfig.VERSION_NAME)) {
+            localApkSha256(context, prefs)
+        } else ""
+        val resolved = resolveAvailableUpdate(
+            candidate = raw,
+            currentVersion = BuildConfig.VERSION_NAME,
+            currentHotfixRev = BuildConfig.HOTFIX_REV,
+            localApkSha256 = localSha,
+            allowSameVersionHotfix = allowHotfix,
+        ) ?: return null
+        if (!manual && prefs.getString("dismissed", null) == dismissKey(resolved)) return null
+        return resolved
     }
+
+    /** Pure decision function: returns [candidate] marked normal or hotfix, or null when already up to date. */
+    internal fun resolveAvailableUpdate(
+        candidate: Release,
+        currentVersion: String,
+        currentHotfixRev: Int = 0,
+        localApkSha256: String = "",
+        allowSameVersionHotfix: Boolean = true,
+    ): Release? {
+        if (isNewer(candidate.version, currentVersion)) return candidate.copy(isHotfix = false)
+        if (!allowSameVersionHotfix || !isSameVersion(candidate.version, currentVersion)) return null
+        val remoteSha = normalizeSha256(candidate.assetSha256)
+        val localSha = normalizeSha256(localApkSha256)
+        val newerHotfixMarker = candidate.hotfixRev > currentHotfixRev
+        val replacedAsset = remoteSha.length == 64 && localSha.length == 64 && remoteSha != localSha
+        return if (newerHotfixMarker || replacedAsset) candidate.copy(isHotfix = true) else null
+    }
+
+    internal fun normalizeSha256(digest: String): String =
+        digest.trim().removePrefix("sha256:").lowercase().takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }.orEmpty()
+
+    internal fun parseHotfixRev(body: String): Int =
+        Regex("""<!--\s*hotfix\s*:\s*(\d+)\s*-->""", RegexOption.IGNORE_CASE)
+            .find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+    internal fun isSameVersion(a: String, b: String): Boolean {
+        val na = a.removePrefix("v").trim()
+        val nb = b.removePrefix("v").trim()
+        return na.equals(nb, ignoreCase = true)
+    }
+
+    /** Computes and caches the SHA-256 of the running APK so same-version hotfix checks are instantaneous. */
+    private fun localApkSha256(context: Context, prefs: android.content.SharedPreferences): String = runCatching {
+        val apkFile = java.io.File(context.applicationInfo.sourceDir)
+        if (!apkFile.isFile) return@runCatching ""
+        val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        val mtime = pkgInfo.lastUpdateTime
+        val size = apkFile.length()
+        val cached = prefs.getString("local_apk_sha256", null)
+        if (!cached.isNullOrBlank() &&
+            prefs.getLong("local_apk_mtime", -1L) == mtime &&
+            prefs.getLong("local_apk_size", -1L) == size
+        ) {
+            return@runCatching cached
+        }
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        apkFile.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        val hex = md.digest().joinToString("") { "%02x".format(it) }
+        prefs.edit()
+            .putString("local_apk_sha256", hex)
+            .putLong("local_apk_mtime", mtime)
+            .putLong("local_apk_size", size)
+            .apply()
+        hex
+    }.getOrDefault("")
 
     /** The ABIs a release carries one APK for, and their names in it (as app/build.gradle.kts `collectApks`). */
     internal val RELEASE_ABIS = mapOf("arm64-v8a" to "arm64", "armeabi-v7a" to "arm32")
@@ -200,8 +302,19 @@ object UpdateChecker {
 
     fun dismiss(context: Context, release: Release) {
         context.getSharedPreferences("updates", Context.MODE_PRIVATE).edit()
-            .putString("dismissed", release.version).apply()
+            .putString("dismissed", dismissKey(release)).apply()
     }
+
+    /**
+     * Preserves GitHub-style Markdown headings, bold/italic/code spans, links, and bullets for
+     * [com.music.spotui.ui.components.ReleaseNotesMarkdown], removing only banners, HTML comments,
+     * and GitHub's generated changelog footer.
+     */
+    fun extractMarkdownNotes(body: String): String = body
+        .substringBefore("**Full Changelog**").substringBefore("## What's Changed")
+        .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), "")
+        .replace(Regex("""!\[[^\]]*]\([^)]+\)"""), "")
+        .trim()
 
     /**
      * The release description as plain lines for the update window: the CHANGELOG section,

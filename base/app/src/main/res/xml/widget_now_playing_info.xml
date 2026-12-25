@@ -8,7 +8,7 @@
     android:minHeight="116dp"
     android:minResizeWidth="110dp"
     android:minResizeHeight="56dp"
-    android:previewLayout="@layout/widget_spotify_expanded"
+    android:previewLayout="@layout/widget_spotify_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"
     android:targetCellHeight="2"

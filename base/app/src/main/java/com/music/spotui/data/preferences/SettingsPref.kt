@@ -359,6 +359,62 @@ object SavedEpisodesPref {
     }
 }
 
+/** Whether the vertical Vibes discovery tab is shown in the bottom navigation bar. */
+object VibesNavPref {
+    private const val KEY = "show_vibes_tab"
+    var shown by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true) }.getOrDefault(true)
+    )
+        private set
+
+    fun set(c: Context, value: Boolean) {
+        shown = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+}
+
+/** Visual priority mode for Clips: Canvas-first (default) or Video-first, falling back to animated cover then cover art. */
+object VibesVisualModePref {
+    enum class Mode(val id: String) {
+        CANVAS("canvas"),
+        VIDEO("video"),
+        ;
+        companion object {
+            fun fromId(raw: String?): Mode = entries.firstOrNull { it.id == raw } ?: CANVAS
+        }
+    }
+
+    private const val KEY = "vibes_visual_mode_v2"
+    var mode by androidx.compose.runtime.mutableStateOf(
+        Mode.fromId(runCatching { prefs(com.music.spotui.di.Graph.app).getString(KEY, null) }.getOrNull())
+    )
+        private set
+
+    val useVideo: Boolean get() = mode == Mode.VIDEO
+
+    fun set(c: Context, value: Mode) {
+        mode = value
+        prefs(c).edit().putString(KEY, value.id).apply()
+    }
+}
+
+/** Tracks explicitly dismissed with "Not interested" in Vibes so they never reappear. */
+object VibesDismissedStore {
+    private const val KEY = "vibes_dismissed_ids"
+    private const val MAX_IDS = 1_000
+
+    fun ids(c: Context): Set<String> =
+        prefs(c).getStringSet(KEY, emptySet()).orEmpty().toSet()
+
+    fun dismiss(c: Context, trackId: String) {
+        if (trackId.isBlank()) return
+        val cur = ids(c).toMutableList()
+        if (trackId !in cur) cur += trackId
+        val keep = cur.takeLast(MAX_IDS).toSet()
+        prefs(c).edit().putStringSet(KEY, keep).apply()
+    }
+}
+
 fun getCrossfadeSeconds(c: Context): Int =
     prefs(c).getInt(KEY_CROSSFADE, 0).coerceIn(0, CrossfadePref.MAX)
 

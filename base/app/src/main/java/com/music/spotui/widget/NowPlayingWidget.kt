@@ -95,6 +95,8 @@ class NowPlayingWidget : AppWidgetProvider() {
         @Volatile private var coverFetchJob: Job? = null
         @Volatile private var shortcuts: List<ShortcutItem> = emptyList()
         @Volatile private var likedTileBitmap: Bitmap? = null
+        @Volatile private var cachedPlayIcon: Pair<Int, Bitmap>? = null
+        @Volatile private var cachedPauseIcon: Pair<Int, Bitmap>? = null
         private val tileBitmaps = ConcurrentHashMap<String, Bitmap>()
         private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val http by lazy { OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build() }
@@ -330,11 +332,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                 }
 
                 if (hasPlay) {
-                    setImageViewResource(
-                        R.id.widget_play,
-                        if (s.playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-                    )
-                    setInt(R.id.widget_play, "setColorFilter", iconTint)
+                    setImageViewBitmap(R.id.widget_play, playPauseBitmap(s.playing, iconTint))
                     setOnClickPendingIntent(R.id.widget_play, action(context, ACTION_TOGGLE, 2))
                 }
                 if (hasPrev) {
@@ -389,8 +387,42 @@ class NowPlayingWidget : AppWidgetProvider() {
         private fun fetchBitmap(url: String): Bitmap? = runCatching {
             http.newCall(Request.Builder().url(url).build()).execute().use { r ->
                 if (!r.isSuccessful) null else BitmapFactory.decodeStream(r.body.byteStream())
+                    ?.takeIf { it.width > 0 && it.height > 0 }
             }
         }.getOrNull()
+
+        /**
+         * Renders play/pause straight to an ARGB_8888 bitmap so RemoteViews never applies
+         * setColorFilter(PorterDuff.SRC_ATOP) on a VectorDrawable (which renders a solid square
+         * on several Android 15/16 launchers).
+         */
+        private fun playPauseBitmap(playing: Boolean, tint: Int): Bitmap {
+            val cached = if (playing) cachedPauseIcon else cachedPlayIcon
+            if (cached != null && cached.first == tint && !cached.second.isRecycled) return cached.second
+            val size = 96
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = tint
+                style = Paint.Style.FILL
+            }
+            val s = size / 24f
+            if (playing) {
+                canvas.drawRoundRect(6.2f * s, 5.2f * s, 10.2f * s, 18.8f * s, 1.1f * s, 1.1f * s, paint)
+                canvas.drawRoundRect(13.8f * s, 5.2f * s, 17.8f * s, 18.8f * s, 1.1f * s, 1.1f * s, paint)
+                cachedPauseIcon = tint to out
+            } else {
+                val path = Path().apply {
+                    moveTo(7.4f * s, 4.8f * s)
+                    lineTo(19.2f * s, 12.0f * s)
+                    lineTo(7.4f * s, 19.2f * s)
+                    close()
+                }
+                canvas.drawPath(path, paint)
+                cachedPlayIcon = tint to out
+            }
+            return out
+        }
 
         private fun likedBitmap(context: Context): Bitmap {
             likedTileBitmap?.let { return it }

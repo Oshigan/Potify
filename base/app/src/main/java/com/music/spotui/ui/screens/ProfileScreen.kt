@@ -314,7 +314,7 @@ fun ProfileScreen(navController: NavController, userId: String, userName: String
                                 DropdownMenu(
                                     expanded = otherMenu,
                                     onDismissRequest = { otherMenu = false },
-                                    containerColor = tone(0xFF282828),
+                                    containerColor = tone(0xFF1F1F1F),
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.share_link), color = AppText) },
@@ -440,7 +440,7 @@ fun ProfileScreen(navController: NavController, userId: String, userName: String
                             DropdownMenu(
                                 expanded = rowMenu,
                                 onDismissRequest = { rowMenu = false },
-                                containerColor = tone(0xFF282828),
+                                containerColor = tone(0xFF1F1F1F),
                             ) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.share_link), color = AppText) },

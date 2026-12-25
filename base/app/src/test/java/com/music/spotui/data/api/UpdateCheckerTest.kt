@@ -119,4 +119,41 @@ class UpdateCheckerTest {
         val stable = list + rel("v1.0.0", false, "Orpheon-1.0.0-ARMv8.apk")
         assertEquals("1.0.0", UpdateChecker.newest(stable, beta = false, abis = arm64, name = "Orpheon")?.version)
     }
+
+    @Test fun extractMarkdownNotesPreservesFormattingForRenderer() {
+        val body = """
+            ![Potify](https://example.com/banner.png)
+            <!-- hotfix:2 -->
+            ### What's new
+            #### Features
+            - **Clips**: plays `canvas` and [more](https://example.com)
+
+            **Full Changelog**: https://github.com/a/b/compare/v1...v2
+        """.trimIndent()
+        val md = UpdateChecker.extractMarkdownNotes(body)
+        assertTrue(md.contains("### What's new"))
+        assertTrue(md.contains("#### Features"))
+        assertTrue(md.contains("**Clips**"))
+        assertTrue(md.contains("`canvas`"))
+        assertFalse(md.contains("banner.png"))
+        assertFalse(md.contains("hotfix:2"))
+        assertFalse(md.contains("Full Changelog"))
+        assertEquals(2, UpdateChecker.parseHotfixRev(body))
+    }
+
+    @Test fun detectsSameVersionHotfixByDigestOrMarker() {
+        val shaA = "a".repeat(64)
+        val shaB = "b".repeat(64)
+        val sameSha = UpdateChecker.Release(version = "1.4.4", pageUrl = "https://x", assetSha256 = shaA)
+        assertEquals(null, UpdateChecker.resolveAvailableUpdate(sameSha, currentVersion = "1.4.4", localApkSha256 = shaA))
+
+        val hotfixBySha = UpdateChecker.resolveAvailableUpdate(sameSha, currentVersion = "1.4.4", localApkSha256 = shaB)
+        assertTrue(hotfixBySha?.isHotfix == true)
+        assertEquals("1.4.4#aaaaaaaaaaaa", UpdateChecker.dismissKey(hotfixBySha!!))
+
+        val hotfixByMarker = UpdateChecker.Release(version = "1.4.4", pageUrl = "https://x", hotfixRev = 2)
+        assertTrue(UpdateChecker.resolveAvailableUpdate(hotfixByMarker, currentVersion = "1.4.4", currentHotfixRev = 1)?.isHotfix == true)
+        assertEquals(null, UpdateChecker.resolveAvailableUpdate(hotfixByMarker, currentVersion = "1.4.4", currentHotfixRev = 2))
+        assertEquals(null, UpdateChecker.resolveAvailableUpdate(hotfixByMarker, currentVersion = "1.4.4", allowSameVersionHotfix = false))
+    }
 }

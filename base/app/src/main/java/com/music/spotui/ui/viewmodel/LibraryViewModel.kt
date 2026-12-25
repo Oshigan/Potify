@@ -53,8 +53,14 @@ class LibraryViewModel constructor(
     private var libraryJob: kotlinx.coroutines.Job? = null
 
     init {
-        // Seed UI with the last-seen library immediately so it's visible offline.
-        val cached = getCachedLibraryEntries(context)
+        val initialProvider = com.music.spotui.data.preferences.AccountProviderPref.id
+        // Seed UI with the in-memory root or last-seen library immediately (with pinned/addedAt intact)
+        // so the first frame matches the settled order without flashing.
+        val cached = if (initialProvider == "spotify") {
+            com.music.spotui.data.api.Api.HomeCache.libraryRoot ?: getCachedLibraryEntries(context)
+        } else {
+            getCachedLibraryEntries(context)
+        }
         if (cached.isNotEmpty()) { server = cached; show() }
         // A delete, rename or new playlist is shown at once, and taken back if Spotify refuses.
         viewModelScope.launch { LibraryEdits.version.drop(1).collect { show() } }
@@ -62,16 +68,22 @@ class LibraryViewModel constructor(
         val cachedArtists = getCachedFollowedArtists(context)
         if (cachedArtists.isNotEmpty()) _followedArtists.value = cachedArtists
 
+        var lastProvider = initialProvider
+        var firstEmission = true
         viewModelScope.launch {
             androidx.compose.runtime.snapshotFlow {
                 com.music.spotui.data.preferences.AccountProviderPref.id
-            }.collect {
-                server = null
-                _entries.value = Response.Loading()
-                _account.value = Response.Loading()
-                _followedArtists.value = emptyList()
-                _followedShows.value = Response.Loading()
-                getCachedLibraryEntries(context).takeIf { it.isNotEmpty() }?.let { server = it; show() }
+            }.collect { provider ->
+                if (!firstEmission && provider != lastProvider) {
+                    lastProvider = provider
+                    server = null
+                    _entries.value = Response.Loading()
+                    _account.value = Response.Loading()
+                    _followedArtists.value = emptyList()
+                    _followedShows.value = Response.Loading()
+                    getCachedLibraryEntries(context).takeIf { it.isNotEmpty() }?.let { server = it; show() }
+                }
+                firstEmission = false
                 load()
                 loadAccount()
                 loadFollowedArtists()

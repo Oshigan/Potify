@@ -42,7 +42,7 @@ internal data class InlineSpan(
     val code: Boolean = false,
 )
 
-private val HEADING_RE = Regex("""^(#{1,6})\s+(.*)$""")
+private val HEADING_RE = Regex("""^(?:#\s+|#{2,6}\s*)(.+?)\s*#*$""")
 private val DIVIDER_RE = Regex("""^(?:-{2,}|\*{3,}|_{3,})$""")
 private val UNORDERED_RE = Regex("""^(\s*)[-*+•]\s+(.*)$""")
 private val ORDERED_RE = Regex("""^(\s*)(\d+[.)])\s+(.*)$""")
@@ -78,9 +78,10 @@ internal fun parseReleaseNotes(raw: String): List<ReleaseNoteBlock> {
         }
         HEADING_RE.matchEntire(trimmed)?.let { m ->
             flushParagraph()
-            val title = m.groupValues[2].trim().trimEnd('#').trim()
+            val hashes = trimmed.takeWhile { it == '#' }.length
+            val title = m.groupValues[1].trim()
             if (title.isNotEmpty()) {
-                out += ReleaseNoteBlock.Heading(level = m.groupValues[1].length, text = title)
+                out += ReleaseNoteBlock.Heading(level = hashes, text = title)
             }
             continue
         }
@@ -204,6 +205,21 @@ private fun buildReleaseAnnotatedString(
             leadColon + 1,
         )
     }
+}
+
+/** Removes a redundant leading "What's new" heading when the update screen already prints its own title. */
+internal fun stripLeadingWhatsNewHeading(raw: String): String {
+    val lines = raw.replace("\r\n", "\n").lines()
+    val firstContentIdx = lines.indexOfFirst { it.isNotBlank() }
+    if (firstContentIdx < 0) return ""
+    val first = lines[firstContentIdx].trim()
+    val heading = HEADING_RE.matchEntire(first)?.groupValues?.get(1)?.trim()
+    val isWhatsNew = heading != null && (
+        heading.equals("What's new", ignoreCase = true) ||
+            heading.equals("What’s new", ignoreCase = true) ||
+            heading.equals("Whats new", ignoreCase = true)
+        )
+    return if (isWhatsNew) lines.drop(firstContentIdx + 1).joinToString("\n").trim() else raw.trim()
 }
 
 @Composable

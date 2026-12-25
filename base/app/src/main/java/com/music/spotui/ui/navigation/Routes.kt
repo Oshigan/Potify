@@ -12,6 +12,7 @@ sealed class Routes(
     @DrawableRes val selectedIcon: Int = icon,
 ) {
     object Home : Routes(icon = R.drawable.ic_home_outline, label = "Accueil", route = "home", labelRes = R.string.navigationbar_musicappitems_home_title, selectedIcon = R.drawable.ic_home_filled)
+    object Vibes : Routes(icon = R.drawable.ic_vibes_outline, label = "Vibes", route = "vibes", labelRes = R.string.vibes_tab_label, selectedIcon = R.drawable.ic_vibes_filled)
     object Search : Routes(icon = R.drawable.ic_search_big, label = "Rechercher", route = "search", labelRes = R.string.navigationbar_musicappitems_search_title, selectedIcon = R.drawable.ic_search_filled)
     object Library : Routes(icon = R.drawable.ic_library_big, label = "Bibliothèque", route = "library", labelRes = R.string.navigationbar_musicappitems_yourlibrary_title, selectedIcon = R.drawable.ic_library_filled)
     object Album : Routes(0, "Album", "album")

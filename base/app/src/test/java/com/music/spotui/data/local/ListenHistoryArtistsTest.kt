@@ -39,4 +39,20 @@ class ListenHistoryArtistsTest {
         assertEquals(7L, recap.minutes)
         assertEquals(2, recap.listens)
     }
+
+    @Test
+    fun clipsDurationCountsTowardMinutesWithoutPollutingTopLists() {
+        val dayMidnight = 1_765_584_000_000L
+        val listens = listOf(
+            ListenHistory.Listen(dayMidnight + 1_000L, "spotify:track:1", "Song One", "Artist A", "Album A", "", 180_000L, ListenHistory.Source.SPOTIFY, listOf("Artist A")),
+            ListenHistory.Listen(dayMidnight + 2_000L, ListenHistory.CLIPS_KEY, "", "", "", "", 120_000L, ListenHistory.Source.CLIPS, emptyList()),
+        )
+        val recap = ListenHistory.recapBetweenFor(listens, dayMidnight, dayMidnight + 86_400_000L, limit = 10)
+        assertEquals(5L, recap.minutes)
+        assertEquals(1, recap.listens)
+        assertEquals(1, recap.topTracks.size)
+        assertEquals(1, recap.topArtists.size)
+        assertEquals(1, recap.uniqueTracks)
+        assertEquals(1, recap.uniqueArtists)
+    }
 }

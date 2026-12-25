@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Left frame bracket [ matching Home/Search/Library outline weight -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8.5,5.5 H6.3 C4.75,5.5 3.5,6.75 3.5,8.3 V23.7 C3.5,25.25 4.75,26.5 6.3,26.5 H8.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.55" />
+    <!-- Right frame bracket ] -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M23.5,5.5 H25.7 C27.25,5.5 28.5,6.75 28.5,8.3 V23.7 C28.5,25.25 27.25,26.5 25.7,26.5 H23.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.55" />
+    <!-- Centered solid rounded play triangle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12.9,10.5 L20.9,15.15 C21.55,15.53 21.55,16.47 20.9,16.85 L12.9,21.5 C12.23,21.89 11.4,21.41 11.4,20.64 V11.36 C11.4,10.59 12.23,10.11 12.9,10.5 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.2" />
+</vector>

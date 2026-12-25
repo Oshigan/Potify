@@ -1150,6 +1150,38 @@ internal fun PeriodMinutesChart(period: Int, modifier: Modifier = Modifier) {
         else -> R.string.stats_this_week
     }
     val max = bars.maxOf { it.minutes }.coerceAtLeast(1)
+    val context = LocalContext.current
+    val reduceMotion = remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+    val anims = remember(period, bars) {
+        bars.map { androidx.compose.animation.core.Animatable(if (reduceMotion) 1f else 0f) }
+    }
+    LaunchedEffect(period, bars, reduceMotion) {
+        if (reduceMotion) {
+            anims.forEach { it.snapTo(1f) }
+            return@LaunchedEffect
+        }
+        val stepMs = if (bars.size > 8) 38L else 62L
+        anims.forEachIndexed { idx, anim ->
+            launch {
+                kotlinx.coroutines.delay(idx * stepMs)
+                anim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        durationMillis = 480,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                    ),
+                )
+            }
+        }
+    }
 
     Column(modifier.padding(16.dp, 12.dp)) {
         Text(stringResource(titleRes), color = AppText, fontSize = 19.sp, fontWeight = FontWeight.Bold)
@@ -1165,14 +1197,18 @@ internal fun PeriodMinutesChart(period: Int, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.Bottom,
         ) {
             bars.forEachIndexed { i, bar ->
+                val frac = anims.getOrNull(i)?.value ?: 1f
+                val targetHeight = (96f * bar.minutes / max).coerceAtLeast(2f)
+                val shownHeight = (targetHeight * frac).coerceAtLeast(if (frac > 0.02f) 2f else 0f)
+                val shownMinutes = (bar.minutes * frac).toLong()
                 Column(
                     Modifier.weight(1f).fillMaxHeight(),
                     verticalArrangement = Arrangement.Bottom,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (bar.minutes > 0) {
+                    if (bar.minutes > 0 && frac > 0.05f) {
                         Text(
-                            "${bar.minutes}",
+                            "$shownMinutes",
                             color = StatsSubtle,
                             fontSize = if (bars.size > 8) 9.sp else 10.sp,
                             maxLines = 1,
@@ -1181,7 +1217,7 @@ internal fun PeriodMinutesChart(period: Int, modifier: Modifier = Modifier) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height((96f * bar.minutes / max).coerceAtLeast(2f).dp)
+                            .height(shownHeight.dp)
                             .then(
                                 if (i == bars.lastIndex) {
                                     Modifier.clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(AppAccent)

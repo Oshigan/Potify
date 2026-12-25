@@ -180,6 +180,7 @@ internal fun AnimatedCoverVideo(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    if (android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return
     val exo = remember(url) { AnimatedCoverPlayer.get(context, url) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val requested by rememberUpdatedState(playing)

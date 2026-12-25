@@ -33,9 +33,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -653,7 +650,7 @@ private fun ActiveRoomContent(
                 state.shuffle.value = !shuffle
             }) {
                 Icon(
-                    Icons.Default.Shuffle,
+                    painter = painterResource(if (shuffle) R.drawable.ic_shuffle_smart_active else R.drawable.ic_player_shuffle),
                     contentDescription = stringResource(R.string.play_mode_item_shuffle_title),
                     tint = if (shuffle) AppAccent else AppText,
                     modifier = Modifier.size(24.dp),
@@ -691,16 +688,26 @@ private fun ActiveRoomContent(
                 )
             }
             IconButton(onClick = { SongPlayer.cycleRepeat() }) {
-                Icon(
-                    when (repeatMode) {
-                        2 -> Icons.Default.RepeatOne
-                        3 -> RepeatIcons.once
-                        else -> Icons.Default.Repeat
-                    },
-                    contentDescription = stringResource(R.string.np_content_desc_repeat),
-                    tint = if (repeatMode != 0) AppAccent else AppText,
-                    modifier = Modifier.size(24.dp),
-                )
+                when (repeatMode) {
+                    2 -> Icon(
+                        imageVector = RepeatIcons.repeatOne,
+                        contentDescription = stringResource(R.string.np_content_desc_repeat),
+                        tint = AppAccent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    3 -> Icon(
+                        imageVector = RepeatIcons.once,
+                        contentDescription = stringResource(R.string.np_content_desc_repeat),
+                        tint = AppAccent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    else -> Icon(
+                        painter = painterResource(R.drawable.ic_repeat),
+                        contentDescription = stringResource(R.string.np_content_desc_repeat),
+                        tint = if (repeatMode != 0) AppAccent else AppText,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
     }

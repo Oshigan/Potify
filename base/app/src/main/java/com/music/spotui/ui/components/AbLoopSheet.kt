@@ -42,7 +42,7 @@ fun AbLoopSheet(onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = tone(0xFF282828),
+        containerColor = tone(0xFF1F1F1F),
         dragHandle = null,
     ) {
         Column(

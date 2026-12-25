@@ -203,7 +203,7 @@ private fun UpdatePrompt() {
             while (true) {
                 if (com.music.spotui.data.preferences.AutoUpdateCheckPref.on) {
                     val found = com.music.spotui.data.api.UpdateChecker.check(context, manual = true)
-                    if (found != null && found.version != dismissedThisSession) release = found
+                    if (found != null && com.music.spotui.data.api.UpdateChecker.dismissKey(found) != dismissedThisSession) release = found
                 }
                 kotlinx.coroutines.delay(com.music.spotui.data.api.UpdateChecker.PERIODIC_MS)
             }
@@ -228,7 +228,7 @@ private fun UpdatePrompt() {
     }
     val dismiss = {
         updater.reset()
-        dismissedThisSession = r.version
+        dismissedThisSession = com.music.spotui.data.api.UpdateChecker.dismissKey(r)
         com.music.spotui.data.api.UpdateChecker.dismiss(context, r)
         release = null
     }
@@ -254,8 +254,9 @@ private fun UpdatePrompt() {
     UpdateScreen(
         currentVersion = app.myspoti.engine.BuildConfig.VERSION_NAME,
         version = r.version,
+        isHotfix = r.isHotfix,
         metaLine = metaLine,
-        notes = r.notes,
+        notes = r.notesMarkdown.ifBlank { r.notes },
         status = status,
         progress = (state as? com.music.spotui.data.api.AppUpdater.State.Downloading)?.progress,
         busy = busy,
@@ -299,6 +300,7 @@ private fun formatReleaseDate(iso: String): String? {
 private fun UpdateScreen(
     currentVersion: String,
     version: String,
+    isHotfix: Boolean = false,
     metaLine: String,
     notes: String,
     status: String?,
@@ -389,7 +391,10 @@ private fun UpdateScreen(
                 }
 
                 androidx.compose.material3.Text(
-                    androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_available_title),
+                    androidx.compose.ui.res.stringResource(
+                        if (isHotfix) app.myspoti.engine.R.string.update_hotfix_title
+                        else app.myspoti.engine.R.string.update_available_title,
+                    ),
                     color = AppText,
                     fontFamily = com.music.spotui.ui.theme.AppSans,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
@@ -416,7 +421,7 @@ private fun UpdateScreen(
                         fontSize = 14.sp,
                     )
                     androidx.compose.material3.Text(
-                        "v$newVersion",
+                        if (isHotfix) "v$newVersion · Hotfix" else "v$newVersion",
                         color = accent,
                         fontFamily = com.music.spotui.ui.theme.AppSans,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
@@ -429,7 +434,11 @@ private fun UpdateScreen(
                 }
 
                 androidx.compose.material3.Text(
-                    androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_ready_subtitle, newVersion),
+                    androidx.compose.ui.res.stringResource(
+                        if (isHotfix) app.myspoti.engine.R.string.update_hotfix_subtitle
+                        else app.myspoti.engine.R.string.update_ready_subtitle,
+                        newVersion,
+                    ),
                     color = com.music.spotui.ui.theme.AppMuted,
                     fontFamily = com.music.spotui.ui.theme.AppSans,
                     fontSize = 14.5.sp,
@@ -465,7 +474,10 @@ private fun UpdateScreen(
                         .verticalScroll(notesScroll)
                         .padding(end = 8.dp, bottom = 18.dp),
                 ) {
-                    if (notes.isNotBlank()) {
+                    val displayNotes = remember(notes) {
+                        com.music.spotui.ui.components.stripLeadingWhatsNewHeading(notes)
+                    }
+                    if (displayNotes.isNotBlank()) {
                         androidx.compose.material3.Text(
                             androidx.compose.ui.res.stringResource(app.myspoti.engine.R.string.update_whats_new_heading),
                             color = AppText,
@@ -474,7 +486,7 @@ private fun UpdateScreen(
                             fontSize = 18.sp,
                             modifier = androidx.compose.ui.Modifier.padding(bottom = 14.dp),
                         )
-                        com.music.spotui.ui.components.ReleaseNotesMarkdown(notes = notes)
+                        com.music.spotui.ui.components.ReleaseNotesMarkdown(notes = displayNotes)
                     }
                 }
                 if (notesScroll.canScrollForward) {

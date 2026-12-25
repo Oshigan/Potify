@@ -151,7 +151,7 @@ fun PlaylistOptionsSheet(
     }
 
     val onSpotify = !com.music.spotui.data.catalog.CatalogRuntime.isCatalogUri(page.uri)
-    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(20.dp, 0.dp, 20.dp, 12.dp)) {
                 com.bumptech.glide.integration.compose.GlideImage(
@@ -168,7 +168,7 @@ fun PlaylistOptionsSheet(
             val allItems = buildList {
                 if (showShare) {
                     add(
-                        PinnableMenuItem("share", Icons.Outlined.Share, stringResource(R.string.context_menu_share)) {
+                        PinnableMenuItem("share", iconRes = R.drawable.ic_share, label = stringResource(R.string.context_menu_share)) {
                             SpotifyCode.show(ShareTarget(page.uri, page.name, page.ownerName, page.coverUri)); onDismiss()
                         },
                     )
@@ -186,7 +186,7 @@ fun PlaylistOptionsSheet(
                         },
                     )
                     add(
-                        PinnableMenuItem("add_queue", Icons.AutoMirrored.Outlined.QueueMusic, stringResource(R.string.context_menu_add_to_queue)) {
+                        PinnableMenuItem("add_queue", iconRes = R.drawable.ic_queue, label = stringResource(R.string.context_menu_add_to_queue)) {
                             com.music.spotui.di.CollectionQueue.queue(page.uri, next = false, known = page)
                             onDismiss()
                         },

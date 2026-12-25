@@ -162,6 +162,40 @@ data class Registry(
         return copy(extensions = extensions.map { it.copy(granted = Action.migrateGranted(it.granted)) }, priority = byArea)
     }
 
+    /**
+     * One-time version update priority order:
+     * - Audio sources: [preferredIds] present -> `spotify` (account player) -> any remaining installed audio extensions.
+     * - Download sources: [preferredIds] present -> any remaining installed download extensions.
+     * - Area.AUDIO: [preferredIds] present -> any remaining installed audio-area extensions.
+     */
+    fun applyPreferredOrder(preferredIds: List<String>): Registry {
+        val installed = extensions.map { it.id }.toSet()
+        val head = preferredIds.filter { it in installed }
+        if (head.isEmpty()) return this
+
+        fun reorder(key: String, existing: List<String>, includeAccountAfterHead: Boolean): List<String> {
+            val base = (priority[key].orEmpty() + existing).distinct()
+            val tail = base.filterNot { it in head || (includeAccountAfterHead && it == ACCOUNT_SOURCE) }
+            return if (includeAccountAfterHead) head + ACCOUNT_SOURCE + tail else head + tail
+        }
+
+        val audioExts = extensions.filter { Action.AUDIO_SOURCE.key in it.granted }.map { it.id }
+        val dlExts = extensions.filter { Action.DOWNLOAD_SOURCE.key in it.granted }.map { it.id }
+        val areaAudioExts = extensions.filter { Action.AUDIO_SOURCE.key in it.granted || Action.DOWNLOAD_SOURCE.key in it.granted }.map { it.id }
+
+        val nextPriority = priority.toMutableMap()
+        if (audioExts.isNotEmpty() || head.isNotEmpty()) {
+            nextPriority[Action.AUDIO_SOURCE.key] = reorder(Action.AUDIO_SOURCE.key, audioExts, includeAccountAfterHead = true)
+        }
+        if (dlExts.isNotEmpty()) {
+            nextPriority[Action.DOWNLOAD_SOURCE.key] = reorder(Action.DOWNLOAD_SOURCE.key, dlExts, includeAccountAfterHead = false)
+        }
+        if (areaAudioExts.isNotEmpty()) {
+            nextPriority[Area.AUDIO.key] = reorder(Area.AUDIO.key, areaAudioExts, includeAccountAfterHead = false)
+        }
+        return copy(priority = nextPriority)
+    }
+
     /** [e] in place of the extension with its id (kept at its position), or added at the end. */
     fun put(e: InstalledExtension): Registry {
         val i = extensions.indexOfFirst { it.id == e.id }

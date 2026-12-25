@@ -628,7 +628,8 @@ fun PlayerScreen(navController: NavController) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                     val coverMode = com.music.spotui.data.preferences.CoverAnimationPref.mode
                     val songAlbum = playerViewModel.currentSongAlbum.value
-                    val wifiBlocked = com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context)
+                    val wifiBlocked = com.music.spotui.data.DataSaver.active ||
+                        (com.music.spotui.data.DataSaver.metered && com.music.spotui.data.preferences.isCanvasWifiOnly(context))
                     var appleVideoUrl by remember(songId, songTitle, songSinger, songAlbum, coverMode) {
                         mutableStateOf(
                             if (page == 1 && coverMode == com.music.spotui.data.preferences.CoverAnimationPref.Mode.APPLE_ANIMATED &&
@@ -2149,7 +2150,7 @@ fun PlayerFull(
                     Color.White
                 },
                 painter = when (SongPlayer.repeatMode.value) {
-                    2 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(PlayerIcons.repeatOne)
+                    2 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(com.music.spotui.ui.components.RepeatIcons.repeatOne)
                     3 -> androidx.compose.ui.graphics.vector.rememberVectorPainter(com.music.spotui.ui.components.RepeatIcons.once)
                     else -> painterResource(id = R.drawable.ic_repeat)
                 },

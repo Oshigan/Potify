@@ -49,6 +49,7 @@ object DataSaver {
         if (now == wasActive) return
         wasActive = now
         main.post {
+            context?.let { com.music.spotui.data.preferences.applyStreamingQuality(it) }
             if (now) app.myspoti.host.android.MyspotiRuntime.suspendPlayer()
             else app.myspoti.host.android.MyspotiRuntime.resume()
         }

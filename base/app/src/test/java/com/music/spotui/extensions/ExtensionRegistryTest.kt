@@ -343,4 +343,35 @@ class ExtensionRegistryTest {
         assertFalse(com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish("Streams and downloads high-quality audio from YouTube Music. Get the app: https://example.com"))
         assertFalse(com.music.spotui.data.api.LyricTranslate.isLikelyNonEnglish("Writes lyrics in Japanese, Korean and Cyrillic scripts in Latin letters, offline."))
     }
+
+    @Test fun appliesPreferredOrderWithRemainingExtensionsBelow() {
+        val grants = setOf(Action.AUDIO_SOURCE.key, Action.DOWNLOAD_SOURCE.key)
+        val lossless = InstalledExtension("audio.lossless.flac", "Lossless FLAC", "1.0", 1, "a", "s1", grants)
+        val qobuz = InstalledExtension("io.github.you.qobuz", "Qobuz", "1.0", 1, "b", "s2", grants)
+        val melzo = InstalledExtension("io.github.prakha194.melzo.stream", "Melzo - Spotify Pro", "1.0", 1, "c", "s3", grants)
+        val extra1 = InstalledExtension("dev.extra.one", "Extra One", "1.0", 1, "d", "s4", grants)
+        val extra2 = InstalledExtension("dev.extra.two", "Extra Two", "1.0", 1, "e", "s5", setOf(Action.AUDIO_SOURCE.key))
+
+        val initial = Registry(
+            extensions = listOf(extra1, qobuz, extra2, melzo, lossless),
+            priority = mapOf(
+                Action.AUDIO_SOURCE.key to listOf(extra1.id, ACCOUNT_SOURCE, qobuz.id, extra2.id, melzo.id, lossless.id),
+                Action.DOWNLOAD_SOURCE.key to listOf(qobuz.id, extra1.id, melzo.id, lossless.id),
+            ),
+        )
+        val updated = initial.applyPreferredOrder(listOf(lossless.id, melzo.id, qobuz.id))
+
+        assertEquals(
+            listOf(lossless.id, melzo.id, qobuz.id, ACCOUNT_SOURCE, extra1.id, extra2.id),
+            updated.priority[Action.AUDIO_SOURCE.key],
+        )
+        assertEquals(
+            listOf(lossless.id, melzo.id, qobuz.id, extra1.id),
+            updated.priority[Action.DOWNLOAD_SOURCE.key],
+        )
+        assertEquals(
+            listOf(lossless.id, melzo.id, qobuz.id, extra1.id, extra2.id),
+            updated.priority[Area.AUDIO.key],
+        )
+    }
 }

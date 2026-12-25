@@ -227,6 +227,43 @@ class HiddenPageHost(
     /** Frees the page (provider changed, signed out, data saver). [navigate] loads it again. */
     fun unload() = main.post { loaded = false; _view?.loadUrl("about:blank") }
 
+    /** Clears cookies and web storage for this provider profile without affecting other profiles. Main thread. */
+    fun clearSession(onDone: () -> Unit = {}) {
+        loaded = false
+        _view?.loadUrl("about:blank")
+        val cm = cookies()
+        if (multiProfile) {
+            runCatching { ProfileStore.getInstance().getOrCreateProfile(profile).webStorage.deleteAllData() }
+            runCatching {
+                cm.removeAllCookies {
+                    runCatching { cm.flush() }
+                    onDone()
+                }
+            }.onFailure { onDone() }
+            return
+        }
+        runCatching {
+            val domains = sessionUrls.flatMap { url ->
+                val host = runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrDefault("")
+                val root = host.removePrefix("www.").removePrefix("music.").removePrefix("accounts.")
+                listOfNotNull(host.takeIf { it.isNotBlank() }, root.takeIf { it.isNotBlank() }?.let { ".$it" }).distinct()
+            }.distinct()
+            sessionUrls.flatMap { listOf(it, "$it/") }.forEach { url ->
+                cm.getCookie(url)?.split(';')?.forEach { part ->
+                    val name = part.substringBefore('=').trim()
+                    if (name.isNotEmpty()) {
+                        cm.setCookie(url, "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/")
+                        domains.forEach { d ->
+                            cm.setCookie(url, "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; Domain=$d")
+                        }
+                    }
+                }
+            }
+            cm.flush()
+        }
+        onDone()
+    }
+
     /**
      * A WebView of the provider's official sign-in ([signInUrl]) on the same profile, for the user to
      * sign in themself. [done] is told once the flow comes back to the provider's site ([finished])

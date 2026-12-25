@@ -48,9 +48,10 @@ fun StreamingQualityPicker(modifier: Modifier = Modifier, cellular: Boolean = fa
     // read says Premium (reported: no higher quality with a Premium account), and kept in the
     // list while chosen (another account of the phone may be the free one).
     val premium by app.myspoti.spotify.AccountPlan.premium.collectAsState()
+    val saverActive = com.music.spotui.data.DataSaver.active && cellular
     QualityGroup(
         title = stringResource(title),
-        detail = stringResource(R.string.quality_streaming_detail),
+        detail = stringResource(if (saverActive) R.string.data_saver_disabled_note else R.string.quality_streaming_detail),
         options = listOfNotNull(
             Option(StreamingQuality.AUTO, R.string.quality_streaming_auto, R.string.quality_streaming_auto_detail),
             Option(StreamingQuality.LOW, R.string.quality_streaming_low, R.string.quality_streaming_low_detail),
@@ -59,7 +60,8 @@ fun StreamingQualityPicker(modifier: Modifier = Modifier, cellular: Boolean = fa
             Option(StreamingQuality.VERY_HIGH, R.string.quality_streaming_very_high, R.string.quality_streaming_very_high_detail)
                 .takeIf { premium == true || current == StreamingQuality.VERY_HIGH },
         ),
-        selected = current,
+        selected = if (saverActive) StreamingQuality.LOW else current,
+        isOptionEnabled = { !saverActive || it == StreamingQuality.LOW || it == StreamingQuality.AUTO },
         onSelect = { current = it; setStreamingQuality(ctx, it, cellular) },
         cardContainer = cardContainer,
         highlightSelectedDetail = false,
@@ -72,9 +74,10 @@ fun StreamingQualityPicker(modifier: Modifier = Modifier, cellular: Boolean = fa
 fun DownloadQualityPicker(modifier: Modifier = Modifier, cardContainer: Boolean = false) {
     val ctx = LocalContext.current
     var current by remember { mutableStateOf(getDownloadQuality(ctx)) }
+    val saverActive = com.music.spotui.data.DataSaver.active
     QualityGroup(
         title = stringResource(R.string.quality_download_title),
-        detail = stringResource(R.string.quality_download_detail),
+        detail = stringResource(if (saverActive) R.string.data_saver_disabled_note else R.string.quality_download_detail),
         options = listOf(
             Option(DownloadQuality.OFF, R.string.quality_download_off, R.string.quality_download_off_detail),
             Option(DownloadQuality.SMALL, R.string.quality_download_small, R.string.quality_download_small_detail),
@@ -83,6 +86,7 @@ fun DownloadQualityPicker(modifier: Modifier = Modifier, cardContainer: Boolean 
             Option(DownloadQuality.ASK, R.string.quality_download_ask, R.string.quality_download_ask_detail),
         ),
         selected = current,
+        isOptionEnabled = { !saverActive || (it != DownloadQuality.CD && it != DownloadQuality.HI_RES) },
         onSelect = { current = it; setDownloadQuality(ctx, it) },
         cardContainer = cardContainer,
         highlightSelectedDetail = true,
@@ -99,6 +103,7 @@ private fun <T> QualityGroup(
     options: List<Option<T>>,
     selected: T,
     onSelect: (T) -> Unit,
+    isOptionEnabled: (T) -> Boolean = { true },
     cardContainer: Boolean = false,
     highlightSelectedDetail: Boolean = false,
     modifier: Modifier = Modifier,
@@ -120,25 +125,31 @@ private fun <T> QualityGroup(
         )
         for (o in options) {
             val on = o.value == selected
+            val enabled = isOptionEnabled(o.value)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
-                    .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(o.value) })
+                    .selectable(selected = on, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(o.value) })
                     .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             ) {
                 RadioButton(
                     selected = on,
+                    enabled = enabled,
                     onClick = null,
                     modifier = Modifier.padding(horizontal = 8.dp),
                     colors = RadioButtonDefaults.colors(selectedColor = AppAccent, unselectedColor = AppMuted),
                 )
                 Column(Modifier.weight(1f).padding(end = 4.dp)) {
-                    Text(stringResource(o.label), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(o.label), color = if (enabled) AppText else AppMuted.copy(alpha = 0.55f), fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         stringResource(o.detail),
-                        color = if (highlightSelectedDetail && on) AppAccent else AppMuted,
+                        color = when {
+                            !enabled -> AppMuted.copy(alpha = 0.45f)
+                            highlightSelectedDetail && on -> AppAccent
+                            else -> AppMuted
+                        },
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
                     )

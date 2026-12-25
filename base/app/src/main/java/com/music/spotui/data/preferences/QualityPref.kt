@@ -89,7 +89,8 @@ fun effectiveStreamingQuality(
     cellular: Boolean = com.music.spotui.data.DataSaver.metered,
     route: com.music.spotui.ui.components.AudioRoute.Kind = com.music.spotui.ui.components.AudioRoute.current(c).kind,
 ): StreamingQuality =
-    getOutputStreamingQuality(c, route, cellular) ?: getStreamingQuality(c, cellular)
+    if (com.music.spotui.data.DataSaver.active) StreamingQuality.LOW
+    else getOutputStreamingQuality(c, route, cellular) ?: getStreamingQuality(c, cellular)
 
 fun applyStreamingQuality(c: Context) {
     val runtime = app.myspoti.host.android.MyspotiRuntime

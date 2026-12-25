@@ -170,12 +170,13 @@ object Extensions {
 
     val DEFAULT_BUNDLE = listOf(
         DefaultExtension("audio.lossless.flac", "Lossless FLAC", "gitlab:solidsnakeater/lossless-flac-myspoti"),
-        DefaultExtension("io.github.you.qobuz", "Qobuz", "github:itenai/qbz-api"),
         DefaultExtension("io.github.prakha194.melzo.stream", "Melzo - Spotify Pro", "github:prakha194/Melzo-Extension"),
+        DefaultExtension("io.github.you.qobuz", "Qobuz", "github:itenai/qbz-api"),
     )
 
     private const val AUTO_BUNDLE_PREFS = "myspoti_prefs"
     private const val AUTO_BUNDLE_KEY_1_4_3 = "auto_bundle_1_4_3_done"
+    private const val PRIORITY_ORDER_KEY_1_4_4 = "ext_priority_order_1_4_4_done"
 
     /** Installs any missing [DEFAULT_BUNDLE] extensions once when running version 1.4.3 online. */
     suspend fun installDefaultBundle(onProgress: ((String) -> Unit)? = null): Int = withContext(Dispatchers.IO) {
@@ -199,7 +200,8 @@ object Extensions {
     }
 
     private suspend fun installBundledDefaultsIfNeeded() {
-        if (app.myspoti.engine.BuildConfig.VERSION_NAME != "1.4.3") return
+        val v = app.myspoti.engine.BuildConfig.VERSION_NAME
+        if (v != "1.4.4" && v != "1.4.3") return
         val prefs = ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0)
         if (prefs.getBoolean(AUTO_BUNDLE_KEY_1_4_3, false)) return
         if (!isOnline()) return
@@ -211,6 +213,24 @@ object Extensions {
         installDefaultBundle()
         // Mark done only after running online so a user who uninstalls any extension keeps it removed.
         prefs.edit().putBoolean(AUTO_BUNDLE_KEY_1_4_3, true).apply()
+    }
+
+    /** One-time 1.4.4 priority order: Lossless FLAC -> Melzo -> Qobuz -> Spotify / remaining installed extensions. */
+    private fun applyPreferredOrderIfNeeded() {
+        val v = app.myspoti.engine.BuildConfig.VERSION_NAME
+        if (v != "1.4.4" && v != "1.4.3") return
+        val prefs = ctx.getSharedPreferences(AUTO_BUNDLE_PREFS, 0)
+        if (prefs.getBoolean(PRIORITY_ORDER_KEY_1_4_4, false)) return
+        val preferredIds = DEFAULT_BUNDLE.map { it.id }
+        val updated = _registry.value.applyPreferredOrder(preferredIds)
+        if (updated != _registry.value) {
+            update { it.applyPreferredOrder(preferredIds) }
+        }
+        val allPresent = preferredIds.all { _registry.value.find(it) != null }
+        val bundleDone = prefs.getBoolean(AUTO_BUNDLE_KEY_1_4_3, false)
+        if (allPresent || bundleDone) {
+            prefs.edit().putBoolean(PRIORITY_ORDER_KEY_1_4_4, true).apply()
+        }
     }
 
     val isReady: Boolean get() = ::dir.isInitialized
@@ -250,6 +270,7 @@ object Extensions {
             refreshProvided()
             probeAll()
             installBundledDefaultsIfNeeded()
+            applyPreferredOrderIfNeeded()
             ExtensionUpdates.daily()
         }
         watchTracks()

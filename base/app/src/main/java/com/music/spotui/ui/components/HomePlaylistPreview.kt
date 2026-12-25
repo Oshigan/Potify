@@ -724,31 +724,50 @@ object HomePlaylistPreview {
             }.also { exo = it }
     }
 
-    private fun resolveTrackPreviewUrl(track: Track): String? {
-        snippetUrlCache[track.uri]?.let { return it }
-        val title = track.name.trim()
-        val artist = track.artists.firstOrNull()?.name?.trim().orEmpty()
-        if (title.isBlank()) return null
-
-        val url = fetchItunesPreviewUrl(title, artist)
-            ?: fetchDeezerPreviewUrl(title, artist)
-            ?: fetchSpotifyEmbedPreviewUrl(track.uri)
-        if (!url.isNullOrBlank()) {
-            snippetUrlCache[track.uri] = url
-        }
+    /** Reusable cached 30-second preview lookup (iTunes -> Deezer -> cleaned retry -> Spotify Embed) for Clips discovery. */
+    internal fun resolveSongPreviewUrl(uri: String, title: String, artist: String): String? {
+        snippetUrlCache[uri]?.let { return it }
+        val cleanTitle = title.trim()
+        val cleanArtist = artist.substringBefore(',').trim()
+        if (cleanTitle.isBlank()) return null
+        val stripped = cleanTitle
+            .replace(Regex("""\s*[\(\[].*?[\)\]]\s*"""), " ")
+            .replace(Regex("""\s*-\s*(remaster|radio edit|single version|album version|explicit|clean|bonus|deluxe|from\b).*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+\b(?:feat|ft)\.?\s+.*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val url = fetchItunesPreviewUrl(cleanTitle, cleanArtist)
+            ?: fetchDeezerPreviewUrl(cleanTitle, cleanArtist)
+            ?: (if (stripped.isNotBlank() && !stripped.equals(cleanTitle, ignoreCase = true)) {
+                fetchItunesPreviewUrl(stripped, cleanArtist)
+                    ?: fetchDeezerPreviewUrl(stripped, cleanArtist)
+            } else null)
+            ?: fetchDeezerLoosePreviewUrl(stripped.ifBlank { cleanTitle }, cleanArtist)
+            ?: fetchSpotifyEmbedPreviewUrl(uri)
+        if (!url.isNullOrBlank()) snippetUrlCache[uri] = url
         return url
     }
 
+    private fun resolveTrackPreviewUrl(track: Track): String? =
+        resolveSongPreviewUrl(track.uri, track.name, track.artists.firstOrNull()?.name.orEmpty())
+
     private fun fetchItunesPreviewUrl(title: String, artist: String): String? {
         val term = URLEncoder.encode(listOf(artist, title).filter { it.isNotBlank() }.joinToString(" "), "UTF-8")
-        val body = httpGet("https://itunes.apple.com/search?term=$term&entity=song&limit=5") ?: return null
+        val body = httpGet("https://itunes.apple.com/search?term=$term&entity=song&limit=8") ?: return null
         return parseItunesPreviewUrl(body, title, artist)
     }
 
     private fun fetchDeezerPreviewUrl(title: String, artist: String): String? {
         val q = if (artist.isNotBlank()) """artist:"$artist" track:"$title"""" else title
         val encoded = URLEncoder.encode(q, "UTF-8")
-        val body = httpGet("https://api.deezer.com/search?q=$encoded&limit=5") ?: return null
+        val body = httpGet("https://api.deezer.com/search?q=$encoded&limit=8") ?: return null
+        return parseDeezerPreviewUrl(body, title, artist)
+    }
+
+    private fun fetchDeezerLoosePreviewUrl(title: String, artist: String): String? {
+        val q = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+        if (q.isBlank()) return null
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        val body = httpGet("https://api.deezer.com/search?q=$encoded&limit=8") ?: return null
         return parseDeezerPreviewUrl(body, title, artist)
     }
 

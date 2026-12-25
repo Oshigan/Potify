@@ -114,7 +114,7 @@ internal fun CollectionSortButton(
         DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
-            containerColor = tone(0xFF282828),
+            containerColor = tone(0xFF1F1F1F),
         ) {
             Text(
                 stringResource(R.string.filter_and_sort_sort_section_title),

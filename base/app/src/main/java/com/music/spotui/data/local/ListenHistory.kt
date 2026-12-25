@@ -10,7 +10,8 @@ import java.io.File
  * A listen counts after 30 s, like most services.
  */
 object ListenHistory {
-    enum class Source { SPOTIFY, DOWNLOAD, LOCAL }
+    enum class Source { SPOTIFY, DOWNLOAD, LOCAL, CLIPS }
+    const val CLIPS_KEY = "__clips__"
 
     data class Listen(
         val atMs: Long,
@@ -54,6 +55,38 @@ object ListenHistory {
         synchronized(lock) {
             f.appendText(line + "\n")
             loaded?.let { loaded = it + listen }
+        }
+    }
+
+    /**
+     * Records Clips playback duration strictly toward "On this phone" listening minutes
+     * (total minutes & weekly/monthly/yearly bar charts) without adding tracks to Recents
+     * or polluting Top Songs / Top Artists / listen counts.
+     */
+    fun recordClips(playedMs: Long, atMs: Long = System.currentTimeMillis()) {
+        if (playedMs < 1_000L) return
+        val f = file ?: return
+        val entry = Listen(
+            atMs = atMs,
+            key = CLIPS_KEY,
+            title = "",
+            artist = "",
+            album = "",
+            cover = "",
+            playedMs = playedMs,
+            source = Source.CLIPS,
+            artists = emptyList(),
+        )
+        val line = JSONObject()
+            .put("at", entry.atMs).put("key", entry.key).put("title", "")
+            .put("artist", "").put("album", "").put("cover", "")
+            .put("ms", entry.playedMs).put("src", Source.CLIPS.name)
+            .put("artists", org.json.JSONArray())
+            .toString()
+        synchronized(lock) {
+            f.parentFile?.mkdirs()
+            f.appendText(line + "\n")
+            loaded?.let { loaded = it + entry }
         }
     }
 
@@ -397,18 +430,19 @@ object ListenHistory {
             cal.add(java.util.Calendar.WEEK_OF_YEAR, -1)
             val start = cal.timeInMillis
             val slice = list.filter { it.atMs >= start && it.atMs < endExclusive }
-            val topTrack = slice.groupBy { it.title + "\u0000" + it.artist }
+            val tracksOnly = slice.filter { it.source != Source.CLIPS && it.title.isNotBlank() }
+            val topTrack = tracksOnly.groupBy { it.title + "\u0000" + it.artist }
                 .filterKeys { !it.startsWith("\u0000") }
                 .map { (k, l) -> Ranked(k.substringBefore('\u0000'), l.first().artist, l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
                 .maxWithOrNull(compareBy<Ranked> { it.count }.thenBy { it.minutes })
-            val topArtist = rankArtists(slice, limit = 1).firstOrNull()
-            val uniqueArtists = slice.flatMap { it.artists }.filter { it.isNotBlank() }.distinct().size
-            val uniqueTracks = slice.map { it.title + "\u0000" + it.artist }.filter { !it.startsWith("\u0000") }.distinct().size
+            val topArtist = rankArtists(tracksOnly, limit = 1).firstOrNull()
+            val uniqueArtists = tracksOnly.flatMap { it.artists }.filter { it.isNotBlank() }.distinct().size
+            val uniqueTracks = tracksOnly.map { it.title + "\u0000" + it.artist }.filter { !it.startsWith("\u0000") }.distinct().size
             summaries += WeekSummary(
                 startMs = start,
                 endMs = endInclusive,
                 minutes = slice.sumOf { it.playedMs } / 60_000,
-                listens = slice.size,
+                listens = tracksOnly.size,
                 topTrack = topTrack,
                 topArtist = topArtist,
                 uniqueArtists = uniqueArtists,
@@ -501,8 +535,9 @@ object ListenHistory {
         limit: Int = 50,
     ): Recap {
         val list = sourceList.filter { it.atMs >= sinceMs && it.atMs < untilMs }
+        val trackListens = list.filter { it.source != Source.CLIPS && it.title.isNotBlank() }
         fun rank(group: (Listen) -> String, subtitle: (Listen) -> String): Pair<List<Ranked>, Int> {
-            val grouped = list.groupBy(group).filterKeys { it.isNotBlank() }
+            val grouped = trackListens.groupBy(group).filterKeys { it.isNotBlank() && it != "\u0000" }
             val ranked = grouped
                 .map { (name, l) -> Ranked(name, subtitle(l.first()), l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
                 .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
@@ -510,13 +545,13 @@ object ListenHistory {
             return ranked to grouped.size
         }
         val (tracks, trackTotal) = rank({ it.title + "\u0000" + it.artist }, { it.artist })
-        val artistGrouped = list
+        val artistGrouped = trackListens
             .flatMap { l -> l.artists.filter { it.isNotBlank() }.map { it to l } }
             .groupBy({ it.first }, { it.second })
-        val topArtists = rankArtists(list, limit = limit)
+        val topArtists = rankArtists(trackListens, limit = limit)
         val (albums, _) = rank({ it.album }, { it.artist })
         return Recap(
-            listens = list.size,
+            listens = trackListens.size,
             minutes = list.sumOf { it.playedMs } / 60_000,
             bySource = list.groupBy { it.source }.mapValues { (_, l) -> l.sumOf { it.playedMs } / 60_000 },
             topTracks = tracks.map { it.copy(name = it.name.substringBefore('\u0000')) },

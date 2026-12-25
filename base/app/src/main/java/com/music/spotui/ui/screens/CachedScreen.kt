@@ -27,7 +27,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -225,7 +224,8 @@ fun CachedScreen(navController: NavController) {
                 }
                 HorizontalDivider(color = AppText.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 6.dp))
                 SheetActionRow(
-                    icon = Icons.Outlined.ArrowCircleDown,
+                    icon = null,
+                    iconRes = R.drawable.ic_download,
                     label = stringResource(R.string.cached_download_all),
                     tint = AppText,
                 ) {
@@ -447,8 +447,8 @@ fun CachedScreen(navController: NavController) {
                                 }
                             } else {
                                 Icon(
-                                    Icons.Outlined.ArrowCircleDown,
-                                    stringResource(R.string.cached_download_action),
+                                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_download),
+                                    contentDescription = stringResource(R.string.cached_download_action),
                                     tint = AppText.copy(alpha = 0.72f),
                                     modifier = Modifier
                                         .padding(end = 12.dp)
@@ -523,10 +523,11 @@ fun CachedScreen(navController: NavController) {
 
 @Composable
 internal fun SheetActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
     label: String,
     tint: Color,
     enabled: Boolean = true,
+    iconRes: Int = 0,
     onClick: () -> Unit,
 ) {
     Row(
@@ -536,7 +537,9 @@ internal fun SheetActionRow(
             .let { if (enabled) it.pressable(0.98f, onClick = onClick) else it }
             .padding(horizontal = 20.dp, vertical = 14.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = if (enabled) tint else AppMuted, modifier = Modifier.size(24.dp))
+        val iconTint = if (enabled) tint else AppMuted
+        if (iconRes != 0) Icon(androidx.compose.ui.res.painterResource(iconRes), contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
+        else if (icon != null) Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(16.dp))
         Text(
             label,

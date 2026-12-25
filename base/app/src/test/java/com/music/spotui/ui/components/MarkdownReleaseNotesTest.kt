@@ -32,4 +32,13 @@ class MarkdownReleaseNotesTest {
         assertTrue(spans.any { it.text == "italic" && it.italic })
         assertTrue(spans.any { it.text == "flac" && it.code })
     }
+
+    @Test fun stripsLeadingWhatsNewAndParsesCompactHeadings() {
+        val raw = "### What's new\n\n##Features\n- **Clips**: Fast previews."
+        val stripped = stripLeadingWhatsNewHeading(raw)
+        assertEquals("##Features\n- **Clips**: Fast previews.", stripped)
+        val blocks = parseReleaseNotes(stripped)
+        assertEquals(ReleaseNoteBlock.Heading(2, "Features"), blocks[0])
+        assertEquals(ReleaseNoteBlock.Bullet(0, "•", "**Clips**: Fast previews."), blocks[1])
+    }
 }

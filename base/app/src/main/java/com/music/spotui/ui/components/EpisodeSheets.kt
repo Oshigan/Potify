@@ -25,10 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Done
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Share
@@ -92,7 +90,12 @@ fun EpisodeDownloadButton(song: SongsModel, size: Dp = 26.dp) {
         },
     ) {
         when (status) {
-            null -> Icon(Icons.Outlined.Download, stringResource(R.string.episode_download), tint = AppText.copy(alpha = 0.85f), modifier = Modifier.size(size))
+            null -> Icon(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_download),
+                contentDescription = stringResource(R.string.episode_download),
+                tint = AppText.copy(alpha = 0.85f),
+                modifier = Modifier.size(size),
+            )
             else -> DownloadBadge(status, size = size)
         }
     }
@@ -157,11 +160,11 @@ fun EpisodeOptionsSheet(
                     onDismiss()
                 }
                 status == OfflineStatus.Queued || status is OfflineStatus.Downloading ->
-                    SheetAction(Icons.Outlined.ArrowCircleDown, stringResource(R.string.download_cancel)) {
+                    SheetAction(null, stringResource(R.string.download_cancel), iconRes = R.drawable.ic_download) {
                         key?.let { PodcastDownloader.cancel(it) }
                         onDismiss()
                     }
-                else -> SheetAction(Icons.Outlined.ArrowCircleDown, stringResource(R.string.episode_download)) {
+                else -> SheetAction(null, stringResource(R.string.episode_download), iconRes = R.drawable.ic_download) {
                     PodcastDownloader.enqueue(song)
                     onDismiss()
                 }
@@ -197,12 +200,13 @@ fun EpisodeOptionsSheet(
 }
 
 @Composable
-private fun SheetAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun SheetAction(icon: ImageVector?, label: String, iconRes: Int = 0, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = AppText.copy(alpha = 0.9f), modifier = Modifier.size(22.dp))
+        if (iconRes != 0) Icon(androidx.compose.ui.res.painterResource(iconRes), contentDescription = null, tint = AppText.copy(alpha = 0.9f), modifier = Modifier.size(22.dp))
+        else if (icon != null) Icon(icon, contentDescription = null, tint = AppText.copy(alpha = 0.9f), modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
         Text(label, color = AppText, fontSize = 15.sp)
     }

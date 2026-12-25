@@ -63,29 +63,38 @@ object AppleAnimatedArtwork {
         "motionDetailTall",
         "motionDetailStatic",
     )
+    private val EDITORIAL_KEYS_TALL = listOf(
+        "motionDetailTall",
+        "motionDetailSquare",
+        "motionSquareVideo1x1",
+        "motionDetailRaw",
+        "motionSquareVideo",
+        "motionDetailStatic",
+    )
     private val VIDEO_URL_FIELDS = listOf("video", "videoUrl", "hlsUrl", "url")
 
     @Volatile private var cachedJwt: String? = null
     @Volatile private var cachedJwtExpMs: Long = 0L
     private val tokenLock = Any()
 
-    private fun cacheKey(title: String, artist: String, album: String): String {
+    private fun cacheKey(title: String, artist: String, album: String, preferTall: Boolean = false): String {
         val primaryArtist = artist.substringBefore(",").trim()
-        return "${LyricsApi.matchKey(primaryArtist)}|${LyricsApi.matchKey(album)}|${LyricsApi.matchKey(title)}"
+        val suffix = if (preferTall) "|tall" else ""
+        return "${LyricsApi.matchKey(primaryArtist)}|${LyricsApi.matchKey(album)}|${LyricsApi.matchKey(title)}$suffix"
     }
 
     /** Non-null Pair(true, urlOrNull) if freshly cached; null if uncached and network lookup is needed. */
-    fun cached(title: String, artist: String, album: String): Pair<Boolean, String?>? {
-        val key = cacheKey(title, artist, album)
+    fun cached(title: String, artist: String, album: String, preferTall: Boolean = false): Pair<Boolean, String?>? {
+        val key = cacheKey(title, artist, album, preferTall)
         val entry = cache[key] ?: return null
         val ttl = if (entry.url != null) HIT_TTL_MS else MISS_TTL_MS
         return if (System.currentTimeMillis() - entry.atMs < ttl) true to entry.url else null
     }
 
-    suspend fun resolve(title: String, artist: String, album: String): String? = withContext(Dispatchers.IO) {
+    suspend fun resolve(title: String, artist: String, album: String, preferTall: Boolean = false): String? = withContext(Dispatchers.IO) {
         val primaryArtist = artist.substringBefore(",").trim()
-        val key = cacheKey(title, artist, album)
-        if (key == "||" || (primaryArtist.isBlank() && title.isBlank())) return@withContext null
+        val key = cacheKey(title, artist, album, preferTall)
+        if (key == "||" || key == "|||tall" || (primaryArtist.isBlank() && title.isBlank())) return@withContext null
 
         val now = System.currentTimeMillis()
         cache[key]?.let { entry ->
@@ -98,7 +107,7 @@ object AppleAnimatedArtwork {
         if (existing != null) return@withContext existing.await()
 
         try {
-            val found = runCatching { fetchInternal(title.trim(), primaryArtist, album.trim()) }
+            val found = runCatching { fetchInternal(title.trim(), primaryArtist, album.trim(), preferTall) }
                 .onFailure { Log.d(TAG, "resolve failed: ${it.message}") }
                 .getOrNull()
             pruneIfNeeded()
@@ -119,20 +128,20 @@ object AppleAnimatedArtwork {
         oldest.forEach { cache.remove(it.key) }
     }
 
-    private fun fetchInternal(title: String, artist: String, album: String): String? {
+    private fun fetchInternal(title: String, artist: String, album: String, preferTall: Boolean): String? {
         val localStore = Locale.getDefault().country.lowercase(Locale.ROOT)
             .takeIf { it.length == 2 && it.all { c -> c in 'a'..'z' } }
         val storefronts = listOfNotNull(DEFAULT_STOREFRONT, localStore).distinct()
         for (sf in storefronts) {
             if (title.isNotBlank() && artist.isNotBlank()) {
-                searchAmpMotion(title, artist, album, sf, type = "songs")?.let { return it }
+                searchAmpMotion(title, artist, album, sf, type = "songs", preferTall = preferTall)?.let { return it }
             }
             if (album.isNotBlank() && artist.isNotBlank()) {
-                searchAmpMotion(album, artist, album, sf, type = "albums")?.let { return it }
+                searchAmpMotion(album, artist, album, sf, type = "albums", preferTall = preferTall)?.let { return it }
             }
         }
         val hit = searchAlbumOrTrack(title, artist, album) ?: return null
-        return fetchMotionArtwork(hit.first, hit.second)
+        return fetchMotionArtwork(hit.first, hit.second, preferTall)
     }
 
     internal fun searchAmpMotionFromResponse(
@@ -141,6 +150,7 @@ object AppleAnimatedArtwork {
         artist: String,
         album: String,
         type: String,
+        preferTall: Boolean = false,
         fetchAlbum: (String) -> String? = { null },
     ): String? {
         val results = runCatching { JSONObject(searchBody) }
@@ -189,7 +199,7 @@ object AppleAnimatedArtwork {
         for ((_, item) in scored) {
             val attrs = item.optJSONObject("attributes") ?: continue
             attrs.optJSONObject("editorialVideo")?.let { ev ->
-                extractEditorialVideoUrl(ev)?.let { return it }
+                extractEditorialVideoUrl(ev, preferTall)?.let { return it }
             }
             val targetAlbumId = resolveTargetAlbumId(item, type) ?: continue
             if (targetAlbumId.startsWith("pl.")) continue
@@ -221,6 +231,7 @@ object AppleAnimatedArtwork {
         album: String,
         storefront: String,
         type: String,
+        preferTall: Boolean = false,
     ): String? {
         val base = if (artist.isNotBlank() && !term.lowercase(Locale.ROOT).contains(artist.lowercase(Locale.ROOT))) {
             "$artist $term"
@@ -234,12 +245,12 @@ object AppleAnimatedArtwork {
         }
         val path = "/v1/catalog/$storefront/search?term=${enc(query)}&types=$type&limit=10&extend=editorialVideo&include=albums"
         val body = ampGet(path) ?: return null
-        return searchAmpMotionFromResponse(body, term, artist, album, type) { albumId ->
-            fetchMotionArtwork(albumId, storefront)
+        return searchAmpMotionFromResponse(body, term, artist, album, type, preferTall) { albumId ->
+            fetchMotionArtwork(albumId, storefront, preferTall)
         }
     }
 
-    private fun fetchMotionArtwork(albumId: String, storefront: String): String? {
+    private fun fetchMotionArtwork(albumId: String, storefront: String, preferTall: Boolean = false): String? {
         if (albumId.isBlank() || albumId.startsWith("pl.")) return null
         val json = ampGet("/v1/catalog/$storefront/albums/$albumId?extend=editorialVideo&include=tracks")
             ?: return null
@@ -248,7 +259,7 @@ object AppleAnimatedArtwork {
         val attrs = albumObj.optJSONObject("attributes") ?: return null
         if (isBlacklistedAlbumName(attrs.optString("name"))) return null
         val ev = attrs.optJSONObject("editorialVideo") ?: return null
-        return extractEditorialVideoUrl(ev)
+        return extractEditorialVideoUrl(ev, preferTall)
     }
 
     private fun ampGet(pathAndQuery: String): String? {
@@ -402,8 +413,9 @@ object AppleAnimatedArtwork {
         return null
     }
 
-    internal fun extractEditorialVideoUrl(editorial: JSONObject): String? {
-        for (key in EDITORIAL_KEYS) {
+    internal fun extractEditorialVideoUrl(editorial: JSONObject, preferTall: Boolean = false): String? {
+        val keys = if (preferTall) EDITORIAL_KEYS_TALL else EDITORIAL_KEYS
+        for (key in keys) {
             val asset = editorial.optJSONObject(key) ?: continue
             for (field in VIDEO_URL_FIELDS) {
                 val url = asset.optString(field).trim()

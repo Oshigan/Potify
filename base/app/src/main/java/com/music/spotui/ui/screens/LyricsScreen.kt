@@ -1285,7 +1285,6 @@ private fun LyricsMenu(
     var extra by remember(expanded) { mutableStateOf(isLyricsExtraSources(context)) }
     var genius by remember(expanded) { mutableStateOf(com.music.spotui.data.preferences.GeniusPref.on) }
     var words by remember(expanded) { mutableStateOf(com.music.spotui.data.preferences.isLyricsWordSync(context)) }
-    val dividerColor = Color.White.copy(alpha = 0.08f)
     val accent = com.music.spotui.ui.theme.AppAccent
 
     DropdownMenu(
@@ -1317,7 +1316,6 @@ private fun LyricsMenu(
             },
         )
         if (canTranslate) {
-            HorizontalDivider(color = dividerColor)
             DropdownMenuItem(
                 text = {
                     Text(
@@ -1332,7 +1330,6 @@ private fun LyricsMenu(
             )
         }
         if (canRomanize) {
-            HorizontalDivider(color = dividerColor)
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.lyrics_romanization), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
                 trailingIcon = { if (romanizing) Icon(Icons.Default.Check, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp)) },
@@ -1340,13 +1337,11 @@ private fun LyricsMenu(
             )
         }
         if (canShare) {
-            HorizontalDivider(color = dividerColor)
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.lyrics_share), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
                 onClick = { onDismiss(); onShare() },
             )
         }
-        HorizontalDivider(color = dividerColor)
         DropdownMenuItem(
             text = {
                 Column(Modifier.padding(vertical = 2.dp)) {
@@ -1365,7 +1360,6 @@ private fun LyricsMenu(
                 onReload()
             },
         )
-        HorizontalDivider(color = dividerColor)
         DropdownMenuItem(
             text = {
                 Column(Modifier.padding(vertical = 2.dp)) {
@@ -1384,13 +1378,11 @@ private fun LyricsMenu(
             },
         )
         if (canPickSource) {
-            HorizontalDivider(color = dividerColor)
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.lyrics_other_source), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
                 onClick = { onDismiss(); onPickSource() },
             )
         }
-        HorizontalDivider(color = dividerColor)
         val isAm = com.music.spotui.data.preferences.LyricsAnimationPref.style == com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1437,7 +1429,6 @@ private fun LyricsMenu(
                 }
             }
         }
-        HorizontalDivider(color = dividerColor)
         DropdownMenuItem(
             text = { Text(stringResource(R.string.lyrics_reload), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
             onClick = { onDismiss(); onReload() },

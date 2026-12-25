@@ -440,7 +440,7 @@ fun RecapScreen(navController: NavController) {
                         DropdownMenu(
                             expanded = showPhoneMenu,
                             onDismissRequest = { showPhoneMenu = false },
-                            containerColor = tone(0xFF282828),
+                            containerColor = tone(0xFF1F1F1F),
                         ) {
                             DropdownMenuItem(
                                 text = {

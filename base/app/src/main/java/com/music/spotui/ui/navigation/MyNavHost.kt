@@ -57,7 +57,7 @@ fun MyNavHost(
     NavHost(
         navController = navHostController,
         startDestination = startDestination,
-        modifier = modifier,
+        modifier = modifier.background(AppBackground),
         // Pages: a short shift with a fade-through, tabs fade in, the player and queue rise
         // from the bottom (see navEnter).
         enterTransition = { if (reduceState.value) EnterTransition.None else navEnter(initialState, targetState) },
@@ -67,6 +67,9 @@ fun MyNavHost(
     ){
         page(Routes.Home.route){
             HomeScreen(navHostController)
+        }
+        page(Routes.Vibes.route){
+            com.music.spotui.ui.vibes.VibesScreen(navHostController)
         }
         page(Routes.Search.route){
             SearchScreen(navHostController)
@@ -298,7 +301,7 @@ fun MyNavHost(
     }
 }
 
-private val tabRoutes = setOf(Routes.Home.route, Routes.Search.route, Routes.Library.route)
+private val tabRoutes = setOf(Routes.Home.route, Routes.Vibes.route, Routes.Search.route, Routes.Library.route)
 // Full-height sheets over the current page (the official player / queue).
 private val sheetRoutes = setOf(Routes.Player.route, Routes.Queue.route)
 
@@ -332,7 +335,7 @@ private fun pageOut(toLeft: Boolean): ExitTransition =
         fadeOut(tween(FADE_OUT_MS, easing = Accelerate))
 
 private fun navEnter(from: NavBackStackEntry, to: NavBackStackEntry): EnterTransition = when {
-    isTabSwitch(from, to) -> fadeIn(tween(TAB_MS, easing = Decelerate))
+    isTabSwitch(from, to) -> EnterTransition.None
     to.isSheet() -> slideInVertically(tween(SHEET_IN_MS, easing = Decelerate)) { it }
     else -> pageIn(fromRight = true)
 }
@@ -345,7 +348,7 @@ private fun navExit(from: NavBackStackEntry, to: NavBackStackEntry): ExitTransit
 }
 
 private fun navPopEnter(from: NavBackStackEntry, to: NavBackStackEntry): EnterTransition = when {
-    isTabSwitch(from, to) -> fadeIn(tween(TAB_MS, easing = Decelerate))
+    isTabSwitch(from, to) -> EnterTransition.None
     from.isSheet() -> EnterTransition.None
     else -> pageIn(fromRight = false)
 }
@@ -399,7 +402,7 @@ private fun NavGraphBuilder.page(
 
 /** Pages that use a large window's whole width (grids, the tabs' own pages, the player). */
 private val FullWidthRoutes = setOf(
-    Routes.Home.route, Routes.Search.route, Routes.Library.route, Routes.Player.route, Routes.Queue.route,
+    Routes.Home.route, Routes.Vibes.route, Routes.Search.route, Routes.Library.route, Routes.Player.route, Routes.Queue.route,
     Routes.Category.route, Routes.NewReleases.route,
 )
 

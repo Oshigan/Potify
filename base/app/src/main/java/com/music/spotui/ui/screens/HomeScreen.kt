@@ -179,16 +179,16 @@ fun HomeScreen(navController: NavController){
                     when {
                         // Fading out as the feed fades in: still the placeholder.
                         home is Response.Loading || hasFeed -> Loader(SkeletonKind.Home)
-                        else -> androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = if (home is Response.Error) stringResource(R.string.home_error) else stringResource(R.string.home_empty),
-                                color = AppText,
-                                textAlign = TextAlign.Center,
-                            )
-                            if (home is Response.Error) androidx.compose.material3.TextButton(onClick = { homeViewModel.retry() }) {
-                                Text(stringResource(R.string.home_retry), color = AppAccent)
-                            }
-                        }
+                        home is Response.Error -> com.music.spotui.ui.components.ErrorRetry(
+                            message = stringResource(R.string.home_error),
+                            onGoToDownloads = { navController.navigate(com.music.spotui.ui.navigation.Routes.Downloads.route) },
+                            onRetry = { homeViewModel.retry() },
+                        )
+                        else -> Text(
+                            text = stringResource(R.string.home_empty),
+                            color = AppText,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }
@@ -1229,7 +1229,7 @@ private fun SinglePlaylistSpotlightCard(
 
     var showMenu by remember { mutableStateOf(false) }
     if (showMenu) {
-        com.music.spotui.ui.components.LookSheet(onDismissRequest = { showMenu = false }, containerColor = tone(0xFF282828)) {
+        com.music.spotui.ui.components.LookSheet(onDismissRequest = { showMenu = false }, containerColor = tone(0xFF1F1F1F)) {
             Column(Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars).padding(bottom = 12.dp)) {
                 Text(
                     text = item.name,
@@ -1483,7 +1483,7 @@ private fun PodcastAudiobookSpotlightCard(
             )
         } else {
             val saved = SongPlayer.library[targetUri] == true
-            com.music.spotui.ui.components.LookSheet(onDismissRequest = { showMenu = false }, containerColor = tone(0xFF282828)) {
+            com.music.spotui.ui.components.LookSheet(onDismissRequest = { showMenu = false }, containerColor = tone(0xFF1F1F1F)) {
                 Column(Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars).padding(bottom = 12.dp)) {
                     Text(
                         text = item.name,
@@ -1799,7 +1799,7 @@ private fun ProfileSheet(onOpen: (route: String) -> Unit = {}, onDismiss: () -> 
     val name = com.music.spotui.data.api.ProfileCache.name.orEmpty()
     val avatar = com.music.spotui.data.api.ProfileCache.imageUrl
     // Opened in full: half-open, the sheet and its list both moved under the finger.
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828),
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F),
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         androidx.compose.foundation.layout.Column(
             modifier = Modifier.fillMaxWidth().then(Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars))

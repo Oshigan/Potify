@@ -116,6 +116,9 @@ fun LibraryScreen(navController: NavController) {
 
     val libraryViewModel: LibraryViewModel = viewModel()
     val entries by libraryViewModel.entries.collectAsState()
+    // Fresh visit id on every Library re-open so cover animations replay cleanly without re-running on scroll.
+    val coverVisit = remember { LibraryCoverIntro.nextVisit() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalLibraryCoverVisit provides coverVisit) {
     // The first lists of the library load in the background, ready before a tap.
     androidx.compose.runtime.LaunchedEffect((entries as? Response.Success)?.data?.take(8)?.map { it.spotifyId }) {
         val top = (entries as? Response.Success)?.data.orEmpty().take(8).mapNotNull { e ->
@@ -343,7 +346,7 @@ fun LibraryScreen(navController: NavController) {
                 val rootPinned = rawEntriesList
                     .indexOfFirst { it.spotifyId == Api.HomeCache.LIKED_SONGS_ID } +
                     (if (com.music.spotui.data.preferences.LocalFilesPref.shown) 2 else 1) +
-                    (if (hasDownloads) 1 else 0) + 1 + (if (radioOn) 1 else 0) + (if (showSavedEpisodesTile) 1 else 0)
+                    (if (hasDownloads) 1 else 0) + 1 + (if (radioOn) 1 else 0)
                 val allEntries = rawEntriesList.map {
                     if (it.spotifyId == Api.HomeCache.LIKED_SONGS_ID) it.copy(name = likedName, subtitle = "") else it
                 }.let { list ->
@@ -411,7 +414,6 @@ fun LibraryScreen(navController: NavController) {
                         Api.HomeCache.LOCAL_FILES_ID,
                         Api.HomeCache.DOWNLOADS_ID,
                         Api.HomeCache.CACHED_ID,
-                        Api.HomeCache.EPISODES_ID,
                         com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID,
                     )
                 }
@@ -456,6 +458,7 @@ fun LibraryScreen(navController: NavController) {
                 if (entries !is Response.Success) Box(modifier = Modifier.padding(20.dp, 100.dp)) { Snackbar(showMessage = stringResource(R.string.library_error)) }
             }
         }
+    }
     }
 }
 
@@ -558,6 +561,12 @@ fun SumUpLibraryScreen(
     var rows by remember { mutableStateOf(entries.distinctBy { LibraryOrder.key(it) }) }
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
+    // Disable initial placement animation so non-pinned playlists never slide up from below on first open.
+    var enablePlacementAnim by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(350)
+        enablePlacementAnim = true
+    }
     val level by androidx.compose.runtime.rememberUpdatedState(reorderLevel)
     val fixed by androidx.compose.runtime.rememberUpdatedState(pinned)
     androidx.compose.runtime.LaunchedEffect(entries) {
@@ -639,7 +648,7 @@ fun SumUpLibraryScreen(
                     // Same modifier chain while dragging: changing its shape would rebuild the
                     // gesture detector below and cancel the drag as soon as it starts.
                     .animateItem(fadeInSpec = null, fadeOutSpec = null,
-                        placementSpec = if (dragged) null else androidx.compose.animation.core.spring(
+                        placementSpec = if (dragged || !enablePlacementAnim) null else androidx.compose.animation.core.spring(
                             stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
                             visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold))
                     .zIndex(if (dragged) 1f else 0f)
@@ -676,6 +685,15 @@ fun SumUpLibraryScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (entry.pinned) Icon(Icons.Default.PushPin, null, tint = com.music.spotui.ui.theme.AppAccent,
                             modifier = Modifier.padding(end = 4.dp).size(12.dp))
+                        val isListDownloaded = entry.uri.isNotBlank() &&
+                            com.music.spotui.data.offline.OfflineCollections.isDownloaded(entry.uri)
+                        if (isListDownloaded) {
+                            com.music.spotui.ui.components.DownloadBadge(
+                                status = com.music.spotui.data.offline.OfflineStatus.Done,
+                                size = 13.dp,
+                                modifier = Modifier.padding(end = 5.dp),
+                            )
+                        }
                         Text(text = entry.subtitle, color = AppMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -727,12 +745,20 @@ fun SumUpLibraryScreen(
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun LibraryEntryCover(entry: LibraryEntry, modifier: Modifier) {
+    val animatedKind = when {
+        entry.spotifyId == Api.HomeCache.DOWNLOADS_ID -> LibraryFolderKind.DOWNLOADS
+        entry.spotifyId == Api.HomeCache.CACHED_ID -> LibraryFolderKind.CACHED
+        entry.spotifyId == Api.HomeCache.EPISODES_ID || (entry.isPlaylist && entry.name.equals("Your Episodes", ignoreCase = true)) -> LibraryFolderKind.EPISODES
+        entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID -> LibraryFolderKind.LOCAL_FILES
+        entry.spotifyId == com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID -> LibraryFolderKind.RADIO
+        else -> null
+    }
+    if (animatedKind != null) {
+        AnimatedLibraryFolderCover(animatedKind, modifier)
+        return
+    }
     val drawn = when {
-        entry.spotifyId == Api.HomeCache.DOWNLOADS_ID -> R.drawable.downloads_cover
-        entry.spotifyId == Api.HomeCache.CACHED_ID -> R.drawable.cached_cover
-        entry.spotifyId == Api.HomeCache.EPISODES_ID || (entry.isPlaylist && entry.name.equals("Your Episodes", ignoreCase = true)) -> R.drawable.episodes_cover
-        entry.spotifyId == Api.HomeCache.LOCAL_FILES_ID || entry.spotifyId.startsWith(LOCAL_PLAYLIST_PREFIX) -> R.drawable.local_files_cover
-        entry.spotifyId == com.music.spotui.radio.RadioFeaturePref.LIBRARY_ENTRY_ID -> R.drawable.live_radio_cover
+        entry.spotifyId.startsWith(LOCAL_PLAYLIST_PREFIX) -> R.drawable.local_files_cover
         entry.isFolder -> R.drawable.folder_cover
         else -> 0
     }
@@ -826,6 +852,12 @@ fun LibraryGridScreen(
     var rows by remember { mutableStateOf(entries.distinctBy { LibraryOrder.key(it) }) }
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    // Disable initial placement animation so non-pinned tiles never slide in on first open.
+    var enablePlacementAnim by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(350)
+        enablePlacementAnim = true
+    }
     val level by androidx.compose.runtime.rememberUpdatedState(reorderLevel)
     val fixed by androidx.compose.runtime.rememberUpdatedState(pinned)
     androidx.compose.runtime.LaunchedEffect(entries) {
@@ -905,7 +937,7 @@ fun LibraryGridScreen(
                 modifier = Modifier
                     // Same modifier chain while dragging (see the list view).
                     .animateItem(fadeInSpec = null, fadeOutSpec = null,
-                        placementSpec = if (dragged) null else androidx.compose.animation.core.spring(
+                        placementSpec = if (dragged || !enablePlacementAnim) null else androidx.compose.animation.core.spring(
                             stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
                             visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold))
                     .zIndex(if (dragged) 1f else 0f)
@@ -935,7 +967,18 @@ fun LibraryGridScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(text = entry.name, color = AppText, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(text = entry.subtitle, color = AppMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.pinned) Icon(Icons.Default.PushPin, null, tint = com.music.spotui.ui.theme.AppAccent,
+                        modifier = Modifier.padding(end = 3.dp).size(11.dp))
+                    if (entry.uri.isNotBlank() && com.music.spotui.data.offline.OfflineCollections.isDownloaded(entry.uri)) {
+                        com.music.spotui.ui.components.DownloadBadge(
+                            status = com.music.spotui.data.offline.OfflineStatus.Done,
+                            size = 12.dp,
+                            modifier = Modifier.padding(end = 4.dp),
+                        )
+                    }
+                    Text(text = entry.subtitle, color = AppMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         if (followedArtists.isNotEmpty()) {
@@ -1355,12 +1398,25 @@ private fun LibraryPinsShelf(
             com.music.spotui.data.preferences.LibraryPinsLayout.LIST -> {
                 pins.forEach { entry ->
                     val hasMenu = entry.uri.isNotBlank() && !LibraryEdits.isPending(entry.spotifyId)
+                    val tapSource = remember(entry.spotifyId) { MutableInteractionSource() }
+                    androidx.compose.runtime.LaunchedEffect(tapSource) {
+                        tapSource.interactions.collect { ix ->
+                            if (ix is androidx.compose.foundation.interaction.PressInteraction.Press) {
+                                prefetchLibraryEntry(entry)
+                            }
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .combinedClickable(
-                                onClick = { openLibraryEntry(entry, navController) },
+                                interactionSource = tapSource,
+                                indication = null,
+                                onClick = {
+                                    prefetchLibraryEntry(entry)
+                                    openLibraryEntry(entry, navController)
+                                },
                                 onLongClick = { if (hasMenu) onMenu(entry) },
                             )
                             .padding(start = 16.dp, end = if (hasMenu) 8.dp else 16.dp, top = 7.dp, bottom = 7.dp),
@@ -1386,6 +1442,13 @@ private fun LibraryPinsShelf(
                                     tint = com.music.spotui.ui.theme.AppAccent,
                                     modifier = Modifier.padding(end = 4.dp).size(13.dp),
                                 )
+                                if (entry.uri.isNotBlank() && com.music.spotui.data.offline.OfflineCollections.isDownloaded(entry.uri)) {
+                                    com.music.spotui.ui.components.DownloadBadge(
+                                        status = com.music.spotui.data.offline.OfflineStatus.Done,
+                                        size = 13.dp,
+                                        modifier = Modifier.padding(end = 5.dp),
+                                    )
+                                }
                                 if (entry.subtitle.isNotBlank()) {
                                     Text(
                                         text = entry.subtitle,
@@ -1418,11 +1481,24 @@ private fun LibraryPinsShelf(
                     ) {
                         row.forEach { entry ->
                             val hasMenu = entry.uri.isNotBlank() && !LibraryEdits.isPending(entry.spotifyId)
+                            val tapSource = remember(entry.spotifyId) { MutableInteractionSource() }
+                            androidx.compose.runtime.LaunchedEffect(tapSource) {
+                                tapSource.interactions.collect { ix ->
+                                    if (ix is androidx.compose.foundation.interaction.PressInteraction.Press) {
+                                        prefetchLibraryEntry(entry)
+                                    }
+                                }
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .combinedClickable(
-                                        onClick = { openLibraryEntry(entry, navController) },
+                                        interactionSource = tapSource,
+                                        indication = null,
+                                        onClick = {
+                                            prefetchLibraryEntry(entry)
+                                            openLibraryEntry(entry, navController)
+                                        },
                                         onLongClick = { if (hasMenu) onMenu(entry) },
                                     ),
                             ) {
@@ -1464,11 +1540,24 @@ private fun LibraryPinsShelf(
                     ) {
                         row.forEach { entry ->
                             val hasMenu = entry.uri.isNotBlank() && !LibraryEdits.isPending(entry.spotifyId)
+                            val tapSource = remember(entry.spotifyId) { MutableInteractionSource() }
+                            androidx.compose.runtime.LaunchedEffect(tapSource) {
+                                tapSource.interactions.collect { ix ->
+                                    if (ix is androidx.compose.foundation.interaction.PressInteraction.Press) {
+                                        prefetchLibraryEntry(entry)
+                                    }
+                                }
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .combinedClickable(
-                                        onClick = { openLibraryEntry(entry, navController) },
+                                        interactionSource = tapSource,
+                                        indication = null,
+                                        onClick = {
+                                            prefetchLibraryEntry(entry)
+                                            openLibraryEntry(entry, navController)
+                                        },
                                         onLongClick = { if (hasMenu) onMenu(entry) },
                                     ),
                             ) {
@@ -1502,7 +1591,7 @@ private fun LibraryPinsShelf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibrarySortSheet(onDismiss: () -> Unit) {
-    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(stringResource(R.string.filter_and_sort_sort_section_title), color = AppText, fontSize = 18.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))

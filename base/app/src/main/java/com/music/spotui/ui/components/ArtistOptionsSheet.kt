@@ -60,7 +60,7 @@ fun ArtistOptionsSheet(artistId: String, artistName: String, artistImage: String
             app.myspoti.host.android.MyspotiRuntime.api.extras.isArtistBanned(listOf(uri)).single()
         }.getOrNull()
     }
-    LookSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = tone(0xFF282828)) {
+    LookSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState())) {
             Text(
                 artistName, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
@@ -69,7 +69,7 @@ fun ArtistOptionsSheet(artistId: String, artistName: String, artistImage: String
             )
             HorizontalDivider(color = tone(0xFF3E3E3E), thickness = 0.5.dp)
             Spacer(Modifier.height(8.dp))
-            ArtistMenuRow(Icons.Default.Share, stringResource(R.string.share_link), enabled = artistId.isNotBlank()) {
+            ArtistMenuRow(iconRes = R.drawable.ic_share, label = stringResource(R.string.share_link), enabled = artistId.isNotBlank()) {
                 SpotifyCode.show(ShareTarget("spotify:artist:$artistId", artistName, coverUri = artistImage))
                 onDismiss()
             }
@@ -102,7 +102,7 @@ fun ArtistOptionsSheet(artistId: String, artistName: String, artistImage: String
 
 /** One row of the artist menu, laid out like the track menu's rows. */
 @Composable
-private fun ArtistMenuRow(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ArtistMenuRow(icon: ImageVector? = null, label: String, enabled: Boolean = true, iconRes: Int = 0, onClick: () -> Unit) {
     val tint = if (enabled) AppText else Color(0xFF6A6A6A)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -111,7 +111,8 @@ private fun ArtistMenuRow(icon: ImageVector, label: String, enabled: Boolean = t
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 20.dp, vertical = 14.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = if (enabled) AppMuted else Color(0xFF6A6A6A), modifier = Modifier.size(22.dp))
+        if (iconRes != 0) Icon(androidx.compose.ui.res.painterResource(iconRes), contentDescription = null, tint = if (enabled) AppMuted else Color(0xFF6A6A6A), modifier = Modifier.size(22.dp))
+        else if (icon != null) Icon(icon, contentDescription = null, tint = if (enabled) AppMuted else Color(0xFF6A6A6A), modifier = Modifier.size(22.dp))
         Text(label, color = tint, fontSize = 15.sp, modifier = Modifier.padding(start = 16.dp))
     }
 }

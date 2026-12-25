@@ -37,6 +37,8 @@ object LikedSyncStore {
         val processedYtmIds: Set<String> = emptySet(),
         val unlikedSpotifyIds: Set<String> = emptySet(),
         val unlikedYtmIds: Set<String> = emptySet(),
+        val pendingYtmUnlikes: Set<String> = emptySet(),
+        val pendingSpotifyUnlikes: Set<String> = emptySet(),
         val spotifyToYtm: Map<String, String> = emptyMap(),
         val ytmToSpotify: Map<String, String> = emptyMap(),
         val trackMeta: Map<String, TrackMeta> = emptyMap(),
@@ -88,24 +90,50 @@ object LikedSyncStore {
 
         fun disable(): Snapshot = update { Snapshot(enabled = false) }
 
-        fun recordSpotifyUnlike(spotifyId: String): Snapshot = update { s ->
+        fun recordSpotifyUnlike(spotifyId: String, pendingYtm: Boolean = false): Snapshot = update { s ->
             if (!s.enabled || spotifyId.isBlank()) return@update s
             val linkedYtm = s.spotifyToYtm[spotifyId]
             s.copy(
                 knownSpotifyIds = s.knownSpotifyIds - spotifyId,
                 unlikedSpotifyIds = s.unlikedSpotifyIds + spotifyId,
                 unlikedYtmIds = if (linkedYtm != null) s.unlikedYtmIds + linkedYtm else s.unlikedYtmIds,
+                pendingYtmUnlikes = if (pendingYtm) s.pendingYtmUnlikes + spotifyId else s.pendingYtmUnlikes - spotifyId,
             )
         }
 
-        fun recordYtmUnlike(ytmId: String): Snapshot = update { s ->
+        fun recordYtmUnlike(ytmId: String, pendingSpotify: Boolean = false): Snapshot = update { s ->
             if (!s.enabled || ytmId.isBlank()) return@update s
             val linkedSpotify = s.ytmToSpotify[ytmId]
             s.copy(
                 knownYtmIds = s.knownYtmIds - ytmId,
                 unlikedYtmIds = s.unlikedYtmIds + ytmId,
                 unlikedSpotifyIds = if (linkedSpotify != null) s.unlikedSpotifyIds + linkedSpotify else s.unlikedSpotifyIds,
+                pendingSpotifyUnlikes = if (pendingSpotify) s.pendingSpotifyUnlikes + ytmId else s.pendingSpotifyUnlikes - ytmId,
             )
+        }
+
+        /** Re-arms a previously unliked Spotify track so an explicit re-like syncs back to YTM. */
+        fun allowSpotifyRelike(spotifyId: String): Snapshot = update { s ->
+            if (!s.enabled || spotifyId.isBlank()) return@update s
+            val linkedYtm = s.spotifyToYtm[spotifyId]
+            s.copy(
+                baselineSpotifyIds = s.baselineSpotifyIds - spotifyId,
+                processedSpotifyIds = s.processedSpotifyIds - spotifyId,
+                unlikedSpotifyIds = s.unlikedSpotifyIds - spotifyId,
+                pendingYtmUnlikes = s.pendingYtmUnlikes - spotifyId,
+                baselineYtmIds = if (linkedYtm != null) s.baselineYtmIds - linkedYtm else s.baselineYtmIds,
+                processedYtmIds = if (linkedYtm != null) s.processedYtmIds - linkedYtm else s.processedYtmIds,
+                unlikedYtmIds = if (linkedYtm != null) s.unlikedYtmIds - linkedYtm else s.unlikedYtmIds,
+                pendingSpotifyUnlikes = if (linkedYtm != null) s.pendingSpotifyUnlikes - linkedYtm else s.pendingSpotifyUnlikes,
+            )
+        }
+
+        fun clearPendingYtmUnlike(spotifyId: String): Snapshot = update { s ->
+            if (spotifyId !in s.pendingYtmUnlikes) s else s.copy(pendingYtmUnlikes = s.pendingYtmUnlikes - spotifyId)
+        }
+
+        fun clearPendingSpotifyUnlike(ytmId: String): Snapshot = update { s ->
+            if (ytmId !in s.pendingSpotifyUnlikes) s else s.copy(pendingSpotifyUnlikes = s.pendingSpotifyUnlikes - ytmId)
         }
 
         fun markSpotifyProcessed(spotifyId: String, targetYtmId: String? = null, targetObserved: Boolean = false): Snapshot = update { s ->
@@ -154,6 +182,8 @@ object LikedSyncStore {
         put("processedYtm", JSONArray(s.processedYtmIds.toList()))
         put("unlikedSpotify", JSONArray(s.unlikedSpotifyIds.toList()))
         put("unlikedYtm", JSONArray(s.unlikedYtmIds.toList()))
+        put("pendingYtmUnlikes", JSONArray(s.pendingYtmUnlikes.toList()))
+        put("pendingSpotifyUnlikes", JSONArray(s.pendingSpotifyUnlikes.toList()))
         put("spotifyToYtm", JSONObject(s.spotifyToYtm))
         put("ytmToSpotify", JSONObject(s.ytmToSpotify))
         put("trackMeta", JSONObject().apply {
@@ -184,6 +214,8 @@ object LikedSyncStore {
                 processedYtmIds = readSet(o.optJSONArray("processedYtm")),
                 unlikedSpotifyIds = readSet(o.optJSONArray("unlikedSpotify")),
                 unlikedYtmIds = readSet(o.optJSONArray("unlikedYtm")),
+                pendingYtmUnlikes = readSet(o.optJSONArray("pendingYtmUnlikes")),
+                pendingSpotifyUnlikes = readSet(o.optJSONArray("pendingSpotifyUnlikes")),
                 spotifyToYtm = readMap(o.optJSONObject("spotifyToYtm")),
                 ytmToSpotify = readMap(o.optJSONObject("ytmToSpotify")),
                 trackMeta = readMeta(o.optJSONObject("trackMeta")),

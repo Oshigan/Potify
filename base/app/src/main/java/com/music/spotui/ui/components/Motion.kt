@@ -258,6 +258,20 @@ fun LazyItemScope.animatedRow(): Modifier = Modifier.animateItem(
     ),
 )
 
+/** Smooth fade + gentle bouncy spring placement for live insertions/removals (e.g. Liked Songs). */
+@Composable
+fun LazyItemScope.animatedInsertRow(): Modifier =
+    if (com.music.spotui.ui.look.rememberReduceMotion()) Modifier
+    else Modifier.animateItem(
+        fadeInSpec = tween(320),
+        fadeOutSpec = tween(220),
+        placementSpec = spring(
+            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
+        ),
+    )
+
 internal class TogglePopState(
     val scale: Float,
     val burst: Float,

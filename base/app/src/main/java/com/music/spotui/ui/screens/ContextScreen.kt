@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import com.music.spotui.ui.components.SkeletonKind
 import com.music.spotui.ui.components.animatedRow
+import com.music.spotui.ui.components.animatedInsertRow
 import com.music.spotui.ui.components.pressable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -674,8 +675,9 @@ fun ContextScreen(navController: NavController, type: String, id: String) {
             if (loading) Loader(SkeletonKind.Header)
             else when (val r = resp) {
                 is Response.Error -> com.music.spotui.ui.components.ErrorRetry(
-                    stringResource(R.string.page_load_failed),
-                    Modifier.align(Alignment.Center),
+                    message = stringResource(R.string.page_load_failed),
+                    modifier = Modifier.align(Alignment.Center),
+                    onGoToDownloads = { navController.navigate(com.music.spotui.ui.navigation.Routes.Downloads.route) },
                 ) { vm.reload() }
                 is Response.Success -> ContextContent(navController, vm, r.data)
                 is Response.Loading -> Loader(SkeletonKind.Header)
@@ -896,6 +898,46 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         }
     }
     val rows = shown.first
+    val reduceMotion = com.music.spotui.ui.look.rememberReduceMotion()
+    // Track newly inserted songs in Liked Songs so they slide/fade in with a brief highlight instead of popping in abruptly.
+    val seenLikedIds = remember(p.uri) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    val freshLikedIds = remember(p.uri) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    val offlineLimited = com.music.spotui.data.DataSaver.active || !com.music.spotui.data.offline.OfflineStore.isOnline(ctx)
+    val cachedIds by androidx.compose.runtime.produceState(
+        initialValue = emptySet<String>(),
+        isLikedCollection,
+        offlineLimited,
+        com.music.spotui.data.offline.CachedSongsStore.version,
+    ) {
+        value = if (isLikedCollection && offlineLimited) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.music.spotui.data.offline.CachedSongsStore.snapshot(ctx).map { it.trackId }.toSet()
+            }
+        } else {
+            emptySet()
+        }
+    }
+    var likedPrimed by remember(p.uri) { mutableStateOf(false) }
+    LaunchedEffect(isLikedCollection, rows) {
+        if (!isLikedCollection) return@LaunchedEffect
+        val currentIds = rows.mapNotNull { it.spotifyTrackId.takeIf(String::isNotBlank) }
+        if (!likedPrimed) {
+            if (currentIds.isNotEmpty()) {
+                currentIds.forEach { seenLikedIds[it] = true }
+                likedPrimed = true
+            }
+            return@LaunchedEffect
+        }
+        val added = currentIds.filter { seenLikedIds[it] != true }
+        if (added.isNotEmpty()) {
+            added.forEach {
+                seenLikedIds[it] = true
+                freshLikedIds[it] = true
+            }
+            kotlinx.coroutines.delay(1_400L)
+            added.forEach { freshLikedIds.remove(it) }
+        }
+    }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val drag = rememberPlaylistDrag(listState)
@@ -984,18 +1026,76 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                 val window = com.music.spotui.ui.components.windowSize()
                 val coverShape = RoundedCornerShape(4.dp)
                 val cover: @Composable (Dp) -> Unit = { side ->
-                    if (p.type == "liked" || p.type == "liked-artist") LikedCover(Modifier.size(side).shadow(16.dp, coverShape)) else
-                    GlideImage(
-                        model = p.coverUri,
-                        contentDescription = "",
-                        contentScale = ContentScale.Crop,
-                        // No cover at all (a new playlist): the app's own image, not an empty square.
-                        failure = com.bumptech.glide.integration.compose.placeholder(R.drawable.placeholder),
-                        modifier = Modifier
-                            .size(side)
-                            .shadow(16.dp, coverShape)
-                            .clip(coverShape),
-                    )
+                    if (p.type == "liked" || p.type == "liked-artist") {
+                        LikedCover(Modifier.size(side).shadow(16.dp, coverShape))
+                    } else {
+                        val isAlbum = p.type == "album"
+                        val albumArtist = remember(p.ownerName, p.tracks) {
+                            p.ownerName.ifBlank { p.tracks.firstOrNull()?.singer.orEmpty() }
+                                .substringBefore(',').trim()
+                        }
+                        val isRobolectric = remember { android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+                        val energy by app.myspoti.power.EnergySettings.state.collectAsState()
+                        val allowAnimated = isAlbum && !isRobolectric && !com.music.spotui.data.DataSaver.active && !energy.policy.lowPower &&
+                            albumArtist.isNotBlank() && p.name.isNotBlank()
+                        var animatedUrl by remember(p.uri, albumArtist, p.name, allowAnimated) {
+                            mutableStateOf(
+                                if (allowAnimated) com.music.spotui.data.api.AppleAnimatedArtwork.cached("", albumArtist, p.name, preferTall = false)?.second
+                                else null,
+                            )
+                        }
+                        var animatedReady by remember(animatedUrl) {
+                            mutableStateOf(animatedUrl != null && com.music.spotui.ui.components.AnimatedCoverPlayer.isReady(animatedUrl!!))
+                        }
+                        var animatedFailed by remember(animatedUrl) {
+                            mutableStateOf(animatedUrl != null && com.music.spotui.ui.components.AnimatedCoverPlayer.isFailed(animatedUrl!!))
+                        }
+                        LaunchedEffect(p.uri, albumArtist, p.name, allowAnimated) {
+                            if (!allowAnimated) {
+                                animatedUrl = null
+                                return@LaunchedEffect
+                            }
+                            val hit = com.music.spotui.data.api.AppleAnimatedArtwork.cached("", albumArtist, p.name, preferTall = false)
+                            if (hit != null) {
+                                animatedUrl = hit.second
+                                return@LaunchedEffect
+                            }
+                            animatedUrl = com.music.spotui.data.api.AppleAnimatedArtwork.resolve("", albumArtist, p.name, preferTall = false)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(side)
+                                .shadow(16.dp, coverShape)
+                                .clip(coverShape),
+                        ) {
+                            if (animatedUrl != null && !animatedFailed) {
+                                com.music.spotui.ui.components.AnimatedCoverVideo(
+                                    url = animatedUrl!!,
+                                    playing = true,
+                                    onFirstFrame = { animatedReady = true },
+                                    onError = { animatedFailed = true },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            val staticAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                targetValue = if (animatedUrl != null && animatedReady && !animatedFailed) 0f else 1f,
+                                animationSpec = androidx.compose.animation.core.tween(320),
+                                label = "albumCoverFadeOut",
+                            )
+                            if (staticAlpha > 0.01f) {
+                                GlideImage(
+                                    model = p.coverUri,
+                                    contentDescription = "",
+                                    contentScale = ContentScale.Crop,
+                                    // No cover at all (a new playlist): the app's own image, not an empty square.
+                                    failure = com.bumptech.glide.integration.compose.placeholder(R.drawable.placeholder),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(if (staticAlpha < 0.999f) Modifier.graphicsLayer { alpha = staticAlpha } else Modifier),
+                                )
+                            }
+                        }
+                    }
                 }
                 val details: @Composable () -> Unit = {
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -1335,12 +1435,31 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         // While a song is moved: the rows in the order under the finger.
         val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
         itemsIndexed(listed, key = { i, _ -> keys[i] }) { _, song ->
-            com.music.spotui.ui.components.SwipeToQueue(song, if (reordering) movableRow(drag, song, tone(0xFF2A2A2A)) else animatedRow()) { TrackRow(
+            val isFreshLiked = isLikedCollection && freshLikedIds[song.spotifyTrackId] == true
+            val offlineBlocked = isLikedCollection && offlineLimited &&
+                !com.music.spotui.data.offline.OfflineStore.isDownloaded(song.spotifyTrackId) &&
+                song.spotifyTrackId !in cachedIds &&
+                !com.music.spotui.data.local.LocalFileMatch.run { song.isDeviceFile }
+            val rowMod = when {
+                reordering -> movableRow(drag, song, tone(0xFF2A2A2A))
+                isLikedCollection -> animatedInsertRow()
+                else -> animatedRow()
+            }
+            val highlightAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (isFreshLiked && !reduceMotion) 0.14f else 0f,
+                animationSpec = androidx.compose.animation.core.tween(if (isFreshLiked) 240 else 700),
+                label = "likedInsertGlow",
+            )
+            com.music.spotui.ui.components.SwipeToQueue(
+                song,
+                rowMod.background(SpotifyGreen.copy(alpha = highlightAlpha)),
+            ) { TrackRow(
                 song = song,
                 showCover = p.type != "album",
                 isCurrent = song.id == currentSongId,
                 saved = com.music.spotui.di.trackSaved(song, saved),
                 offline = com.music.spotui.data.offline.OfflineStore.statusOf(song.spotifyTrackId),
+                offlineBlocked = offlineBlocked,
                 addedBy = vm.adders.value.let { a -> a["row:" + song.rowUid] ?: a["song:" + song.spotifyTrackId] },
                 onClick = { dismissKeyboard(); if (selectedGenre == null && SmartShuffle.on.value == p.uri) vm.playSmart(p, song) else playGenreSong(song) },
                 onMore = { menuSong = song },
@@ -1578,7 +1697,7 @@ internal fun MembersSheet(
     onLeave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(stringResource(R.string.playlist_members_title), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 12.dp))
@@ -1605,7 +1724,7 @@ internal fun MembersSheet(
                         Box {
                             Icon(Icons.Default.MoreVert, contentDescription = null, tint = AppText,
                                 modifier = Modifier.size(40.dp).clip(CircleShape).clickable { open = true }.padding(8.dp))
-                            androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = tone(0xFF282828)) {
+                            androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = tone(0xFF1F1F1F)) {
                                 @Composable fun item(label: Int, action: () -> Unit) = androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(stringResource(label), color = AppText) },
                                     onClick = { open = false; action() })
@@ -1641,18 +1760,26 @@ private fun TrackRow(
     addedBy: app.myspoti.api.PlaylistMember? = null,
     /** The song can be moved: a drag on this handle carries it. */
     handle: Modifier? = null,
+    /** Liked Songs opened offline: non-downloaded and non-cached tracks show in grey and are non-tappable. */
+    offlineBlocked: Boolean = false,
 ) {
-    // A greyed row is still tried (see the click): the tap is followed by a check, not a refusal.
+    // A greyed region row is still tried (see the click); an offline non-downloaded/non-cached row is strictly non-tappable.
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val appContext = androidx.compose.ui.platform.LocalContext.current
+    val greyedOut = offlineBlocked || !song.playable || com.music.spotui.data.preferences.HiddenSongs.isHidden(song.spotifyTrackId)
+    val titleColor = when {
+        offlineBlocked -> Color(0xFF8A8A8A)
+        isCurrent -> SpotifyGreen
+        else -> AppText
+    }
+    val subtitleColor = if (offlineBlocked) Color(0xFF666666) else AppText.copy(alpha = 0.7f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
         modifier = Modifier
             .fillMaxWidth()
-            // A song marked "Not interested" is dimmed too (lists skip it; a tap still plays it).
-            .then(if (song.playable && !com.music.spotui.data.preferences.HiddenSongs.isHidden(song.spotifyTrackId)) Modifier else Modifier.alpha(0.4f))
-            .clickable {
+            .then(if (greyedOut) Modifier.alpha(if (offlineBlocked) 0.55f else 0.4f) else Modifier)
+            .clickable(enabled = !offlineBlocked) {
                 onClick()
                 // Spotify's playability flag is per market and can be wrong (testers heard greyed
                 // "region" tracks play in the official app), so a greyed row is still tried. If the
@@ -1687,7 +1814,7 @@ private fun TrackRow(
         Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
             Text(
                 song.title,
-                color = if (isCurrent) SpotifyGreen else AppText,
+                color = titleColor,
                 fontSize = 16.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1702,7 +1829,7 @@ private fun TrackRow(
                     ExplicitBadge()
                     Spacer(Modifier.width(6.dp))
                 }
-                Text(song.singer, color = AppText.copy(alpha = 0.7f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.singer, color = subtitleColor, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         // Collaborative playlist: who added this song.
@@ -1928,7 +2055,7 @@ private fun TrackSortButton(sort: TrackOrder, onSort: (TrackOrder) -> Unit) {
             tint = if (sort.isCustom) AppText.copy(alpha = 0.8f) else SpotifyGreen,
             modifier = Modifier.size(com.music.spotui.ui.components.MinTouch).pressable(0.9f) { open = true }.wrapContentSize().size(24.dp),
         )
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = tone(0xFF282828)) {
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = tone(0xFF1F1F1F)) {
             Text(stringResource(R.string.filter_and_sort_sort_section_title), color = AppMuted, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             TrackSort.entries.forEach { option ->

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -111,11 +112,12 @@ internal object MenuPins {
 
 internal data class PinnableMenuItem(
     val id: String,
-    val icon: ImageVector?,
+    val icon: ImageVector? = null,
     val label: String,
     val enabled: Boolean = true,
     val tint: Color? = null,
     val leading: (@Composable () -> Unit)? = null,
+    val iconRes: Int = 0,
     val onClick: () -> Unit,
 )
 
@@ -155,7 +157,7 @@ internal fun PinnedMenuGrid(
                             .weight(1f)
                             .height(68.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(tone(0xFF3E3E3E))
+                            .background(tone(0xFF2E2E2E))
                             .combinedClickable(
                                 onClick = { if (item.enabled) item.onClick() },
                                 onLongClick = {
@@ -168,6 +170,7 @@ internal fun PinnedMenuGrid(
                         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             when {
                                 item.leading != null -> item.leading.invoke()
+                                item.iconRes != 0 -> Icon(painterResource(item.iconRes), contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
                                 item.icon != null -> Icon(item.icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
                             }
                         }
@@ -219,6 +222,7 @@ internal fun PinnableMenuRow(
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             when {
                 item.leading != null -> Box(Modifier.alpha(alpha)) { item.leading.invoke() }
+                item.iconRes != 0 -> Icon(painterResource(item.iconRes), contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
                 item.icon != null -> Icon(item.icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
             }
         }

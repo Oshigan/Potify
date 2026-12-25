@@ -84,12 +84,11 @@ object LocalPlayer {
             com.music.spotui.data.offline.ExtStreamCache.Factory(Graph.app)).setLoadErrorHandlingPolicy(NoAudioNotRetried))
         .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             // Buffer ahead sequentially on ExoPlayer's single reader thread (no competing CacheWriter
-            // locks on SimpleCache): keeps playback smooth, stores settled songs for offline play,
-            // and aborts immediately when skipping rapidly.
-            .setBufferDurationsMs(15_000, 180_000, 500, 1_500)
-            .setTargetBufferBytes(24 * 1024 * 1024)
+            // locks on SimpleCache): tuned for snappy offline starts/skips and low GC pressure.
+            .setBufferDurationsMs(15_000, 60_000, 500, 1_500)
+            .setTargetBufferBytes(12 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(20_000, true)
+            .setBackBuffer(15_000, true)
             .build())
         .build()
         // The speed and the silence skipping of the settings (the fading-out copy too: both are heard).
@@ -2017,7 +2016,7 @@ object LocalPlayer {
         }
     }
 
-    private fun radioAllowed(id: String) = com.music.spotui.extensions.AudioRoute.continues(continues, id,
+    private fun radioAllowed(id: String) = SongPlayer.singleShotUri == null && com.music.spotui.extensions.AudioRoute.continues(continues, id,
         repeatAll = repeat == LocalRepeat.ALL, autoplay = com.music.spotui.data.preferences.AutoplayPref.on)
 
     private fun radioCame(p: ExoPlayer, id: String, songs: List<com.music.spotui.data.entity.SongsModel>) {
@@ -2048,6 +2047,16 @@ object LocalPlayer {
      */
     private fun atEnd(p: ExoPlayer): Boolean {
         if (p.hasNextMediaItem()) return false
+        val singleUri = SongPlayer.singleShotUri
+        if (singleUri != null) {
+            val curId = spotifyId(current())
+            if (curId.isNotBlank() && singleUri.endsWith(":$curId")) {
+                SongPlayer.singleShotUri = null
+                p.pause()
+                log("vibes single-shot track ended, stopped")
+                return true
+            }
+        }
         if (MixedPlaylistQueue.onLocalEnded()) return true
         continueIfLast(p)
         if (radioOf == null || radioOf != spotifyId(current())) return false

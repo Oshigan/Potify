@@ -30,16 +30,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Radio
-import androidx.compose.material.icons.outlined.Repeat
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Bookmark
@@ -77,7 +73,7 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.navigation.albumRoute
 
-private val MenuSheetColor: androidx.compose.ui.graphics.Color get() = tone(0xFF282828)
+private val MenuSheetColor: androidx.compose.ui.graphics.Color get() = tone(0xFF1F1F1F)
 private val MenuIconColor: androidx.compose.ui.graphics.Color get() = AppMuted
 private val MenuGreen: Color get() = com.music.spotui.ui.theme.AppAccent
 
@@ -227,7 +223,7 @@ fun SongOptionsSheet(
                     )
                 }
                 add(
-                    PinnableMenuItem("add_queue", Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.context_menu_add_to_queue), enabled = !isRadio && SongQueue.canQueue(song)) {
+                    PinnableMenuItem("add_queue", iconRes = R.drawable.ic_queue, label = stringResource(R.string.context_menu_add_to_queue), enabled = !isRadio && SongQueue.canQueue(song)) {
                         SongQueue.add(context, song)
                         onDismiss()
                     },
@@ -264,7 +260,7 @@ fun SongOptionsSheet(
                     else -> add(
                         PinnableMenuItem(
                             id = "download",
-                            icon = Icons.Outlined.ArrowCircleDown,
+                            iconRes = R.drawable.ic_download,
                             label = stringResource(R.string.context_menu_download),
                             enabled = downloadKey.isNotBlank(),
                             leading = if (offline != null) ({ DownloadBadge(offline, size = 22.dp) }) else null,
@@ -355,7 +351,7 @@ fun SongOptionsSheet(
                     )
                 }
                 add(
-                    PinnableMenuItem("share", Icons.Outlined.Share, stringResource(R.string.context_menu_share), enabled = hasId || isRadio) {
+                    PinnableMenuItem("share", iconRes = R.drawable.ic_share, label = stringResource(R.string.context_menu_share), enabled = hasId || isRadio) {
                         if (isRadio) com.music.spotui.radio.RadioPlayer.share(context)
                         else SpotifyCode.show(ShareTarget("spotify:track:${song.spotifyTrackId}", song.title, song.singer, song.coverUri))
                         onDismiss()
@@ -371,11 +367,11 @@ fun SongOptionsSheet(
                 if (nowPlaying) {
                     val active = SongPlayer.sleepEndsAt.value != null
                     add(
-                        PinnableMenuItem("sleep_timer", Icons.Default.Bedtime, stringResource(R.string.context_menu_sleep_timer), tint = if (active) MenuGreen else null) { showSleep = true },
+                        PinnableMenuItem("sleep_timer", icon = Icons.Outlined.Timer, label = stringResource(R.string.context_menu_sleep_timer), tint = if (active) MenuGreen else null) { showSleep = true },
                     )
                     val ab = SongPlayer.abLoop.value
                     add(
-                        PinnableMenuItem("ab_loop", Icons.Outlined.Repeat, stringResource(R.string.ab_loop_title), tint = if (ab.aMs != null || ab.bMs != null) MenuGreen else null) { showAbLoop = true },
+                        PinnableMenuItem("ab_loop", iconRes = R.drawable.ic_repeat, label = stringResource(R.string.ab_loop_title), tint = if (ab.aMs != null || ab.bMs != null) MenuGreen else null) { showAbLoop = true },
                     )
                     if (!com.music.spotui.data.preferences.PlayerSourceLinePref.shown) {
                         add(PinnableMenuItem("quality", Icons.Outlined.GraphicEq, stringResource(R.string.quality_sheet_title)) { showQuality = true })
@@ -466,7 +462,7 @@ internal fun CreditsSheet(song: SongsModel, onDismiss: () -> Unit) {
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.credits("spotify:track:${song.spotifyTrackId}") }
             .getOrDefault(app.myspoti.api.Credits(emptyList()))
     }
-    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text(stringResource(R.string.track_credits), color = AppText, fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                 modifier = Modifier.padding(20.dp, 8.dp))
@@ -500,7 +496,7 @@ internal fun SpeedSheet(episode: Boolean, onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val pref = com.music.spotui.data.preferences.EqualizerPref
     var draft by remember(pref.speed) { mutableStateOf(pref.speed) }
-    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
+    LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF1F1F1F)) {
         Column(Modifier.fillMaxWidth().padding(24.dp)) {
             Text("${stringResource(R.string.playback_speed)} · ${java.text.DecimalFormat("0.##").format(draft)}×", color = AppText)
             androidx.compose.material3.Slider(value = draft, onValueChange = { draft = it },

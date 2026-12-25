@@ -48,4 +48,23 @@ class LikedSyncStoreTest {
         val afterDisable = LikedSyncStore.Store(backend).snapshot
         assertFalse(afterDisable.enabled)
     }
+
+    @Test fun persistsPendingUnlikesAndClearsSuppressionOnExplicitRelike() {
+        val backend = MemoryBackend()
+        val store = LikedSyncStore.Store(backend)
+        store.enableWithBaseline(setOf("sp_base"), setOf("ytm_base"), 1_700_000_000_000L)
+        store.markSpotifyProcessed("sp_1", "ytm_1")
+        store.recordSpotifyUnlike("sp_1", pendingYtm = true)
+
+        val reloaded = LikedSyncStore.Store(backend).snapshot
+        assertTrue("sp_1" in reloaded.pendingYtmUnlikes)
+        assertTrue("sp_1" in reloaded.unlikedSpotifyIds)
+
+        store.allowSpotifyRelike("sp_1")
+        val afterRelike = LikedSyncStore.Store(backend).snapshot
+        assertFalse("sp_1" in afterRelike.unlikedSpotifyIds)
+        assertFalse("ytm_1" in afterRelike.unlikedYtmIds)
+        assertFalse("sp_1" in afterRelike.pendingYtmUnlikes)
+        assertFalse("sp_1" in afterRelike.processedSpotifyIds)
+    }
 }
